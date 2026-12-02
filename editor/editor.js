@@ -2150,7 +2150,9 @@ window.__editorInitPromise = (async function () {
       if (typeof candidate !== 'string' || !candidate.trim()) return false;
       try {
         const url = new URL(candidate);
-        return url.protocol === 'http:' || url.protocol === 'https:' || (url.protocol === 'about:' && url.href === 'about:blank');
+        return url.protocol === 'http:' || url.protocol === 'https:'
+          || url.protocol === 'blob:' || url.protocol === 'data:' || url.protocol === 'file:'
+          || (url.protocol === 'about:' && url.href === 'about:blank');
       } catch (_) {
         return false;
       }
