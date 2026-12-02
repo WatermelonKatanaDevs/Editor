@@ -184,7 +184,11 @@ function isTransferableBrowserUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return false;
   try {
     const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:' || (url.protocol === 'about:' && url.href === 'about:blank');
+    return url.protocol === 'http:'
+      || url.protocol === 'https:'
+      || url.protocol === 'blob:'
+      || url.protocol === 'data:'
+      || (url.protocol === 'about:' && url.href === 'about:blank');
   } catch (_) {
     return false;
   }
