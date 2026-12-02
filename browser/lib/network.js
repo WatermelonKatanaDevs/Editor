@@ -66,6 +66,11 @@ function isEmulatedLoopbackRequest(request) {
   }
 }
 
+function isFileNetworkRequest(request) {
+  try { return new URL(request.url).protocol === 'file:'; }
+  catch (_) { return false; }
+}
+
 function createSocketAbortError(signal) {
   const reason = signal && signal.reason;
   if (reason instanceof Error) return reason;
@@ -298,13 +303,15 @@ class Network extends EventHandler {
 
     // Loopback URLs in an emulated page are virtual. Only local endpoints
     // that explicitly implement a synchronous handler may satisfy them.
-    const endpointList = isEmulatedLoopbackRequest(request)
-      ? this.endpoints.filter(endpoint =>
-          endpoint &&
-          !endpoint.__browserDefaultFallback &&
-          !endpoint.__browserProxyEndpoint
-        )
-      : this.endpoints;
+    const endpointList = isFileNetworkRequest(request)
+      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
+      : isEmulatedLoopbackRequest(request)
+        ? this.endpoints.filter(endpoint =>
+            endpoint &&
+            !endpoint.__browserDefaultFallback &&
+            !endpoint.__browserProxyEndpoint
+          )
+        : this.endpoints;
     const acceptResponse = typeof filter === 'function' ? filter : (response => response.ok);
     let responseError = null;
     let lastResponse = null;
