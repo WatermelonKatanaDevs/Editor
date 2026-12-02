@@ -197,15 +197,25 @@ function isTransferableBrowserUrl(value) {
 
 function createBrowserTabTransfer(tab) {
   if (!tab) return null;
-  const fullHistory = Array.isArray(tab.page?.history) ? tab.page.history.filter(value => typeof value === 'string' && value) : [];
-  const originalIndex = Math.max(0, Math.min(
-    Number.isInteger(tab.page?.historyIndex) ? tab.page.historyIndex : fullHistory.length - 1,
-    Math.max(0, fullHistory.length - 1)
-  ));
-  const historyStart = Math.max(0, Math.min(fullHistory.length - 200, originalIndex - 100));
-  const history = fullHistory.slice(historyStart, historyStart + 200);
-  const historyIndex = Math.max(0, Math.min(originalIndex - historyStart, history.length - 1));
-  const url = history[historyIndex] || tab.url;
+  const rawHistory = Array.isArray(tab.page?.history) ? tab.page.history : [];
+  const originalIndex = rawHistory.length
+    ? Math.max(0, Math.min(Number.isInteger(tab.page?.historyIndex) ? tab.page.historyIndex : rawHistory.length - 1, rawHistory.length - 1))
+    : -1;
+  const url = rawHistory[originalIndex] || tab.url;
+  if (!isTransferableBrowserUrl(url)) return null;
+  const safeEntries = rawHistory.map((value, index) => ({
+    url: index === originalIndex && !isTransferableBrowserUrl(value) ? url : value,
+    index
+  })).filter(entry => isTransferableBrowserUrl(entry.url));
+  let currentPosition = safeEntries.findIndex(entry => entry.index === originalIndex);
+  if (currentPosition < 0) {
+    safeEntries.push({ url, index: originalIndex < 0 ? 0 : originalIndex });
+    currentPosition = safeEntries.length - 1;
+  }
+  const historyStart = Math.max(0, Math.min(safeEntries.length - 200, currentPosition - 100));
+  const selectedHistory = safeEntries.slice(historyStart, historyStart + 200);
+  const history = selectedHistory.map(entry => entry.url);
+  const historyIndex = currentPosition - historyStart;
   if (!isTransferableBrowserUrl(url)) return null;
   return {
     version: 1,
@@ -236,21 +246,25 @@ function normalizeBrowserTabTransfer(value, fallbackUrl = '') {
   }
   const rawTab = value.tab;
   const rawHistory = Array.isArray(rawTab.history) ? rawTab.history : [];
-  const requestedIndex = Math.max(0, Math.min(
-    Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : rawHistory.length - 1,
-    Math.max(0, rawHistory.length - 1)
-  ));
+  const requestedIndex = rawHistory.length
+    ? Math.max(0, Math.min(Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : rawHistory.length - 1, rawHistory.length - 1))
+    : -1;
   const currentUrl = rawHistory[requestedIndex] || rawTab.url;
   if (!isTransferableBrowserUrl(currentUrl)) return null;
-  const history = rawHistory.filter(item => isTransferableBrowserUrl(item)).slice(-200);
-  let historyIndex = history.indexOf(currentUrl);
-  if (historyIndex < 0) {
-    history.push(currentUrl);
-    if (history.length > 200) history.shift();
-    historyIndex = history.indexOf(currentUrl);
+  const safeEntries = rawHistory.map((item, index) => ({
+    url: index === requestedIndex && !isTransferableBrowserUrl(item) ? currentUrl : item,
+    index
+  })).filter(entry => isTransferableBrowserUrl(entry.url));
+  let currentPosition = safeEntries.findIndex(entry => entry.index === requestedIndex);
+  if (currentPosition < 0) {
+    safeEntries.push({ url: currentUrl, index: requestedIndex < 0 ? 0 : requestedIndex });
+    currentPosition = safeEntries.length - 1;
   }
+  const historyStart = Math.max(0, Math.min(safeEntries.length - 200, currentPosition - 100));
+  const selectedHistory = safeEntries.slice(historyStart, historyStart + 200);
+  const history = selectedHistory.map(entry => entry.url);
+  const historyIndex = currentPosition - historyStart;
   const url = currentUrl;
-  if (!history.length) history.push(url);
   return {
     version: 1,
     type: 'browser-tab',
