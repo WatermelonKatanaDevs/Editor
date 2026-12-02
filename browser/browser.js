@@ -195,6 +195,7 @@ function isTransferableBrowserUrl(value) {
       || url.protocol === 'https:'
       || url.protocol === 'blob:'
       || url.protocol === 'data:'
+      || url.protocol === 'file:'
       || (url.protocol === 'about:' && url.href === 'about:blank');
   } catch (_) {
     return false;
