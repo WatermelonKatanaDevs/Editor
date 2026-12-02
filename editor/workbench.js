@@ -8,10 +8,16 @@
     if (!dataTransfer) return null;
     let raw = '';
     try { raw = dataTransfer.getData(BROWSER_TAB_TRANSFER_TYPE); } catch (_) {}
-    if (raw) {
+    if (raw && raw.length <= 262144) {
       try {
         const value = JSON.parse(raw);
-        if (value?.version === 1 && value?.type === 'browser-tab' && value.tab && typeof value.tab === 'object') return value;
+        const history = Array.isArray(value?.tab?.history) ? value.tab.history : [];
+        const index = Number.isInteger(value?.tab?.historyIndex)
+          ? Math.max(0, Math.min(value.tab.historyIndex, Math.max(0, history.length - 1)))
+          : Math.max(0, history.length - 1);
+        const currentUrl = history[index] || value?.tab?.url || '';
+        if (value?.version === 1 && value?.type === 'browser-tab' && value.tab && typeof value.tab === 'object'
+          && /^https?:\/\//i.test(currentUrl)) return value;
       } catch (_) {}
     }
     let url = '';
