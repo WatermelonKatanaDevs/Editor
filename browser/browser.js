@@ -2949,6 +2949,47 @@ async function renderTabContent(tab, url, onProgress = null) {
   syncRedirectedNavigationURL(tab, url, finalUrl);
   origin = finalOrigin;
 
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  const contentDisposition = String(response.headers.get('content-disposition') || '').toLowerCase();
+  const isPdfResponse = /(?:^|\\s|;)application\\/pdf(?:\\s|;|$)/i.test(contentType) &&
+    !/\\battachment\\b/i.test(contentDisposition);
+
+  // Let the actual browser render PDFs. The browser's native PDF plugin is
+  // bypassed by the HTML emulator, so expose the fetched PDF as a Blob URL
+  // and navigate the tab iframe directly to it instead of turning it into
+  // an emulated srcdoc document.
+  if (isPdfResponse) {
+    try {
+      const pdfBlob = await response.blob();
+      const typedPdfBlob = pdfBlob.type.toLowerCase() === 'application/pdf'
+        ? pdfBlob
+        : new Blob([pdfBlob], { type: 'application/pdf' });
+      const pdfUrl = URL.createObjectURL(typedPdfBlob);
+      if (tab._pdfObjectUrl) {
+        try { URL.revokeObjectURL(tab._pdfObjectUrl); } catch (_) {}
+      }
+      tab._pdfObjectUrl = pdfUrl;
+      tab.page.rawDocument = '';
+      tab.page.processedDocument = '';
+      tab.page.setLocation(finalUrl, finalOrigin);
+      tab.iframe.removeAttribute('srcdoc');
+      tab.iframe.src = pdfUrl;
+      tab._hasLoadedDocument = true;
+      onProgress?.(100);
+      window.dispatchEvent(new CustomEvent('browser-document-ready', {
+        detail: { tab, page: tab.page, rawDocument: '', processedDocument: '', url: finalUrl, contentType: 'application/pdf' }
+      }));
+      return;
+    } catch (error) {
+      console.warn('[Browser] Native PDF rendering failed; falling back to the regular document error path.', error);
+    }
+  }
+
+  if (tab._pdfObjectUrl) {
+    try { URL.revokeObjectURL(tab._pdfObjectUrl); } catch (_) {}
+    tab._pdfObjectUrl = null;
+  }
+
   tab.page.rawDocument = '';
   tab.page.processedDocument = '';
   try {
