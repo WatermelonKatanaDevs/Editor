@@ -2126,12 +2126,20 @@ window.__editorInitPromise = (async function () {
       }
     };
     const rawTab = value.tab;
-    const history = (Array.isArray(rawTab.history) ? rawTab.history : [])
-      .filter(isSafeUrl).slice(-200);
-    const requestedIndex = Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : history.length - 1;
-    const historyIndex = history.length ? Math.max(0, Math.min(requestedIndex, history.length - 1)) : 0;
-    const url = history[historyIndex] || rawTab.url;
+    const rawHistory = Array.isArray(rawTab.history) ? rawTab.history : [];
+    const requestedIndex = Math.max(0, Math.min(
+      Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : rawHistory.length - 1,
+      Math.max(0, rawHistory.length - 1)
+    ));
+    const url = rawHistory[requestedIndex] || rawTab.url;
     if (!isSafeUrl(url)) return null;
+    const history = rawHistory.filter(isSafeUrl).slice(-200);
+    let historyIndex = history.indexOf(url);
+    if (historyIndex < 0) {
+      history.push(url);
+      if (history.length > 200) history.shift();
+      historyIndex = history.indexOf(url);
+    }
     if (!history.length) history.push(url);
     const tabId = 'tab-' + Math.random().toString(36).slice(2, 11);
     return {
@@ -2178,7 +2186,7 @@ window.__editorInitPromise = (async function () {
       }
       return true;
     } catch (error) {
-      try { closeWorkbenchTab(editorTab, group); } catch (_) {}
+      try { closeWorkbenchTab(editorTab, group, { retain: false }); } catch (_) {}
       logError(error);
       return false;
     }
