@@ -2951,8 +2951,8 @@ async function renderTabContent(tab, url, onProgress = null) {
 
   const contentType = String(response.headers.get('content-type') || '').toLowerCase();
   const contentDisposition = String(response.headers.get('content-disposition') || '').toLowerCase();
-  const isPdfResponse = /(?:^|\\s|;)application\\/pdf(?:\\s|;|$)/i.test(contentType) &&
-    !/\\battachment\\b/i.test(contentDisposition);
+  const isPdfResponse = contentType.split(';', 1)[0].trim() === 'application/pdf' &&
+    !contentDisposition.includes('attachment');
 
   // Let the actual browser render PDFs. The browser's native PDF plugin is
   // bypassed by the HTML emulator, so expose the fetched PDF as a Blob URL
