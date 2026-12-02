@@ -43,6 +43,16 @@ if (!window.__editorFileDropBridge) {
   };
 }
 
+const editorBrowserTransferChannel = (() => {
+  try {
+    return typeof BroadcastChannel === 'function'
+      ? new BroadcastChannel('editor-browser-tab-transfer-v1')
+      : null;
+  } catch (_) {
+    return null;
+  }
+})();
+
 window.__editorInitPromise = (async function () {
   const workers = await (window.__workersConfigReady || Promise.resolve(window.WorkerConfig || {}));
   // One Network owned by the editor/workbench and shared by every Browser iframe.
@@ -1227,6 +1237,7 @@ window.__editorInitPromise = (async function () {
       view: 'edit',
       ...(kind === 'group' ? { groupName, groupLayout: options.groupLayout || null } : {}),
       ...(kind === 'browser' ? { browserSessionId: String(options.browserSessionId || crypto.randomUUID?.() || ('browser-' + Date.now() + '-' + Math.random().toString(36).slice(2))) } : {}),
+      ...(kind === 'browser' && options.browserInitialSession ? { browserInitialSession: options.browserInitialSession } : {}),
       ...(kind === 'source-control-diff' ? { diffData } : {})
     };
   }
@@ -1776,6 +1787,7 @@ window.__editorInitPromise = (async function () {
       keepEmpty: true,
       onActivate: (innerT, innerG, lifecycle) => activate(innerT, innerG, lifecycle),
       onBuiltin: (kind, innerG) => openBuiltin(kind, innerG),
+      onBrowserTabDrop: (payload, innerG) => { void receiveBrowserTabDrop(payload, innerG); },
       onClose: (innerT, innerG) => closeWorkbenchTab(innerT, innerG),
       onLayoutChange: () => scheduleWorkspaceLayoutSave()
     });
@@ -2102,6 +2114,76 @@ window.__editorInitPromise = (async function () {
   }
   const extensionAPI = installExtensionAPI();
 
+  function normalizeEditorBrowserTransfer(value) {
+    if (!value || value.version !== 1 || value.type !== 'browser-tab' || !value.tab || typeof value.tab !== 'object') return null;
+    const isSafeUrl = candidate => {
+      if (typeof candidate !== 'string' || !candidate.trim()) return false;
+      try {
+        const url = new URL(candidate);
+        return url.protocol === 'http:' || url.protocol === 'https:' || (url.protocol === 'about:' && url.href === 'about:blank');
+      } catch (_) {
+        return false;
+      }
+    };
+    const rawTab = value.tab;
+    const history = (Array.isArray(rawTab.history) ? rawTab.history : [])
+      .filter(isSafeUrl).slice(-200);
+    const requestedIndex = Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : history.length - 1;
+    const historyIndex = history.length ? Math.max(0, Math.min(requestedIndex, history.length - 1)) : 0;
+    const url = history[historyIndex] || rawTab.url;
+    if (!isSafeUrl(url)) return null;
+    if (!history.length) history.push(url);
+    const tabId = 'tab-' + Math.random().toString(36).slice(2, 11);
+    return {
+      transferId: typeof value.transferId === 'string' ? value.transferId.slice(0, 160) : '',
+      sourceInstanceId: typeof value.sourceInstanceId === 'string' ? value.sourceInstanceId.slice(0, 160) : '',
+      tab: {
+        id: tabId,
+        url,
+        title: String(rawTab.title || url).slice(0, 500),
+        favicon: typeof rawTab.favicon === 'string' && (/^https?:\/\//i.test(rawTab.favicon) || /^data:image\//i.test(rawTab.favicon))
+          ? rawTab.favicon.slice(0, 4096)
+          : '',
+        deviceEmulation: rawTab.deviceEmulation && typeof rawTab.deviceEmulation === 'object'
+          ? { ...rawTab.deviceEmulation }
+          : null,
+        history,
+        historyIndex
+      }
+    };
+  }
+
+  async function receiveBrowserTabDrop(payload, group) {
+    const transfer = normalizeEditorBrowserTransfer(payload);
+    if (!transfer || !group) return false;
+    const session = { tabs: [transfer.tab], activeTabId: transfer.tab.id };
+    const editorTab = openBuiltin('browser', group, {
+      forceNew: true,
+      browserInitialSession: session
+    });
+    try {
+      const info = state.browserTabs.get(editorTab?.id);
+      if (!info) throw new Error('The Browser tab was not initialized.');
+      await info.ready;
+      const browserWindow = info.frame?.contentWindow;
+      const snapshot = browserWindow?.getBrowserSessionSnapshot?.();
+      const imported = snapshot?.tabs?.some(tab => tab.id === transfer.tab.id);
+      if (!imported) throw new Error('The destination Browser did not restore the dropped tab.');
+      if (transfer.transferId && transfer.sourceInstanceId && editorBrowserTransferChannel) {
+        editorBrowserTransferChannel.postMessage({
+          type: 'received',
+          transferId: transfer.transferId,
+          sourceInstanceId: transfer.sourceInstanceId
+        });
+      }
+      return true;
+    } catch (error) {
+      try { closeWorkbenchTab(editorTab, group); } catch (_) {}
+      logError(error);
+      return false;
+    }
+  }
+
   function openBuiltin(kind, g, options = {}) {
     const wb = g?.ownerWorkbench || state.workbench;
     g = g || wb.getFirstLeaf();
@@ -2125,9 +2207,9 @@ window.__editorInitPromise = (async function () {
       wb.addTab(t, g);
       return t;
     }
-    let t = g?.tabs.find(x => x.kind === 'builtin' && x.builtin === kind);
+    let t = options.forceNew ? null : g?.tabs.find(x => x.kind === 'builtin' && x.builtin === kind);
     if (!t) {
-      t = makeBuiltinTab(kind);
+      t = makeBuiltinTab(kind, options);
       wb.addTab(t, g);
     } else wb.activateTab(g, t.id);
     return t;
@@ -4509,6 +4591,7 @@ window.__editorInitPromise = (async function () {
     state.workbench = new Workbench($('editorWorkbench'), {
       onActivate: activate,
       onBuiltin: (kind, g) => openBuiltin(kind, g),
+      onBrowserTabDrop: (payload, g) => { void receiveBrowserTabDrop(payload, g); },
       onLayoutChange: () => scheduleWorkspaceLayoutSave(),
       onClose: (t, g) => closeWorkbenchTab(t, g)
     });
