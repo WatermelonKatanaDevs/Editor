@@ -186,8 +186,6 @@
     </script>
 <script>
 (function () {
-  const MESSAGE_TYPE = 'editor:host-context';
-
   function applyHostContext(payload) {
     try {
       const parsed = new URL(String(payload && payload.url || '').trim());
