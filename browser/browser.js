@@ -36,6 +36,7 @@ let appSettings = {
   logXMLHttpRequests: false,
   hideBrowserBar: false,
   restoreTabs: true,
+  retainDownloads: false,
 };
 
 function readBrowserJSON(key) {
@@ -519,14 +520,98 @@ function formatDownloadSize(bytes) {
 function formatDownloadTime(value) {
   try { return new Date(value).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}); } catch(e) { return ''; }
 }
+const DOWNLOAD_BLOB_DB_NAME = 'editor-browser-downloads';
+const DOWNLOAD_BLOB_DB_VERSION = 1;
+const DOWNLOAD_BLOB_STORE = 'files';
+let downloadBlobDatabasePromise = null;
+
+function openDownloadBlobDatabase() {
+  if (!appSettings.retainDownloads || !('indexedDB' in window)) return Promise.resolve(null);
+  if (!downloadBlobDatabasePromise) {
+    downloadBlobDatabasePromise = new Promise(resolve => {
+      let request;
+      try {
+        request = indexedDB.open(DOWNLOAD_BLOB_DB_NAME, DOWNLOAD_BLOB_DB_VERSION);
+      } catch (_) {
+        resolve(null);
+        return;
+      }
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(DOWNLOAD_BLOB_STORE)) {
+          db.createObjectStore(DOWNLOAD_BLOB_STORE, { keyPath: 'id' });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    });
+  }
+  return downloadBlobDatabasePromise;
+}
+
+async function putPersistentDownloadBlob(id, blob) {
+  if (!(blob instanceof Blob) || !appSettings.retainDownloads) return;
+  const db = await openDownloadBlobDatabase();
+  if (!db) return;
+  await new Promise(resolve => {
+    try {
+      const transaction = db.transaction(DOWNLOAD_BLOB_STORE, 'readwrite');
+      transaction.objectStore(DOWNLOAD_BLOB_STORE).put({ id: Number(id), blob });
+      transaction.oncomplete = transaction.onerror = transaction.onabort = () => resolve();
+    } catch (_) { resolve(); }
+  });
+}
+
+async function getPersistentDownloadBlob(id) {
+  if (!appSettings.retainDownloads) return null;
+  const db = await openDownloadBlobDatabase();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const request = db.transaction(DOWNLOAD_BLOB_STORE, 'readonly')
+        .objectStore(DOWNLOAD_BLOB_STORE).get(Number(id));
+      request.onsuccess = () => resolve(request.result?.blob instanceof Blob ? request.result.blob : null);
+      request.onerror = () => resolve(null);
+    } catch (_) { resolve(null); }
+  });
+}
+
+async function clearPersistentDownloadBlobs() {
+  const db = await openDownloadBlobDatabase();
+  if (!db) return;
+  await new Promise(resolve => {
+    try {
+      const transaction = db.transaction(DOWNLOAD_BLOB_STORE, 'readwrite');
+      transaction.objectStore(DOWNLOAD_BLOB_STORE).clear();
+      transaction.oncomplete = transaction.onerror = transaction.onabort = () => resolve();
+    } catch (_) { resolve(); }
+  });
+}
+
 async function putDownloadCache(id,blob) {
-  if (blob instanceof Blob) downloadBlobCache.set(id,blob);
+  if (!(blob instanceof Blob)) return;
+  downloadBlobCache.set(id,blob);
+  await putPersistentDownloadBlob(id,blob);
 }
 async function getDownloadCache(id) {
-  return downloadBlobCache.get(id) || null;
+  const cached = downloadBlobCache.get(id);
+  if (cached) return cached;
+  const persisted = await getPersistentDownloadBlob(id);
+  if (persisted) downloadBlobCache.set(id,persisted);
+  return persisted;
 }
 async function deleteDownloadCache(id) {
   downloadBlobCache.delete(id);
+  const db = await openDownloadBlobDatabase();
+  if (!db) return;
+  await new Promise(resolve => {
+    try {
+      const transaction = db.transaction(DOWNLOAD_BLOB_STORE, 'readwrite');
+      transaction.objectStore(DOWNLOAD_BLOB_STORE).delete(Number(id));
+      transaction.oncomplete = transaction.onerror = transaction.onabort = () => resolve();
+    } catch (_) { resolve(); }
+  });
 }
 function getDownloadName(url,filename,response) {
   if (typeof filename === 'string' && filename.trim()) return filename.trim();
@@ -3415,6 +3500,7 @@ function updateSettings() {
   appSettings.primaryProxy = String(appSettings.primaryProxy || window.WorkerConfig?.proxy || '');
   document.getElementById('setting-default-tab').value = appSettings.defaultTab || '';
   document.getElementById('setting-restore-tabs').checked = appSettings.restoreTabs !== false;
+  document.getElementById('setting-retain-downloads').checked = appSettings.retainDownloads === true;
   document.getElementById('setting-proxy-url').value = appSettings.primaryProxy;
   document.getElementById('setting-fallback-proxy-url').value = appSettings.fallbackProxy;
   document.getElementById('setting-search-engine').value = appSettings.searchEngine;
@@ -3429,6 +3515,9 @@ function updateSettings() {
 function saveSettings() {
   appSettings.defaultTab = document.getElementById('setting-default-tab').value.trim();
   appSettings.restoreTabs = document.getElementById('setting-restore-tabs').checked;
+  const wasRetainingDownloads = appSettings.retainDownloads === true;
+  appSettings.retainDownloads = document.getElementById('setting-retain-downloads').checked;
+  if (wasRetainingDownloads && !appSettings.retainDownloads) clearPersistentDownloadBlobs();
   appSettings.primaryProxy = document.getElementById('setting-proxy-url').value.trim();
   appSettings.fallbackProxy = document.getElementById('setting-fallback-proxy-url').value;
   appSettings.searchEngine = document.getElementById('setting-search-engine').value;
