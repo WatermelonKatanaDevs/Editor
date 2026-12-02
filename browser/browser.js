@@ -155,6 +155,7 @@ function normalizeBookmarks(value) {
 const browserSessionStorageKey = 'browser.session.' + encodeURIComponent(browserQuery.get('session') || 'standalone');
 
 const BROWSER_TAB_TRANSFER_TYPE = 'application/x-editor-browser-tab+json';
+const EDITOR_WORKSPACE_FILES_TYPE = 'application/x-editor-workspace-files';
 const BROWSER_TAB_TRANSFER_CHANNEL = 'editor-browser-tab-transfer-v1';
 const browserInstanceId = 'browser-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 const pendingBrowserTabTransfers = new Map();
@@ -278,6 +279,45 @@ function normalizeBrowserTabTransfer(value, fallbackUrl = '') {
       historyIndex
     }
   };
+}
+
+function readEditorWorkspaceFilePaths(dataTransfer) {
+  if (!dataTransfer) return null;
+  let raw = '';
+  try { raw = dataTransfer.getData(EDITOR_WORKSPACE_FILES_TYPE); } catch (_) {}
+  if (!raw || raw.length > 262144) return null;
+  try {
+    const paths = JSON.parse(raw);
+    if (!Array.isArray(paths) || !paths.length || paths.length > 500) return null;
+    const normalized = [];
+    for (const value of paths) {
+      if (typeof value !== 'string' || !value.trim() || value.includes('\0')) return null;
+      const path = value.replace(/\\/g, '/').replace(/^\/+/, '');
+      const parts = path.split('/').filter(Boolean);
+      if (!parts.length || parts.some(part => part === '.' || part === '..')) return null;
+      normalized.push(parts.join('/'));
+    }
+    return [...new Set(normalized)];
+  } catch (_) {
+    return null;
+  }
+}
+
+function workspaceFileUrl(path) {
+  const parts = String(path || '').split('/').filter(Boolean);
+  if (!parts.length || parts.some(part => part === '.' || part === '..')) return null;
+  return 'file:///' + parts.map(part => encodeURIComponent(part)).join('/');
+}
+
+function openWorkspaceFilesInBrowser(paths) {
+  let opened = 0;
+  for (const path of paths || []) {
+    const url = workspaceFileUrl(path);
+    if (!url) continue;
+    createNewTab(url, true);
+    opened++;
+  }
+  return opened;
 }
 
 function readBrowserTabTransfer(dataTransfer) {
@@ -2369,7 +2409,7 @@ async function navigateToInTab(tab, rawUrl, isNewNavigation = true, reloadCurren
   const startTime = performance.now();
   const hasLoadedDocument = !!tab._hasLoadedDocument;
   let absoluteUrl = rawUrl.trim();
-  if (!absoluteUrl.startsWith('http') && !absoluteUrl.startsWith('data:')  && !absoluteUrl.startsWith('blob:')) {
+  if (!/^(?:https?:|data:|blob:|file:\/\/)/i.test(absoluteUrl)) {
     absoluteUrl = absoluteUrl.includes('.') && !absoluteUrl.includes(' ') ? 'https://' + absoluteUrl : appSettings.searchEngine + encodeURIComponent(absoluteUrl);
   }
 
@@ -2984,13 +3024,21 @@ function renderTabStrip() {
   if (!container.__browserTabDropBound) {
     container.__browserTabDropBound = true;
     container.addEventListener('dragover', event => {
-      const hasTransfer = Array.from(event.dataTransfer?.types || []).includes(BROWSER_TAB_TRANSFER_TYPE)
-        || Array.from(event.dataTransfer?.types || []).includes('text/uri-list');
-      if (!hasTransfer) return;
+      const types = Array.from(event.dataTransfer?.types || []);
+      const hasWorkspaceFiles = types.includes(EDITOR_WORKSPACE_FILES_TYPE);
+      const hasTransfer = types.includes(BROWSER_TAB_TRANSFER_TYPE) || types.includes('text/uri-list');
+      if (!hasTransfer && !hasWorkspaceFiles) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
+      event.dataTransfer.dropEffect = hasWorkspaceFiles ? 'copy' : 'move';
     });
     container.addEventListener('drop', event => {
+      const workspaceFiles = readEditorWorkspaceFilePaths(event.dataTransfer);
+      if (workspaceFiles) {
+        event.preventDefault();
+        event.stopPropagation();
+        openWorkspaceFilesInBrowser(workspaceFiles);
+        return;
+      }
       const transfer = readBrowserTabTransfer(event.dataTransfer);
       if (!transfer) return;
       event.preventDefault();
