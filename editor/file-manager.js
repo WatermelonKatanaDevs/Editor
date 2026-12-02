@@ -58,6 +58,9 @@
         }
       }
     } catch (_) {}
+    // Prefer image URLs embedded in the dragged markup over a surrounding
+    // anchor URL, which may point at the page rather than the image.
+    if (candidates.length) return candidates;
 
     // Native browser image drags often provide the resource URL here.
     try {
@@ -634,11 +637,8 @@
 
       const contentType = String(response.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
       const disposition = response.headers?.get?.('content-disposition') || '';
-      let hasSuggestedFilename = /filename\s*\*?\s*=/i.test(disposition);
-      if (!hasSuggestedFilename) {
-        try { hasSuggestedFilename = /\.[a-z0-9]{1,12}$/i.test(new URL(url).pathname); } catch (_) {}
-      }
-      if ((contentType === 'text/html' || contentType === 'application/xhtml+xml') && !hasSuggestedFilename) {
+      const hasDispositionFilename = /filename\s*\*?\s*=/i.test(disposition);
+      if ((contentType === 'text/html' || contentType === 'application/xhtml+xml') && !hasDispositionFilename) {
         throw new Error('The dropped URL returned a webpage, not a file. Drag the image itself rather than the page link.');
       }
 
