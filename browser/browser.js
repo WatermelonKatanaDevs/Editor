@@ -177,6 +177,7 @@ try {
       const pending = pendingBrowserTabTransfers.get(message.transferId);
       if (!pending) return;
       pendingBrowserTabTransfers.delete(message.transferId);
+      if (pending.timeout) clearTimeout(pending.timeout);
       closeTab(pending.tabId, null, { transferred: true });
     });
   }
@@ -324,7 +325,6 @@ function reorderBrowserTab(fromId, toId = null) {
   let toIndex = toId ? tabs.findIndex(tab => tab.id === toId) : tabs.length - 1;
   if (toIndex < 0 || fromIndex === toIndex) return false;
   const [draggedTab] = tabs.splice(fromIndex, 1);
-  if (fromIndex < toIndex) toIndex--;
   tabs.splice(Math.max(0, Math.min(toIndex, tabs.length)), 0, draggedTab);
   saveBrowserState();
   renderTabStrip();
