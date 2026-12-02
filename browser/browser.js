@@ -525,8 +525,8 @@ const DOWNLOAD_BLOB_DB_VERSION = 1;
 const DOWNLOAD_BLOB_STORE = 'files';
 let downloadBlobDatabasePromise = null;
 
-function openDownloadBlobDatabase() {
-  if (!appSettings.retainDownloads || !('indexedDB' in window)) return Promise.resolve(null);
+function openDownloadBlobDatabase(force = false) {
+  if ((!force && !appSettings.retainDownloads) || !('indexedDB' in window)) return Promise.resolve(null);
   if (!downloadBlobDatabasePromise) {
     downloadBlobDatabasePromise = new Promise(resolve => {
       let request;
@@ -578,7 +578,7 @@ async function getPersistentDownloadBlob(id) {
 }
 
 async function clearPersistentDownloadBlobs() {
-  const db = await openDownloadBlobDatabase();
+  const db = await openDownloadBlobDatabase(true);
   if (!db) return;
   await new Promise(resolve => {
     try {
