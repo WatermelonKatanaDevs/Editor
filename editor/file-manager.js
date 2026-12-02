@@ -462,7 +462,10 @@
             .map(path => this.nodeByPath.get(path))
             .filter(node => node && !node.isDir)
             .map(node => ({path: node.path, name: node.name}));
-          e.dataTransfer.setData('text/plain', this.readOnly
+          // External applications should receive useful text if they do not
+          // consume the native File objects below. Internal moves use the
+          // dedicated workspace-path payload instead.
+          e.dataTransfer.setData('text/plain', selectedFiles.length
             ? selectedFiles.map(item => item.name).join('\n')
             : JSON.stringify(paths));
           if (!this.readOnly) e.dataTransfer.setData('application/x-file-manager-paths', JSON.stringify(paths));
@@ -476,7 +479,7 @@
           editorFileDropToken = '';
           if (selectedFiles.length && this.fs && typeof File === 'function') {
             const sourceFs = this.fs;
-            if (this.readOnly && e.dataTransfer.items?.add) {
+            if (e.dataTransfer.items?.add) {
               for (const item of selectedFiles) {
                 try {
                   const bytes = sourceFs.readFileSync(item.path, 'binary');
