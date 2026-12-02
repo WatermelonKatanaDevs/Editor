@@ -17,7 +17,7 @@
           : Math.max(0, history.length - 1);
         const currentUrl = history[index] || value?.tab?.url || '';
         if (value?.version === 1 && value?.type === 'browser-tab' && value.tab && typeof value.tab === 'object'
-          && /^https?:\/\//i.test(currentUrl)) return value;
+          && (/^https?:\/\//i.test(currentUrl) || currentUrl === 'about:blank')) return value;
       } catch (_) {}
     }
     let url = '';
@@ -31,7 +31,7 @@
         if (/^https?:\/\//i.test(plain)) url = plain;
       } catch (_) {}
     }
-    if (!/^https?:\/\//i.test(url)) return null;
+    if (!/^https?:\/\//i.test(url) && url !== 'about:blank') return null;
     return {
       version: 1,
       type: 'browser-tab',
