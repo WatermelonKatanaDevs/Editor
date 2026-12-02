@@ -615,17 +615,33 @@ function renderDownloads() {
       row.ondragstart = (e) => {
         e.dataTransfer.effectAllowed = 'copy';
         let token = '';
-        try {
-          const blob = downloadBlobCache.get(d.id);
-          if (blob instanceof Blob) {
-            const file = new File([blob],d.name || 'download',{type:d.contentType || blob.type || 'application/octet-stream',lastModified:d.finishedAt || Date.now()});
+        const name = d.name || 'download';
+        const blob = downloadBlobCache.get(d.id);
+        if (blob instanceof Blob) {
+          const mimeType = d.contentType || blob.type || 'application/octet-stream';
+          try {
+            const file = new File([blob],name,{type:mimeType,lastModified:d.finishedAt || Date.now()});
+            if (e.dataTransfer.items?.add) e.dataTransfer.items.add(file);
             const bridge = window.parent && window.parent !== window ? window.parent.__editorFileDropBridge : null;
             token = bridge?.register?.(file) || '';
+          } catch (_) {}
+
+          // Keep one Blob URL per completed download for the lifetime of this
+          // Browser instance. It remains usable when a drop target ignores
+          // File items but accepts a link, and repeated drags reuse the URL.
+          if (!d._dragBlobUrl) {
+            try { d._dragBlobUrl = URL.createObjectURL(blob); } catch (_) {}
           }
-        } catch (_) {}
+          if (d._dragBlobUrl) {
+            e.dataTransfer.setData('text/uri-list',d._dragBlobUrl);
+            const safeName = name.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+            const safeUrl = d._dragBlobUrl.replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+            e.dataTransfer.setData('text/html','<a href="'+safeUrl+'">'+safeName+'</a>');
+          }
+        }
         e.dataTransfer.setData('application/x-proxy-download',token);
         e.dataTransfer.setData('application/x-proxy-download-id',String(d.id));
-        e.dataTransfer.setData('text/plain',d.name || 'download');
+        e.dataTransfer.setData('text/plain',name);
       };
       row.onclick = () => saveCachedDownload(d.id);
     }
