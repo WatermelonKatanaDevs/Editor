@@ -466,8 +466,11 @@
             ? selectedFiles.map(item => item.name).join('\n')
             : JSON.stringify(paths));
           if (!this.readOnly) e.dataTransfer.setData('application/x-file-manager-paths', JSON.stringify(paths));
+          if (selectedFiles.length) {
+            e.dataTransfer.setData('application/x-editor-workspace-files', JSON.stringify(selectedFiles.map(item => item.path)));
+          }
           // Keep internal explorer drags as moves, while also exposing selected files
-          // to the embedded browser's custom upload picker through a separate type.
+          // to the Editor workbench and embedded browser through separate data types.
           e.dataTransfer.effectAllowed = this.readOnly ? 'copy' : 'copyMove';
           if (editorFileDropToken) window.__editorFileDropBridge?.release?.(editorFileDropToken);
           editorFileDropToken = '';
