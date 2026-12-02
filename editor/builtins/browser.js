@@ -15,7 +15,7 @@
     const defaultBrowserUrl = configuredBrowserDefault || projectRunUrl;
     const browserSessionId = String(t.browserSessionId || t.id);
     const sessionKey = ['project', state.projectId || state.projectKey || 'workspace', browserSessionId].join(':');
-    const savedSession = state.browserSessions?.[sessionKey] || null;
+    const savedSession = state.browserSessions?.[sessionKey] || t.browserInitialSession || null;
     const browserParams = new URLSearchParams({start: defaultBrowserUrl, default: defaultBrowserUrl, defer: '1', session: sessionKey});
     const saveBrowserSession = session => {
       if (!Array.isArray(session?.tabs) || session.tabs.length > 50) return;
