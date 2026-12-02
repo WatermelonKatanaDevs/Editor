@@ -4,6 +4,24 @@
   let activeWorkbench = null;
   let activeGroup = null;
   const BROWSER_TAB_TRANSFER_TYPE = 'application/x-editor-browser-tab+json';
+  const EDITOR_WORKSPACE_FILES_TYPE = 'application/x-editor-workspace-files';
+  function readEditorWorkspaceFilesDrop(dataTransfer) {
+    if (!dataTransfer) return null;
+    let raw = '';
+    try { raw = dataTransfer.getData(EDITOR_WORKSPACE_FILES_TYPE); } catch (_) {}
+    if (!raw || raw.length > 262144) return null;
+    try {
+      const paths = JSON.parse(raw);
+      if (!Array.isArray(paths) || !paths.length || paths.length > 500
+        || paths.some(path => typeof path !== 'string' || !path.trim())) return null;
+      return [...new Set(paths.map(path => path.trim()))];
+    } catch (_) {
+      return null;
+    }
+  }
+  function hasEditorWorkspaceFilesDrop(dataTransfer) {
+    return Array.from(dataTransfer?.types || []).includes(EDITOR_WORKSPACE_FILES_TYPE);
+  }
   function readBrowserTabDrop(dataTransfer) {
     if (!dataTransfer) return null;
     let raw = '';
@@ -49,6 +67,7 @@
       this.onClose = options.onClose || (() => {});
       this.onBuiltin = options.onBuiltin || (() => {});
       this.onBrowserTabDrop = options.onBrowserTabDrop || (() => {});
+      this.onFilesDrop = options.onFilesDrop || (() => {});
       this.onLayoutChange = options.onLayoutChange || (() => {});
       this.restoring = false;
       this.groups = new Map();
@@ -215,10 +234,11 @@
       g.viewBody = body;
       bar.addEventListener('dragover', e => {
         const browserTransfer = hasBrowserTabDrop(e.dataTransfer);
-        if (!(activeDrag || this.dragInfo) && !browserTransfer) return;
+        const filesTransfer = hasEditorWorkspaceFilesDrop(e.dataTransfer);
+        if (!(activeDrag || this.dragInfo) && !browserTransfer && !filesTransfer) return;
         e.preventDefault();
         e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
+        e.dataTransfer.dropEffect = filesTransfer ? 'copy' : 'move';
         bar.classList.add('dragover');
       });
       bar.addEventListener('dragleave', e => {
@@ -233,10 +253,17 @@
           return;
         }
         const transfer = readBrowserTabDrop(e.dataTransfer);
-        if (!transfer) return;
+        if (transfer) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.onBrowserTabDrop(transfer, g);
+          return;
+        }
+        const paths = readEditorWorkspaceFilesDrop(e.dataTransfer);
+        if (!paths) return;
         e.preventDefault();
         e.stopPropagation();
-        this.onBrowserTabDrop(transfer, g);
+        this.onFilesDrop(paths, g);
       });
       return el;
     }
@@ -700,9 +727,12 @@
       const el = e.target.closest('.workbench-group');
       if (!el || !this.root.contains(el)) return;
       if (!info) {
-        if (!hasBrowserTabDrop(e.dataTransfer) || !readBrowserTabDrop(e.dataTransfer)) return;
+        const browserTransfer = hasBrowserTabDrop(e.dataTransfer) && readBrowserTabDrop(e.dataTransfer);
+        const filesTransfer = hasEditorWorkspaceFilesDrop(e.dataTransfer) && readEditorWorkspaceFilesDrop(e.dataTransfer);
+        if (!browserTransfer && !filesTransfer) return;
         e.preventDefault();
         e.stopPropagation();
+        e.dataTransfer.dropEffect = filesTransfer ? 'copy' : 'move';
         return;
       }
       const target = this.groups.get(el.dataset.group);
@@ -723,12 +753,21 @@
         return;
       }
       if (!info) {
-        const transfer = readBrowserTabDrop(e.dataTransfer);
         const target = this.groups.get(el.dataset.group);
-        if (!transfer || !target) return;
+        if (!target) return;
+        const transfer = readBrowserTabDrop(e.dataTransfer);
+        if (transfer) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.onBrowserTabDrop(transfer, target);
+          this.hideDropPreview();
+          return;
+        }
+        const paths = readEditorWorkspaceFilesDrop(e.dataTransfer);
+        if (!paths) return;
         e.preventDefault();
         e.stopPropagation();
-        this.onBrowserTabDrop(transfer, target);
+        this.onFilesDrop(paths, target);
         this.hideDropPreview();
         return;
       }
