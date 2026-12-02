@@ -727,8 +727,8 @@
       const el = e.target.closest('.workbench-group');
       if (!el || !this.root.contains(el)) return;
       if (!info) {
-        const browserTransfer = hasBrowserTabDrop(e.dataTransfer) && readBrowserTabDrop(e.dataTransfer);
-        const filesTransfer = hasEditorWorkspaceFilesDrop(e.dataTransfer) && readEditorWorkspaceFilesDrop(e.dataTransfer);
+        const browserTransfer = hasBrowserTabDrop(e.dataTransfer);
+        const filesTransfer = hasEditorWorkspaceFilesDrop(e.dataTransfer);
         if (!browserTransfer && !filesTransfer) return;
         e.preventDefault();
         e.stopPropagation();
