@@ -2127,20 +2127,24 @@ window.__editorInitPromise = (async function () {
     };
     const rawTab = value.tab;
     const rawHistory = Array.isArray(rawTab.history) ? rawTab.history : [];
-    const requestedIndex = Math.max(0, Math.min(
-      Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : rawHistory.length - 1,
-      Math.max(0, rawHistory.length - 1)
-    ));
+    const requestedIndex = rawHistory.length
+      ? Math.max(0, Math.min(Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : rawHistory.length - 1, rawHistory.length - 1))
+      : -1;
     const url = rawHistory[requestedIndex] || rawTab.url;
     if (!isSafeUrl(url)) return null;
-    const history = rawHistory.filter(isSafeUrl).slice(-200);
-    let historyIndex = history.indexOf(url);
-    if (historyIndex < 0) {
-      history.push(url);
-      if (history.length > 200) history.shift();
-      historyIndex = history.indexOf(url);
+    const safeEntries = rawHistory.map((item, index) => ({
+      url: index === requestedIndex && !isSafeUrl(item) ? url : item,
+      index
+    })).filter(entry => isSafeUrl(entry.url));
+    let currentPosition = safeEntries.findIndex(entry => entry.index === requestedIndex);
+    if (currentPosition < 0) {
+      safeEntries.push({ url, index: requestedIndex < 0 ? 0 : requestedIndex });
+      currentPosition = safeEntries.length - 1;
     }
-    if (!history.length) history.push(url);
+    const historyStart = Math.max(0, Math.min(safeEntries.length - 200, currentPosition - 100));
+    const selectedHistory = safeEntries.slice(historyStart, historyStart + 200);
+    const history = selectedHistory.map(entry => entry.url);
+    const historyIndex = currentPosition - historyStart;
     const tabId = 'tab-' + Math.random().toString(36).slice(2, 11);
     return {
       transferId: typeof value.transferId === 'string' ? value.transferId.slice(0, 160) : '',
