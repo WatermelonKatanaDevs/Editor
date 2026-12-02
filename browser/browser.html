@@ -140,6 +140,10 @@
             <input type="checkbox" id="setting-restore-tabs" class="rounded bg-gray-800 border-gray-700" checked>
             <label for="setting-restore-tabs" class="text-gray-300">Restore open tabs</label>
           </div>
+          <div class="flex items-center gap-2">
+            <input type="checkbox" id="setting-retain-downloads" class="rounded bg-gray-800 border-gray-700">
+            <label for="setting-retain-downloads" class="text-gray-300">Retain downloaded files in IndexedDB</label>
+          </div>
           <div class="flex items-center gap-2 pt-2 border-t border-gray-800">
             <input type="checkbox" id="setting-clear-devtools-reload" class="rounded bg-gray-800 border-gray-700" checked onchange="appSettings.clearDevToolsOnReload=this.checked">
             <label for="setting-clear-devtools-reload" class="text-gray-300">Clear Console & Network on reload</label>
