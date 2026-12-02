@@ -160,6 +160,177 @@ function normalizeBookmarks(value) {
 }
 
 const browserSessionStorageKey = 'browser.session.' + encodeURIComponent(browserQuery.get('session') || 'standalone');
+
+const BROWSER_TAB_TRANSFER_TYPE = 'application/x-editor-browser-tab+json';
+const BROWSER_TAB_TRANSFER_CHANNEL = 'editor-browser-tab-transfer-v1';
+const browserInstanceId = 'browser-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+const pendingBrowserTabTransfers = new Map();
+const receivedBrowserTabTransfers = new Set();
+let browserTabTransferChannel = null;
+
+try {
+  if (typeof BroadcastChannel === 'function') {
+    browserTabTransferChannel = new BroadcastChannel(BROWSER_TAB_TRANSFER_CHANNEL);
+    browserTabTransferChannel.addEventListener('message', event => {
+      const message = event.data;
+      if (!message || message.type !== 'received' || message.sourceInstanceId !== browserInstanceId) return;
+      const pending = pendingBrowserTabTransfers.get(message.transferId);
+      if (!pending) return;
+      pendingBrowserTabTransfers.delete(message.transferId);
+      closeTab(pending.tabId, null, { transferred: true });
+    });
+  }
+} catch (_) {
+  browserTabTransferChannel = null;
+}
+
+function isTransferableBrowserUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' || (url.protocol === 'about:' && url.href === 'about:blank');
+  } catch (_) {
+    return false;
+  }
+}
+
+function createBrowserTabTransfer(tab) {
+  if (!tab) return null;
+  const fullHistory = Array.isArray(tab.page?.history) ? tab.page.history.filter(value => typeof value === 'string' && value) : [];
+  const historyOffset = Math.max(0, fullHistory.length - 200);
+  const history = fullHistory.slice(historyOffset);
+  const originalIndex = Number.isInteger(tab.page?.historyIndex) ? tab.page.historyIndex : history.length - 1;
+  const historyIndex = Math.max(0, Math.min(originalIndex - historyOffset, history.length - 1));
+  const url = history[historyIndex] || tab.url;
+  if (!isTransferableBrowserUrl(url)) return null;
+  return {
+    version: 1,
+    type: 'browser-tab',
+    transferId: 'transfer-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+    sourceInstanceId: browserInstanceId,
+    sourceTabId: tab.id,
+    tab: {
+      id: 'tab-' + Math.random().toString(36).slice(2, 11),
+      url,
+      title: String(tab.title || url).slice(0, 500),
+      favicon: typeof tab.favicon === 'string' ? tab.favicon.slice(0, 4096) : DEFAULT_FAVICON,
+      deviceEmulation: tab.deviceEmulation && typeof tab.deviceEmulation === 'object' ? { ...tab.deviceEmulation } : null,
+      history,
+      historyIndex
+    }
+  };
+}
+
+function normalizeBrowserTabTransfer(value, fallbackUrl = '') {
+  if (!value || value.version !== 1 || value.type !== 'browser-tab' || !value.tab || typeof value.tab !== 'object') {
+    if (!isTransferableBrowserUrl(fallbackUrl)) return null;
+    value = {
+      version: 1,
+      type: 'browser-tab',
+      tab: { url: fallbackUrl, title: fallbackUrl, history: [fallbackUrl], historyIndex: 0 }
+    };
+  }
+  const rawTab = value.tab;
+  const history = (Array.isArray(rawTab.history) ? rawTab.history : [])
+    .filter(item => isTransferableBrowserUrl(item)).slice(-200);
+  const requestedIndex = Number.isInteger(rawTab.historyIndex) ? rawTab.historyIndex : history.length - 1;
+  const historyIndex = history.length ? Math.max(0, Math.min(requestedIndex, history.length - 1)) : 0;
+  const url = history[historyIndex] || rawTab.url;
+  if (!isTransferableBrowserUrl(url)) return null;
+  if (!history.length) history.push(url);
+  return {
+    version: 1,
+    type: 'browser-tab',
+    transferId: typeof value.transferId === 'string' ? value.transferId.slice(0, 160) : '',
+    sourceInstanceId: typeof value.sourceInstanceId === 'string' ? value.sourceInstanceId.slice(0, 160) : '',
+    sourceTabId: typeof value.sourceTabId === 'string' ? value.sourceTabId.slice(0, 160) : '',
+    tab: {
+      id: 'tab-' + Math.random().toString(36).slice(2, 11),
+      url,
+      title: String(rawTab.title || url).slice(0, 500),
+      favicon: typeof rawTab.favicon === 'string' && (/^https?:\/\//i.test(rawTab.favicon) || /^data:image\//i.test(rawTab.favicon))
+        ? rawTab.favicon.slice(0, 4096)
+        : DEFAULT_FAVICON,
+      deviceEmulation: rawTab.deviceEmulation && typeof rawTab.deviceEmulation === 'object'
+        ? { ...rawTab.deviceEmulation }
+        : null,
+      history,
+      historyIndex
+    }
+  };
+}
+
+function readBrowserTabTransfer(dataTransfer) {
+  if (!dataTransfer) return null;
+  let raw = '';
+  try { raw = dataTransfer.getData(BROWSER_TAB_TRANSFER_TYPE); } catch (_) {}
+  if (raw) {
+    try {
+      const transfer = normalizeBrowserTabTransfer(JSON.parse(raw));
+      if (transfer) return transfer;
+    } catch (_) {}
+  }
+  let fallbackUrl = '';
+  try {
+    fallbackUrl = String(dataTransfer.getData('text/uri-list') || '')
+      .split(/\r?\n/).find(line => line && !line.startsWith('#')) || '';
+  } catch (_) {}
+  if (!fallbackUrl) {
+    try {
+      const plain = String(dataTransfer.getData('text/plain') || '').trim();
+      if (isTransferableBrowserUrl(plain)) fallbackUrl = plain;
+    } catch (_) {}
+  }
+  return normalizeBrowserTabTransfer(null, fallbackUrl);
+}
+
+function acknowledgeBrowserTabTransfer(transfer) {
+  if (!transfer?.transferId || !transfer.sourceInstanceId || !browserTabTransferChannel) return false;
+  try {
+    browserTabTransferChannel.postMessage({
+      type: 'received',
+      transferId: transfer.transferId,
+      sourceInstanceId: transfer.sourceInstanceId,
+      destinationInstanceId: browserInstanceId
+    });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function importBrowserTabTransfer(value, options = {}) {
+  const transfer = normalizeBrowserTabTransfer(value);
+  if (!transfer) throw new Error('The dragged Browser tab does not contain a transferable URL.');
+  if (transfer.transferId && receivedBrowserTabTransfers.has(transfer.transferId)) {
+    acknowledgeBrowserTabTransfer(transfer);
+    return getActiveTab();
+  }
+  if (transfer.transferId) {
+    receivedBrowserTabTransfers.add(transfer.transferId);
+    if (receivedBrowserTabTransfers.size > 500) {
+      const first = receivedBrowserTabTransfers.values().next().value;
+      receivedBrowserTabTransfers.delete(first);
+    }
+  }
+  const tab = createNewTab(transfer.tab.url, options.activate !== false, transfer.tab);
+  if (options.acknowledge !== false) acknowledgeBrowserTabTransfer(transfer);
+  return tab;
+}
+
+function reorderBrowserTab(fromId, toId = null) {
+  const fromIndex = tabs.findIndex(tab => tab.id === fromId);
+  if (fromIndex < 0) return false;
+  let toIndex = toId ? tabs.findIndex(tab => tab.id === toId) : tabs.length - 1;
+  if (toIndex < 0 || fromIndex === toIndex) return false;
+  const [draggedTab] = tabs.splice(fromIndex, 1);
+  if (fromIndex < toIndex) toIndex--;
+  tabs.splice(Math.max(0, Math.min(toIndex, tabs.length)), 0, draggedTab);
+  saveBrowserState();
+  renderTabStrip();
+  return true;
+}
+
 let historyLog = [];
 let tabs = [];
 let activeTabId = null;
@@ -1909,7 +2080,7 @@ function switchTab(tabId) {
   if (!isRestoringBrowserSession) saveBrowserState();
 }
 
-function closeTab(tabId, event) {
+function closeTab(tabId, event, options = {}) {
   if (event) event.stopPropagation();
 
   const index = tabs.findIndex(t => t.id === tabId);
@@ -1919,11 +2090,13 @@ function closeTab(tabId, event) {
   window.dispatchEvent(new CustomEvent('browser-tab-closed',{detail:{tab:tabToRemove,page:tabToRemove.page}}));
   const currentUrl = tabToRemove.page.history[tabToRemove.page.historyIndex] || getBrowserDefaultTab();
 
-  closedTabsStack.push({
-    url: currentUrl,
-    history: [...tabToRemove.page.history],
-    historyIndex: tabToRemove.page.historyIndex
-  });
+  if (!options.transferred) {
+    closedTabsStack.push({
+      url: currentUrl,
+      history: [...tabToRemove.page.history],
+      historyIndex: tabToRemove.page.historyIndex
+    });
+  }
 
   tabToRemove.page?.remove?.();
   tabToRemove.iframe.remove();
@@ -1969,8 +2142,8 @@ function getActiveTab() {
 function restoreBrowserSession() {
   if (browserSessionRestoreAttempted) return tabs.length > 0;
   browserSessionRestoreAttempted = true;
-  if (appSettings.restoreTabs === false) return false;
   const projectSession = window.__editorBrowserSessionRestoreData;
+  if (appSettings.restoreTabs === false && !projectSession) return false;
   window.__editorBrowserSessionRestoreData = null;
   const saved = projectSession && typeof projectSession === 'object'
     ? projectSession
@@ -2765,66 +2938,84 @@ function handleUrlSubmit(e) {
 
 function renderTabStrip() {
   const container = document.getElementById('tabs-list');
+  if (!container) return;
   container.innerHTML = '';
+
+  if (!container.__browserTabDropBound) {
+    container.__browserTabDropBound = true;
+    container.addEventListener('dragover', event => {
+      const hasTransfer = Array.from(event.dataTransfer?.types || []).includes(BROWSER_TAB_TRANSFER_TYPE)
+        || Array.from(event.dataTransfer?.types || []).includes('text/uri-list');
+      if (!hasTransfer) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    });
+    container.addEventListener('drop', event => {
+      const transfer = readBrowserTabTransfer(event.dataTransfer);
+      if (!transfer) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const target = event.target.closest('.tab');
+      if (transfer.sourceInstanceId === browserInstanceId && transfer.sourceTabId) {
+        reorderBrowserTab(transfer.sourceTabId, target?.dataset.tabId || null);
+        return;
+      }
+      importBrowserTabTransfer(transfer);
+    });
+  }
 
   tabs.forEach(tab => {
     const tabEl = document.createElement('div');
-    tabEl.className = `tab ${tab.id === activeTabId ? 'active' : ''}`;
+    tabEl.className = 'tab ' + (tab.id === activeTabId ? 'active' : '');
     tabEl.draggable = true;
     tabEl.dataset.tabId = tab.id;
     tabEl.onclick = () => {
       if (!tabEl._wasDragged) switchTab(tab.id);
       tabEl._wasDragged = false;
     };
-
-    tabEl.onauxclick = (e) => {
-      if (e.button === 1) closeTab(tab.id, e);
+    tabEl.onauxclick = event => {
+      if (event.button === 1) closeTab(tab.id, event);
     };
-
-    tabEl.addEventListener('dragstart', (e) => {
-      tabEl._wasDragged = false;
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', tab.id);
+    tabEl.addEventListener('dragstart', event => {
+      tabEl._wasDragged = true;
+      const transfer = createBrowserTabTransfer(tab);
+      event.dataTransfer.effectAllowed = 'move';
+      if (transfer) {
+        try { event.dataTransfer.setData(BROWSER_TAB_TRANSFER_TYPE, JSON.stringify(transfer)); } catch (_) {}
+        try { event.dataTransfer.setData('text/uri-list', transfer.tab.url + '\r\n'); } catch (_) {}
+        try { event.dataTransfer.setData('text/plain', transfer.tab.url); } catch (_) {}
+        if (transfer.transferId && browserTabTransferChannel) {
+          const timeout = setTimeout(() => pendingBrowserTabTransfers.delete(transfer.transferId), 60000);
+          pendingBrowserTabTransfers.set(transfer.transferId, { tabId: tab.id, timeout });
+        }
+      } else {
+        try { event.dataTransfer.setData('text/uri-list', (tab.url || '') + '\r\n'); } catch (_) {}
+        try { event.dataTransfer.setData('text/plain', tab.url || ''); } catch (_) {}
+      }
       tabEl.classList.add('dragging');
     });
-
     tabEl.addEventListener('dragend', () => {
       tabEl.classList.remove('dragging');
       setTimeout(() => { tabEl._wasDragged = false; }, 0);
     });
 
-    tabEl.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-    });
-
-    tabEl.addEventListener('drop', (e) => {
-      e.preventDefault();
-      const draggedId = e.dataTransfer.getData('text/plain');
-      if (!draggedId || draggedId === tab.id) return;
-
-      const fromIndex = tabs.findIndex(t => t.id === draggedId);
-      const toIndex = tabs.findIndex(t => t.id === tab.id);
-      if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return;
-
-      const [draggedTab] = tabs.splice(fromIndex, 1);
-      tabs.splice(toIndex, 0, draggedTab);
-      tabEl._wasDragged = true;
-      saveBrowserState();
-      renderTabStrip();
-    });
-
-    const displayTitle = tab.title || tab.url;
-
-    tabEl.innerHTML = `
-      <img class="tab-favicon" src="${tab.favicon}" onerror="this.src=\`${DEFAULT_FAVICON}\`" alt="icon">
-      <span class="tab-title" title="${displayTitle}">${displayTitle}</span>
-      <span class="tab-close" onclick="closeTab('${tab.id}', event)">✕</span>
-    `;
+    const favicon = document.createElement('img');
+    favicon.className = 'tab-favicon';
+    favicon.alt = 'icon';
+    favicon.src = tab.favicon || DEFAULT_FAVICON;
+    favicon.onerror = () => { favicon.src = DEFAULT_FAVICON; };
+    const title = document.createElement('span');
+    title.className = 'tab-title';
+    title.title = tab.title || tab.url || '';
+    title.textContent = tab.title || tab.url || '';
+    const close = document.createElement('span');
+    close.className = 'tab-close';
+    close.textContent = '✕';
+    close.onclick = event => closeTab(tab.id, event);
+    tabEl.append(favicon, title, close);
     container.appendChild(tabEl);
   });
 }
-
 function updateToolbarUI() {
   const tab = getActiveTab();
   if (!tab) return;
@@ -3152,14 +3343,17 @@ window.getBrowserDefaultTab = getBrowserDefaultTab;
 window.setBrowserDefaultTab = setBrowserDefaultTab;
 window.setBrowserChromeHidden = setBrowserChromeHidden;
 window.loadBrowserURL = loadBrowserURL;
+window.importBrowserTab = (transfer, options = {}) => importBrowserTabTransfer(transfer, options);
+window.getBrowserSessionSnapshot = getBrowserSessionSnapshot;
 window.setBrowserSessionRestoreData = function(session) {
   if (browserSessionRestoreAttempted || tabs.length) return false;
   window.__editorBrowserSessionRestoreData = session && typeof session === 'object' ? session : null;
   return true;
 };
 window.hasSavedBrowserSession = function() {
-  if (appSettings.restoreTabs === false) return false;
-  const saved = window.__editorBrowserSessionRestoreData || getStorageItem(browserSessionStorageKey);
+  const injected = window.__editorBrowserSessionRestoreData;
+  if (appSettings.restoreTabs === false && !injected) return false;
+  const saved = injected || getStorageItem(browserSessionStorageKey);
   return Array.isArray(saved?.tabs) && saved.tabs.some(tab => tab && typeof tab.url === 'string' && tab.url.trim());
 };
 window.getAIBrowserOutput = function(options={}) {
