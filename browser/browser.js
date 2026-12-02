@@ -180,6 +180,13 @@ try {
   browserTabTransferChannel = null;
 }
 
+function getExternalBrowserDragUrl(value) {
+  const url = String(value || '');
+  if (!/^(?:blob|data):/i.test(url)) return url;
+  const fragmentIndex = url.indexOf('#');
+  return fragmentIndex < 0 ? url : url.slice(0, fragmentIndex);
+}
+
 function isTransferableBrowserUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return false;
   try {
@@ -3216,15 +3223,17 @@ function renderTabStrip() {
       event.dataTransfer.effectAllowed = 'move';
       if (transfer) {
         try { event.dataTransfer.setData(BROWSER_TAB_TRANSFER_TYPE, JSON.stringify(transfer)); } catch (_) {}
-        try { event.dataTransfer.setData('text/uri-list', transfer.tab.url + '\r\n'); } catch (_) {}
-        try { event.dataTransfer.setData('text/plain', transfer.tab.url); } catch (_) {}
+        const externalUrl = getExternalBrowserDragUrl(transfer.tab.url);
+        try { event.dataTransfer.setData('text/uri-list', externalUrl + '\r\n'); } catch (_) {}
+        try { event.dataTransfer.setData('text/plain', externalUrl); } catch (_) {}
         if (transfer.transferId && browserTabTransferChannel) {
           const timeout = setTimeout(() => pendingBrowserTabTransfers.delete(transfer.transferId), 60000);
           pendingBrowserTabTransfers.set(transfer.transferId, { tabId: tab.id, timeout });
         }
       } else {
-        try { event.dataTransfer.setData('text/uri-list', (tab.url || '') + '\r\n'); } catch (_) {}
-        try { event.dataTransfer.setData('text/plain', tab.url || ''); } catch (_) {}
+        const externalUrl = getExternalBrowserDragUrl(tab.url);
+        try { event.dataTransfer.setData('text/uri-list', externalUrl + '\r\n'); } catch (_) {}
+        try { event.dataTransfer.setData('text/plain', externalUrl); } catch (_) {}
       }
       tabEl.classList.add('dragging');
     });
