@@ -33,6 +33,26 @@
     if (lower === 'cakefile') return 'text/x-coffeescript';
     return EDITOR_FILE_MIME_TYPES[lower.split('.').pop()] || '';
   }
+  // Keep workspace Blob URLs alive for the lifetime of the page. Reuse a URL
+  // when the same path still contains identical bytes; changed contents get a
+  // new URL so already-open tabs keep showing the old resource.
+  function workspaceBlobUrl(path, bytes, name) {
+    const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let hashA = 0x811c9dc5, hashB = 0x9e3779b9;
+    for (let i = 0; i < data.length; i++) {
+      const value = data[i];
+      hashA = Math.imul(hashA ^ value, 0x01000193);
+      hashB = Math.imul(hashB ^ value, 0x85ebca6b);
+    }
+    const signature = data.length + ':' + (hashA >>> 0).toString(16) + ':' + (hashB >>> 0).toString(16);
+    const cache = window.__editorWorkspaceBlobUrlCache || (window.__editorWorkspaceBlobUrlCache = new Map());
+    const cached = cache.get(path);
+    if (cached?.signature === signature) return cached.url;
+    const url = URL.createObjectURL(new Blob([data], {type: editorFileMimeType(name) || 'application/octet-stream'}));
+    cache.set(path, {signature, url});
+    return url;
+  }
+
   function externalDropUrls(transfer) {
     if (!transfer) return [];
     const candidates = [];
@@ -557,6 +577,22 @@
           if (!this.readOnly) e.dataTransfer.setData('application/x-file-manager-paths', JSON.stringify(paths));
           if (selectedFiles.length) {
             e.dataTransfer.setData('application/x-editor-workspace-files', JSON.stringify(selectedFiles.map(item => item.path)));
+            // Expose navigable Blob URLs as link data so dragging a workspace
+            // file onto the real browser's tab strip opens its contents.
+            const blobUrls = [];
+            for (const item of selectedFiles) {
+              try {
+                const bytes = this.fs.readFileSync(item.path, 'binary');
+                if (bytes != null) blobUrls.push(workspaceBlobUrl(item.path, bytes, item.name));
+              } catch (_) {}
+            }
+            if (blobUrls.length) {
+              e.dataTransfer.setData('text/uri-list', blobUrls.join('\\r\\n'));
+              e.dataTransfer.setData('text/html', blobUrls.map((url, index) =>
+                '<a href="' + url.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">' +
+                String(selectedFiles[index]?.name || 'file').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])) + '</a>'
+              ).join(' '));
+            }
           }
           // Keep internal explorer drags as moves, while also exposing selected files
           // to the Editor workbench and embedded browser through separate data types.
