@@ -33,9 +33,87 @@
     if (lower === 'cakefile') return 'text/x-coffeescript';
     return EDITOR_FILE_MIME_TYPES[lower.split('.').pop()] || '';
   }
+  function externalDropUrls(transfer) {
+    if (!transfer) return [];
+    const candidates = [];
+    const add = value => {
+      const raw = String(value || '').trim();
+      if (!raw) return;
+      try {
+        const url = new URL(raw, document.baseURI);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+        if (!candidates.includes(url.href)) candidates.push(url.href);
+      } catch (_) {}
+    };
+
+    // Webpage image drags commonly expose the image element as text/html.
+    try {
+      const html = transfer.getData('text/html');
+      if (html && typeof DOMParser === 'function') {
+        const parsed = new DOMParser().parseFromString(html, 'text/html');
+        for (const image of parsed.querySelectorAll('img')) {
+          add(image.getAttribute('src'));
+          add(image.getAttribute('data-src'));
+          add(image.currentSrc);
+        }
+      }
+    } catch (_) {}
+
+    // Native browser image drags often provide the resource URL here.
+    try {
+      const uriList = transfer.getData('text/uri-list');
+      for (const line of String(uriList || '').split(/\r?\n/)) {
+        const value = line.trim();
+        if (value && !value.startsWith('#')) add(value);
+      }
+    } catch (_) {}
+
+    // Some sites only populate text/plain. Accept URL-shaped text, not labels.
+    try {
+      const plain = transfer.getData('text/plain');
+      for (const match of String(plain || '').match(/https?:\/\/[^\s"'<>]+/g) || []) {
+        add(match.replace(/[),.;]+$/, ''));
+      }
+    } catch (_) {}
+    return candidates;
+  }
+
+  function externalDropFilename(response, sourceUrl, mimeType) {
+    let name = '';
+    const disposition = response.headers?.get?.('content-disposition') || '';
+    const encodedName = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+    const plainName = disposition.match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i);
+    try {
+      if (encodedName) name = decodeURIComponent(encodedName[1].trim().replace(/^"|"$/g, ''));
+      else if (plainName) name = (plainName[1] || plainName[2] || '').trim();
+    } catch (_) {}
+    if (!name) {
+      try {
+        const url = new URL(sourceUrl);
+        name = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() || '');
+      } catch (_) {}
+    }
+    name = String(name || '').replace(/[\/\\\u0000-\u001f\u007f]/g, '_').trim();
+    if (!name || name === '.' || name === '..') name = 'download';
+
+    const extensions = {
+      'image/jpeg':'jpg', 'image/png':'png', 'image/gif':'gif',
+      'image/webp':'webp', 'image/avif':'avif', 'image/svg+xml':'svg',
+      'image/bmp':'bmp', 'image/x-icon':'ico', 'image/apng':'apng',
+      'audio/mpeg':'mp3', 'audio/wav':'wav', 'audio/ogg':'ogg',
+      'video/mp4':'mp4', 'video/webm':'webm', 'application/pdf':'pdf',
+      'application/zip':'zip'
+    };
+    if (!/\.[a-z0-9]{1,12}$/i.test(name) && extensions[mimeType]) {
+      name += '.' + extensions[mimeType];
+    }
+    return name;
+  }
+
   class FileManager {
     constructor(options = {}) {
       this.fs = options.fs || null;
+      this.network = options.network || window.__sharedBrowserNetwork || null;
       this.tree = options.tree;
       this.contextMenu = options.contextMenu;
       this.fileInput = options.fileInput;
@@ -373,7 +451,12 @@
         li?.classList.add('draghover');
         container.classList.add('draghover');
         const internalMove = e.dataTransfer.types.includes('application/x-file-manager-paths');
-        const externalCopy = e.dataTransfer.types.includes('application/x-wk-editor-files') || e.dataTransfer.types.includes('application/x-proxy-download') || e.dataTransfer.files?.length;
+        const types = Array.from(e.dataTransfer.types || []);
+        const externalCopy = types.includes('application/x-wk-editor-files')
+          || types.includes('application/x-proxy-download')
+          || types.includes('text/uri-list')
+          || types.includes('text/html')
+          || e.dataTransfer.files?.length;
         e.dataTransfer.dropEffect = internalMove ? 'move' : externalCopy ? 'copy' : 'move';
       };
       container.ondragleave = e => {
@@ -537,6 +620,37 @@
       }
       return ul;
     }
+    async fetchExternalDropFile(url) {
+      if (!this.network?.request) throw new Error('The shared network layer is not available to fetch the dropped URL.');
+      let response;
+      try {
+        response = await this.network.request(url, location.origin, {}, 'file-drop');
+      } catch (error) {
+        throw new Error('Could not fetch the dropped URL: ' + (error?.message || error));
+      }
+      if (!response || !response.ok) {
+        throw new Error('The dropped URL could not be fetched' + (response?.status ? ' (HTTP ' + response.status + ')' : '') + '.');
+      }
+
+      const contentType = String(response.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
+      const disposition = response.headers?.get?.('content-disposition') || '';
+      let hasSuggestedFilename = /filename\s*\*?\s*=/i.test(disposition);
+      if (!hasSuggestedFilename) {
+        try { hasSuggestedFilename = /\.[a-z0-9]{1,12}$/i.test(new URL(url).pathname); } catch (_) {}
+      }
+      if ((contentType === 'text/html' || contentType === 'application/xhtml+xml') && !hasSuggestedFilename) {
+        throw new Error('The dropped URL returned a webpage, not a file. Drag the image itself rather than the page link.');
+      }
+
+      const blob = await response.blob();
+      if (!blob || !blob.size) throw new Error('The dropped URL returned an empty file.');
+      const mimeType = contentType || blob.type || '';
+      const name = externalDropFilename(response, url, mimeType);
+      const fileType = mimeType && mimeType !== 'application/octet-stream'
+        ? mimeType
+        : (editorFileMimeType(name) || mimeType);
+      return new File([blob], name, {type:fileType, lastModified:Date.now()});
+    }
     async handleDrop(e, targetNode) {
       const transfer = e.dataTransfer;
       if (this.readOnly) return;
@@ -584,6 +698,22 @@
 
       if (transfer.files?.length) {
         await this.uploadFiles(transfer.files, targetNode);
+        return;
+      }
+
+      const remoteUrls = externalDropUrls(transfer);
+      if (remoteUrls.length) {
+        const files = [];
+        const errors = [];
+        for (const url of remoteUrls) {
+          try {
+            files.push(await this.fetchExternalDropFile(url));
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+        if (!files.length) throw errors[0] || new Error('No downloadable files were found in the drop.');
+        await this.uploadFiles(files, targetNode);
         return;
       }
 
