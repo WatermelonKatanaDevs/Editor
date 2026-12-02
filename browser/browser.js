@@ -3213,7 +3213,8 @@ function renderTabStrip() {
       if (transfer) {
         try { event.dataTransfer.setData(BROWSER_TAB_TRANSFER_TYPE, JSON.stringify(transfer)); } catch (_) {}
         try { event.dataTransfer.setData('text/uri-list', transfer.tab.url + '\r\n'); } catch (_) {}
-        try { event.dataTransfer.setData('text/plain', transfer.tab.url); } catch (_) {}        if (transfer.transferId && browserTabTransferChannel) {
+        try { event.dataTransfer.setData('text/plain', transfer.tab.url); } catch (_) {}
+        if (transfer.transferId && browserTabTransferChannel) {
           const timeout = setTimeout(() => pendingBrowserTabTransfers.delete(transfer.transferId), 60000);
           pendingBrowserTabTransfers.set(transfer.transferId, { tabId: tab.id, timeout });
         }
