@@ -3213,6 +3213,14 @@ function renderTabStrip() {
       if (transfer) {
         try { event.dataTransfer.setData(BROWSER_TAB_TRANSFER_TYPE, JSON.stringify(transfer)); } catch (_) {}
         try { event.dataTransfer.setData('text/uri-list', transfer.tab.url + '\r\n'); } catch (_) {}
+        // Some native tab strips normalize fragment markers when consuming
+        // text/uri-list. Supply an HTML link as an additional exact-URL source.
+        try {
+          const safeUrl = transfer.tab.url.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+          const safeTitle = String(transfer.tab.title || transfer.tab.url)
+            .replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+          event.dataTransfer.setData('text/html', '<a href="' + safeUrl + '">' + safeTitle + '</a>');
+        } catch (_) {}
         try { event.dataTransfer.setData('text/plain', transfer.tab.url); } catch (_) {}
         if (transfer.transferId && browserTabTransferChannel) {
           const timeout = setTimeout(() => pendingBrowserTabTransfers.delete(transfer.transferId), 60000);
