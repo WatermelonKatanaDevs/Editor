@@ -214,10 +214,9 @@
     }
   }
 
-  window.addEventListener('message', function (event) {
-    if (event.source !== window.parent || event.origin !== window.location.origin) return;
-    if (event.data && event.data.type === MESSAGE_TYPE) applyHostContext(event.data);
-  });
+  // The Editor and Browser iframe are same-origin. Expose a direct entry point
+  // for the Editor to update this Browser instance without postMessage.
+  window.applyEditorHostContext = applyHostContext;
 
   // The Editor may have received host context before this Browser iframe loaded.
   try {
