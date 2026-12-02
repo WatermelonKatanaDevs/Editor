@@ -77,9 +77,6 @@ try {
 
 browserNetwork = sharedBrowserNetwork || new Network();
 window.browserNetwork = browserNetwork;
-browserNetwork.addEventListener('requeststart',function(request, type){
-  updateLoadingProgress(30);
-});
 browserNetwork.addEventListener('socketstart',function(absoluteUrl, protocols) {
   var url;
   try { url = new URL(absoluteUrl); } catch(e) { return; }
@@ -87,10 +84,6 @@ browserNetwork.addEventListener('socketstart',function(absoluteUrl, protocols) {
 browserNetwork.addEventListener('socketend',async function(socket, absoluteUrl, protocols) {
   var url;
   try { url = new URL(absoluteUrl); } catch(e) { return; }
-});
-browserNetwork.addEventListener('requestend',async function(response, request, type){
-  if (!response) return;
-  updateLoadingProgress(80);
 });
 browserNetwork.addEventListener('websocket',async function(absoluteUrl,data) {
   var url = new URL(absoluteUrl);
@@ -1502,10 +1495,6 @@ function createNewPage(iframe,parentPage=null) {
   page.addEventListener?.('error',function(error,source){ recordAIBrowserOutput('error',[error?.message || String(error || 'Unknown error'),source || ''],page.tab?.id || null); });
   page.rawDocument = '';
   page.processedDocument = '';
-  if (page.network?.addEventListener) {
-    page.network.addEventListener('requeststart',function(){ updateLoadingProgress(30); });
-    page.network.addEventListener('requestend',function(){ updateLoadingProgress(80); });
-  }
   page.interceptEvent('iframe-create',function(obj){
     const iframe = obj?.iframe;
     if (!iframe) return null;
@@ -2102,6 +2091,7 @@ function switchTab(tabId) {
   renderTabStrip();
   updateToolbarUI();
   const active = getActiveTab();
+  renderLoadingProgress(active);
   if (active) window.dispatchEvent(new CustomEvent('browser-tab-change',{detail:{tab:active,page:active.page}}));
   if (!isRestoringBrowserSession) saveBrowserState();
 }
@@ -2113,6 +2103,8 @@ function closeTab(tabId, event, options = {}) {
   if (index === -1) return;
 
   const tabToRemove = tabs[index];
+  if (tabToRemove._loadingProgressTimer) clearTimeout(tabToRemove._loadingProgressTimer);
+  tabToRemove._loadingProgressTimer = null;
   window.dispatchEvent(new CustomEvent('browser-tab-closed',{detail:{tab:tabToRemove,page:tabToRemove.page}}));
   const currentUrl = tabToRemove.page.history[tabToRemove.page.historyIndex] || getBrowserDefaultTab();
 
@@ -2148,16 +2140,28 @@ function switchTabByIndex(index) {
   }
 }
 
-function updateLoadingProgress(val) {
+function renderLoadingProgress(tab = getActiveTab()) {
   const bar = document.getElementById('loading-progress');
   if (!bar) return;
-  bar.style.opacity = '1';
-  bar.style.width = val + '%';
-  if (val >= 100) {
-    setTimeout(() => {
-      bar.style.opacity = '0';
-      setTimeout(() => { bar.style.width = '0%'; }, 300);
-    }, 200);
+  const progress = Math.max(0, Math.min(100, Number(tab?._loadingProgress) || 0));
+  bar.style.width = progress + '%';
+  bar.style.opacity = progress > 0 ? '1' : '0';
+}
+
+function updateLoadingProgress(tab, val, navigationId) {
+  if (!tab || tab._loadingNavigationId !== navigationId) return;
+  if (tab._loadingProgressTimer) clearTimeout(tab._loadingProgressTimer);
+
+  tab._loadingProgress = Math.max(0, Math.min(100, Number(val) || 0));
+  if (tab.id === activeTabId) renderLoadingProgress(tab);
+
+  if (tab._loadingProgress >= 100) {
+    tab._loadingProgressTimer = setTimeout(() => {
+      if (tab._loadingNavigationId !== navigationId) return;
+      tab._loadingProgress = 0;
+      tab._loadingProgressTimer = null;
+      if (tab.id === activeTabId) renderLoadingProgress(tab);
+    }, 450);
   }
 }
 
@@ -2414,11 +2418,19 @@ async function navigateToInTab(tab, rawUrl, isNewNavigation = true, reloadCurren
   }
 
   if (reloadCurrentTab) {
-    updateLoadingProgress(20);
-    await renderTabContent(tab, absoluteUrl);
-    tab._hasLoadedDocument = true;
-    tab.loadTimeMS = Math.floor(performance.now() - startTime);
-    updateLoadingProgress(100);
+    const navigationId = (tab._loadingNavigationId || 0) + 1;
+    tab._loadingNavigationId = navigationId;
+    updateLoadingProgress(tab, 20, navigationId);
+    try {
+      await renderTabContent(tab, absoluteUrl, progress => updateLoadingProgress(tab, progress, navigationId));
+      if (tab._loadingNavigationId !== navigationId) return;
+      tab._hasLoadedDocument = true;
+      tab.loadTimeMS = Math.floor(performance.now() - startTime);
+    } finally {
+      // Finish this tab's bar even when the request or document processing fails.
+      // A newer navigation supersedes this one and ignores the stale completion.
+      updateLoadingProgress(tab, 100, navigationId);
+    }
   }
 
   if (tab.id === activeTabId) {
@@ -2839,7 +2851,7 @@ function syncRedirectedNavigationURL(tab, requestedUrl, finalUrl) {
   return true;
 }
 
-async function renderTabContent(tab, url) {
+async function renderTabContent(tab, url, onProgress = null) {
   tab.url = url;
   let origin = "https://example.com";
   try { origin = new URL(url).origin; } catch(e) {}
@@ -2855,6 +2867,7 @@ async function renderTabContent(tab, url) {
     'Referer': origin || 'https://google.com'
   };
   var response = await tab.page.network.request(url, origin, { headers: requestHeaders }, 'page-load');
+  onProgress?.(70);
   // Disabled: retrying a failed page load several times added too much delay.
   // for (var i = 0; i < 5 && (!response || !response.ok); i++) {
   //   await wait(i * 1000);
@@ -2906,6 +2919,7 @@ async function renderTabContent(tab, url) {
   } catch(e) {}
 
   var rawHtml = await getDocumentContent(response, finalUrl, finalOrigin, tab.page);
+  onProgress?.(90);
   if (mobileEmulation && (response.headers.get('content-type') || '').includes('text/html')) {
     rawHtml = applyMobileEmulationDocument(rawHtml, mobileEmulation);
   }
