@@ -79,6 +79,20 @@ window.__editorInitPromise = (async function () {
       window.__sharedBrowserNetwork = sharedNetwork;
     } catch (_) {}
   }
+
+  // The file:// endpoint is an editor-wide, read-only view of the active
+  // workspace. It remains installed when the project Run endpoint changes.
+  let workspaceFileEndpoint = null;
+  const sharedNetwork = window.__sharedBrowserNetwork || null;
+  if (sharedNetwork && typeof FileEndpoint === 'function') {
+    workspaceFileEndpoint = sharedNetwork.endpoints?.find(endpoint => endpoint?.__editorFileEndpoint) || null;
+    if (!workspaceFileEndpoint) {
+      workspaceFileEndpoint = new FileEndpoint();
+      sharedNetwork.prependEndpoint(workspaceFileEndpoint);
+    }
+    window.__sharedWorkspaceFileEndpoint = workspaceFileEndpoint;
+  }
+
   const state = {
     fs: null,
     fileManager: null,
@@ -86,6 +100,7 @@ window.__editorInitPromise = (async function () {
     browserFrame: null,
     nodeEmulator: null,
     staticEndpoint: null,
+    fileEndpoint: workspaceFileEndpoint,
     nodeRoot: '',
     projectName: 'Workspace',
     projectKey: 'workspace',
@@ -3120,6 +3135,7 @@ window.__editorInitPromise = (async function () {
     state.closedTabHistory = [];
     state.loading = true;
     state.fs = fs;
+    if (state.fileEndpoint) state.fileEndpoint.filesystem = fs;
     state.saveProjectPermission = 'denied';
     state.projectId = options.projectId || null;
     state.browserSessions = {};
