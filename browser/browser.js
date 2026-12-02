@@ -253,15 +253,13 @@ function saveBrowserState() {
   const session = getBrowserSessionSnapshot();
   setStorageItem(browserSessionStorageKey, session);
 
-  // Embedded Browser sessions are also owned by the Editor workspace layout.
-  // Keep the localStorage copy for standalone use and migration compatibility.
+  // Embedded Browser sessions are owned by the Editor workspace layout.
+  // Same-origin parent access avoids a message round-trip; standalone Browser
+  // instances simply keep their localStorage session.
   if (browserQuery.has('session') && window.parent && window.parent !== window) {
     try {
-      window.parent.postMessage({
-        type: 'editor-browser-session-save',
-        sessionId: browserQuery.get('session'),
-        session
-      }, window.location.origin);
+      const save = window.parent.__editorBrowserSessionSavers?.get(browserQuery.get('session'));
+      save?.(session);
     } catch (_) {}
   }
 }
