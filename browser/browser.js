@@ -333,6 +333,7 @@ function importBrowserTabTransfer(value, options = {}) {
     acknowledgeBrowserTabTransfer(transfer);
     return getActiveTab();
   }
+  const tab = createNewTab(transfer.tab.url, options.activate !== false, transfer.tab);
   if (transfer.transferId) {
     receivedBrowserTabTransfers.add(transfer.transferId);
     if (receivedBrowserTabTransfers.size > 500) {
@@ -340,7 +341,6 @@ function importBrowserTabTransfer(value, options = {}) {
       receivedBrowserTabTransfers.delete(first);
     }
   }
-  const tab = createNewTab(transfer.tab.url, options.activate !== false, transfer.tab);
   if (options.acknowledge !== false) acknowledgeBrowserTabTransfer(transfer);
   return tab;
 }
