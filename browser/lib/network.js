@@ -359,13 +359,15 @@ class Network extends EventHandler {
     this.dispatchEvent('requeststart',request,type);
     // localhost is the emulated page origin, not a real server that the
     // browser should contact. Only in-process virtual endpoints may handle it.
-    const endpointList = isEmulatedLoopbackRequest(request)
-      ? this.endpoints.filter(endpoint =>
-          endpoint &&
-          !endpoint.__browserDefaultFallback &&
-          !endpoint.__browserProxyEndpoint
-        )
-      : this.endpoints;
+    const endpointList = isFileNetworkRequest(request)
+      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
+      : isEmulatedLoopbackRequest(request)
+        ? this.endpoints.filter(endpoint =>
+            endpoint &&
+            !endpoint.__browserDefaultFallback &&
+            !endpoint.__browserProxyEndpoint
+          )
+        : this.endpoints;
     const response = await this.searchEndpoints(async function(endp) {
       endp.dispatchEvent('handlerequest',request,type);
       var response = await endp.handleRequest(request.clone(), type);
