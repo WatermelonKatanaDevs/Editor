@@ -3,12 +3,46 @@
   let activeDrag = null;
   let activeWorkbench = null;
   let activeGroup = null;
+  const BROWSER_TAB_TRANSFER_TYPE = 'application/x-editor-browser-tab+json';
+  function readBrowserTabDrop(dataTransfer) {
+    if (!dataTransfer) return null;
+    let raw = '';
+    try { raw = dataTransfer.getData(BROWSER_TAB_TRANSFER_TYPE); } catch (_) {}
+    if (raw) {
+      try {
+        const value = JSON.parse(raw);
+        if (value?.version === 1 && value?.type === 'browser-tab' && value.tab && typeof value.tab === 'object') return value;
+      } catch (_) {}
+    }
+    let url = '';
+    try {
+      url = String(dataTransfer.getData('text/uri-list') || '')
+        .split(/\r?\n/).find(line => line && !line.startsWith('#')) || '';
+    } catch (_) {}
+    if (!url) {
+      try {
+        const plain = String(dataTransfer.getData('text/plain') || '').trim();
+        if (/^https?:\/\//i.test(plain)) url = plain;
+      } catch (_) {}
+    }
+    if (!/^https?:\/\//i.test(url)) return null;
+    return {
+      version: 1,
+      type: 'browser-tab',
+      tab: { url, title: url, history: [url], historyIndex: 0 }
+    };
+  }
+  function hasBrowserTabDrop(dataTransfer) {
+    const types = Array.from(dataTransfer?.types || []);
+    return types.includes(BROWSER_TAB_TRANSFER_TYPE) || types.includes('text/uri-list');
+  }
   class Workbench {
     constructor(root, options = {}) {
       this.root = root;
       this.onActivate = options.onActivate || (() => {});
       this.onClose = options.onClose || (() => {});
       this.onBuiltin = options.onBuiltin || (() => {});
+      this.onBrowserTabDrop = options.onBrowserTabDrop || (() => {});
       this.onLayoutChange = options.onLayoutChange || (() => {});
       this.restoring = false;
       this.groups = new Map();
@@ -174,7 +208,8 @@
       g.viewBar = viewBar;
       g.viewBody = body;
       bar.addEventListener('dragover', e => {
-        if (!(activeDrag || this.dragInfo)) return;
+        const browserTransfer = hasBrowserTabDrop(e.dataTransfer);
+        if (!(activeDrag || this.dragInfo) && !browserTransfer) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
@@ -184,11 +219,18 @@
         if (!bar.contains(e.relatedTarget)) bar.classList.remove('dragover');
       });
       bar.addEventListener('drop', e => {
-        if (!(activeDrag || this.dragInfo)) return;
+        bar.classList.remove('dragover');
+        if (activeDrag || this.dragInfo) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.dropTabIntoBar(g, e.clientX);
+          return;
+        }
+        const transfer = readBrowserTabDrop(e.dataTransfer);
+        if (!transfer) return;
         e.preventDefault();
         e.stopPropagation();
-        bar.classList.remove('dragover');
-        this.dropTabIntoBar(g, e.clientX);
+        this.onBrowserTabDrop(transfer, g);
       });
       return el;
     }
@@ -649,9 +691,14 @@
     }
     handleDragOver(e) {
       const info = activeDrag || this.dragInfo;
-      if (!info) return;
       const el = e.target.closest('.workbench-group');
       if (!el || !this.root.contains(el)) return;
+      if (!info) {
+        if (!hasBrowserTabDrop(e.dataTransfer) || !readBrowserTabDrop(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const target = this.groups.get(el.dataset.group);
       const source = info.workbench?.groups.get(info.groupId);
       const tab = source?.tabs.find(x => x.id === info.tabId);
@@ -664,9 +711,18 @@
     }
     handleDrop(e) {
       const info = activeDrag || this.dragInfo;
-      if (!info) return;
       const el = e.target.closest('.workbench-group');
       if (!el || !this.root.contains(el)) {
+        this.hideDropPreview();
+        return;
+      }
+      if (!info) {
+        const transfer = readBrowserTabDrop(e.dataTransfer);
+        const target = this.groups.get(el.dataset.group);
+        if (!transfer || !target) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.onBrowserTabDrop(transfer, target);
         this.hideDropPreview();
         return;
       }
