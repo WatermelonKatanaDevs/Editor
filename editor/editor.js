@@ -1788,6 +1788,7 @@ window.__editorInitPromise = (async function () {
       onActivate: (innerT, innerG, lifecycle) => activate(innerT, innerG, lifecycle),
       onBuiltin: (kind, innerG) => openBuiltin(kind, innerG),
       onBrowserTabDrop: (payload, innerG) => { void receiveBrowserTabDrop(payload, innerG); },
+      onFilesDrop: (paths, innerG) => openDroppedEditorFiles(paths, innerG),
       onClose: (innerT, innerG) => closeWorkbenchTab(innerT, innerG),
       onLayoutChange: () => scheduleWorkspaceLayoutSave()
     });
@@ -1963,6 +1964,20 @@ window.__editorInitPromise = (async function () {
       t = makeFileTab(path);
       wb.addTab(t, g);
     } else wb.activateTab(g, t.id);
+  }
+
+  function openDroppedEditorFiles(paths, targetGroup) {
+    if (!Array.isArray(paths) || !targetGroup?.ownerWorkbench) return 0;
+    let opened = 0;
+    for (const rawPath of paths.slice(0, 500)) {
+      if (typeof rawPath !== 'string' || !rawPath.trim()) continue;
+      const path = normalize(rawPath);
+      if (!path || !state.fs?.existsSync(path)) continue;
+      if (state.fs.isDirectorySync?.(path)) continue;
+      openFile(path, targetGroup);
+      opened++;
+    }
+    return opened;
   }
   function installExtensionAPI() {
     if (window.EditorExtensionAPI?.__nodeEditorAPI) return window.EditorExtensionAPI;
@@ -4604,6 +4619,7 @@ window.__editorInitPromise = (async function () {
       onActivate: activate,
       onBuiltin: (kind, g) => openBuiltin(kind, g),
       onBrowserTabDrop: (payload, g) => { void receiveBrowserTabDrop(payload, g); },
+      onFilesDrop: (paths, g) => openDroppedEditorFiles(paths, g),
       onLayoutChange: () => scheduleWorkspaceLayoutSave(),
       onClose: (t, g) => closeWorkbenchTab(t, g)
     });
