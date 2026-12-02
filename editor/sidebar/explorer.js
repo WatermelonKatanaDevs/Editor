@@ -6,6 +6,7 @@
       tree,
       contextMenu,
       fileInput,
+      network: state.browserNetwork || window.__sharedBrowserNetwork,
       onOpen,
       onMove,
       onDelete,
