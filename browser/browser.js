@@ -2057,16 +2057,13 @@ function applyDeviceEmulation(tab = getActiveTab()) {
     iframe.style.background = '#fff';
 
     try {
-      iframe.contentWindow?.postMessage({
-        __editorDeviceEmulationUpdate: true,
-        config: {
-          width, height,
-          deviceScaleFactor: Number(config.deviceScaleFactor) || 1,
-          platform: config.platform || 'android',
-          deviceId: config.deviceId || 'responsive',
-          userAgent: getDeviceEmulationUserAgent(config)
-        }
-      }, '*');
+      iframe.contentWindow?.__editorApplyDeviceEmulation?.({
+        width, height,
+        deviceScaleFactor: Number(config.deviceScaleFactor) || 1,
+        platform: config.platform || 'android',
+        deviceId: config.deviceId || 'responsive',
+        userAgent: getDeviceEmulationUserAgent(config)
+      });
     } catch (_) {}
   });
 
