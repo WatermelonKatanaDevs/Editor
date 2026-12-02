@@ -17,11 +17,7 @@
     const sessionKey = ['project', state.projectId || state.projectKey || 'workspace', browserSessionId].join(':');
     const savedSession = state.browserSessions?.[sessionKey] || null;
     const browserParams = new URLSearchParams({start: defaultBrowserUrl, default: defaultBrowserUrl, defer: '1', session: sessionKey});
-    const onBrowserSessionSave = event => {
-      if (event.source !== frame.contentWindow || event.origin !== window.location.origin) return;
-      const data = event.data;
-      if (data?.type !== 'editor-browser-session-save' || data.sessionId !== sessionKey) return;
-      const session = data.session;
+    const saveBrowserSession = session => {
       if (!Array.isArray(session?.tabs) || session.tabs.length > 50) return;
       state.browserSessions ||= {};
       state.browserSessions[sessionKey] = {
@@ -38,18 +34,14 @@
       };
       state.scheduleWorkspaceLayoutSave?.();
     };
-    window.addEventListener('message', onBrowserSessionSave);
+    window.__editorBrowserSessionSavers ||= new Map();
+    window.__editorBrowserSessionSavers.set(sessionKey, saveBrowserSession);
     frame.src = 'browser/browser.html?' + browserParams.toString();
     const syncHostContext = () => {
       const context = window.__editorHostContext;
       if (!context || !context.url || !context.origin || !frame.contentWindow) return;
       try {
-        const targetOrigin = new URL(frame.src, window.location.href).origin;
-        frame.contentWindow.postMessage({
-          type: 'editor:host-context',
-          url: context.url,
-          origin: context.origin
-        }, targetOrigin);
+        frame.contentWindow.applyEditorHostContext?.(context);
       } catch (_) {}
     };
     frame.addEventListener('load', syncHostContext);
@@ -225,7 +217,7 @@
       try {
         window.removeEventListener('editor-host-context-change', info?.syncHostContext);
         if (info?.syncHostContext) frame.removeEventListener('load', info.syncHostContext);
-        window.removeEventListener('message', onBrowserSessionSave);
+        window.__editorBrowserSessionSavers?.delete(sessionKey);
       } catch (_) {}
       try {
         const win = frame.contentWindow;
