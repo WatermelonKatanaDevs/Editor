@@ -280,7 +280,7 @@
       toast.setAttribute('role', 'alert');
       toast.style.cssText = 'position:fixed;right:18px;bottom:52px;z-index:100000;display:flex;align-items:flex-start;gap:12px;max-width:min(520px,calc(100vw - 36px));padding:11px 13px;background:#3b2025;color:#ffe7ea;border:1px solid #a94e5b;border-radius:8px;box-shadow:0 8px 28px #0008;font:13px/1.45 system-ui,sans-serif;overflow-wrap:anywhere';
       const text = document.createElement('span');
-      text.textContent = 'File operation failed: ' + message;
+      text.textContent = 'Operation failed: ' + message;
       const close = document.createElement('button');
       close.type = 'button';
       close.setAttribute('aria-label', 'Dismiss error');
