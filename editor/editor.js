@@ -795,11 +795,14 @@ window.__editorInitPromise = (async function () {
     }
   }
   function logError(e) {
-    try {
-      console.error(e?.stack || e);
-      state.fileManager?.report(e);
-    } catch (_) {
-      console.error(e);
+    console.error(e?.stack || e);
+    const fileManager = state.fileManager;
+    if (typeof fileManager?.showError === 'function') {
+      try {
+        fileManager.showError(e);
+      } catch (notificationError) {
+        console.error('Unable to display the error notification:', notificationError);
+      }
     }
   }
   function formatSavedTime(timestamp) {
@@ -4016,9 +4019,9 @@ window.__editorInitPromise = (async function () {
     // current HEAD of the selected branch each time the project is opened.
     if (requestedRevision === 'latest' || !/^[a-f0-9]{7,40}$/i.test(ref)) {
       const lookupRef = requestedRevision === 'latest' ? branch : ref;
-      const commits = await window.GitHubService.listCommits(parsed.owner, parsed.repo, lookupRef, 1) || [];
-      if (!commits[0]?.sha) throw new Error(`No commits are available for GitHub revision "${lookupRef}".`);
-      ref = commits[0].sha;
+      const remoteHead = await window.GitHubService.getRemoteHead(parsed.owner, parsed.repo, lookupRef);
+      if (!remoteHead?.commitSha) throw new Error(`No commits are available for GitHub revision "${lookupRef}".`);
+      ref = remoteHead.commitSha;
     }
 
     let blob = null;
@@ -4770,6 +4773,7 @@ window.__editorInitPromise = (async function () {
       await openGithubRevision(githubURL, commit, {fromURL:true, gitEnabled, projectOwner, projectId, branch});
       return true;
     } catch (e) {
+      failRemoteLoadProgress(e);
       logError(e);
       return false;
     }
