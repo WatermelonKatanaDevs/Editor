@@ -210,6 +210,34 @@
     try { await handleOAuthCallback(); } catch (e) { console.error(e); window.dispatchEvent(new CustomEvent('github-auth-error', {detail: e})); }
     return user;
   }
+  async function parseResponseBody(response) {
+    const text = await response.text().catch(() => '');
+    let data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch (_) {}
+    }
+    return {data, text};
+  }
+  function createResponseError(response, requestUrl, label, parsed) {
+    const data = parsed?.data;
+    const errors = Array.isArray(data?.errors)
+      ? data.errors.map(item => item?.message || String(item)).join('; ')
+      : '';
+    const detail = data?.message || errors || data?.error ||
+      String(parsed?.text || '').trim().slice(0, 800) ||
+      response?.statusText || 'No response body was returned.';
+    const status = Number(response?.status) || 0;
+    const statusText = String(response?.statusText || '').trim();
+    const error = new Error(
+      label + ' (' + status + (statusText ? ' ' + statusText : '') + ') at ' + requestUrl + ': ' + detail
+    );
+    error.status = status;
+    error.statusText = statusText;
+    error.data = data;
+    error.responseBody = parsed?.text || '';
+    error.requestUrl = requestUrl;
+    return error;
+  }
   async function request(path, options = {}) {
     const token = options.token || getToken();
     if (!token) throw new Error('Not signed in to GitHub.');
@@ -225,29 +253,33 @@
     if (!init.method || String(init.method).toUpperCase() === 'GET' || String(init.method).toUpperCase() === 'HEAD') init.cache = 'no-store';
     delete init.token;
     const network = window.__sharedBrowserNetwork || window.EditorAppState?.browserNetwork;
+    const requestUrl = API + path;
+    const method = String(init.method || 'GET').toUpperCase();
+    const retryable = ['GET','HEAD','OPTIONS'].includes(method);
     let response;
     if (network?.request) {
-      response = await network.request(new Request(API + path, init), 'github-api', () => true);
-      if (!response) throw new Error('GitHub API request failed: no Network endpoint returned a response.');
+      response = await network.request(
+        new Request(requestUrl, init),
+        'github-api',
+        result => result.ok || !retryable
+      );
+      if (!response) throw new Error('GitHub API request failed: no Network endpoint returned a response for ' + requestUrl + '.');
     } else {
-      response = await fetch(API + path, init);
+      response = await fetch(requestUrl, init);
     }
     if (response.status === 401) {
       clearStoredAuth();
       notify();
       throw new Error('GitHub authentication expired. Sign in again from Profile.');
     }
-    const data = await response.json().catch(() => null);
+    const parsed = await parseResponseBody(response);
     if (!response.ok) {
-      const message = data?.message || `GitHub API request failed (${response.status}).`;
-      const error = new Error(message);
-      error.status = response.status;
-      error.data = data;
+      const error = createResponseError(response, requestUrl, 'GitHub API request failed', parsed);
       error.oauthScopes = response.headers.get('X-OAuth-Scopes') || '';
       error.acceptedOAuthScopes = response.headers.get('X-Accepted-OAuth-Scopes') || '';
       throw error;
     }
-    return data;
+    return parsed.data;
   }
   async function listRepositories() {
     const all = [];
@@ -274,23 +306,27 @@
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const init = {headers, credentials:'omit', cache:'no-store'};
     const network = window.__sharedBrowserNetwork || window.EditorAppState?.browserNetwork;
-    const send = requestHeaders => network?.request ? network.request(new Request(API + path, {headers:requestHeaders,credentials:'omit',cache:'no-store'}), 'github-api', () => true) : fetch(API + path, {headers:requestHeaders,credentials:'omit',cache:'no-store'});
+    const requestUrl = API + path;
+    const send = requestHeaders => network?.request
+      ? network.request(
+          new Request(requestUrl, {headers:requestHeaders,credentials:'omit',cache:'no-store'}),
+          'github-api',
+          response => response.ok
+        )
+      : fetch(requestUrl, {headers:requestHeaders,credentials:'omit',cache:'no-store'});
     let response = await send(headers);
-    if (!response) throw new Error('GitHub API request failed: no Network endpoint returned a response.');
+    if (!response) throw new Error('GitHub API request failed: no Network endpoint returned a response for ' + requestUrl + '.');
     if (response.status === 401 && token) {
       clearStoredAuth();
       notify();
       response = await send(new Headers({Accept:'application/vnd.github+json','X-GitHub-Api-Version':API_VERSION}));
-      if (!response) throw new Error('GitHub API request failed: no Network endpoint returned a response.');
+      if (!response) throw new Error('GitHub API request failed: no Network endpoint returned a response for ' + requestUrl + '.');
     }
-    const data = await response.json().catch(() => null);
+    const parsed = await parseResponseBody(response);
     if (!response.ok) {
-      const error = new Error(data?.message || `GitHub API request failed (${response.status}).`);
-      error.status = response.status;
-      error.data = data;
-      throw error;
+      throw createResponseError(response, requestUrl, 'GitHub API request failed', parsed);
     }
-    return data;
+    return parsed.data;
   }
   async function getRepository(owner, repo) { return publicRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`); }
   async function createRepository({name, description = '', privateRepo = false, autoInit = true}) {
@@ -308,7 +344,7 @@
     const headers = new Headers({Accept:'application/vnd.github+json','X-GitHub-Api-Version':API_VERSION,Authorization:`Bearer ${token}`});
     const network = window.__sharedBrowserNetwork || window.EditorAppState?.browserNetwork;
     const request = new Request(API + path, {headers, credentials:'omit'});
-    const response = network?.request ? await network.request(request, 'github-archive', () => true) : await fetch(request);
+    const response = network?.request ? await network.request(request, 'github-archive', result => result.ok) : await fetch(request);
     if (!response) throw new Error('GitHub archive download failed: no Network endpoint returned a response.');
     if (response.status === 401) {
       clearStoredAuth();
@@ -805,16 +841,17 @@
     const headers = new Headers({'Accept':'application/json','Content-Type':'application/json','X-GitHub-Api-Version':API_VERSION,'Authorization':`Bearer ${token}`});
     const init = {method:'POST',headers,body:JSON.stringify({query,variables}),credentials:'omit'};
     const network = window.__sharedBrowserNetwork || window.EditorAppState?.browserNetwork;
-    let response = network?.request ? await network.request(new Request('https://api.github.com/graphql', init), 'github-graphql', () => true) : await fetch('https://api.github.com/graphql', init);
+    const requestUrl = 'https://api.github.com/graphql';
+    // GraphQL also carries mutations; accept HTTP error responses rather than replaying writes.
+    let response = network?.request
+      ? await network.request(new Request(requestUrl, init), 'github-graphql', () => true)
+      : await fetch(requestUrl, init);
     if (!response) throw new Error('GitHub GraphQL request failed: no Network endpoint returned a response.');
-    const data = await response.json().catch(() => null);
+    const parsed = await parseResponseBody(response);
     if (!response.ok) {
-      const error = new Error(data?.message || data?.errors?.map(x => x.message).join('; ') || `GitHub GraphQL request failed (${response.status}).`);
-      error.status = response.status;
-      error.data = data;
-      throw error;
+      throw createResponseError(response, requestUrl, 'GitHub GraphQL request failed', parsed);
     }
-    return data;
+    return parsed.data;
   }
   function validateSubmoduleConfiguration(fs, modules = []) {
     const active = (modules || []).filter(module => !module?.removed);
