@@ -2923,18 +2923,18 @@
           if (this.tagName === 'A') {
             const href = this.getAttribute('href');
             if (href) {
+              if (href.startsWith('javascript:')) {
+                const code = decodeURIComponent(href.slice(11));
+                window.__executeCode(code, '<anonymous>');
+                return;
+              }
+
               if (this.hasAttribute('download')) {
                 const resolved = new URL(href, CURRENT_PAGE_URL).href;
                 const filename = this.getAttribute('download') || '';
                 void sendAsyncEvent('download', resolved, filename).catch(error => {
                   console.error('Download via fetch failed:', error);
                 });
-                return;
-              }
-
-              if (href.startsWith('javascript:')) {
-                const code = decodeURIComponent(href.slice(11));
-                window.__executeCode(code, '<anonymous>');
                 return;
               }
 
