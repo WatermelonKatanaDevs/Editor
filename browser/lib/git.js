@@ -299,8 +299,8 @@
     let oldText;
     let newText;
     try {
-      oldText = oldBytes ? new TextDecoder('utf-8', {fatal:true}).decode(oldBytes) : '';
-      newText = newBytes ? new TextDecoder('utf-8', {fatal:true}).decode(newBytes) : '';
+      oldText = oldBytes ? new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(oldBytes) : '';
+      newText = newBytes ? new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(newBytes) : '';
     } catch (_) {
       lines.push('Binary files ' + (oldBytes ? 'a/' + path : '/dev/null') + ' and ' + (newBytes ? 'b/' + path : '/dev/null') + ' differ');
       return lines.join('\n');
@@ -417,6 +417,7 @@
 
     async status(cwd = '/') {
       const repository = await this._repository(cwd);
+      const mergeState = await this._readMergeState(repository);
       const ignoreNodeModules = this._ignoreNodeModules();
       const revision = Number(this.filesystem.revision) || 0;
       const cached = this.statusCache;
@@ -428,7 +429,11 @@
       this.adapter.ignoreNodeModules = ignoreNodeModules;
       let matrix;
       try {
-        matrix = await this.git.statusMatrix({fs:this.fs, dir:repository.dir});
+        matrix = await this.git.statusMatrix({
+          fs:this.fs,
+          dir:repository.dir,
+          filter:filepath => !mergeState?.conflictPaths?.includes(filepath)
+        });
       } finally {
         this.adapter.ignoreNodeModules = previousIgnoreNodeModules;
       }
@@ -445,7 +450,7 @@
       let head = null;
       try { branch = await this.git.currentBranch({fs:this.fs, dir:repository.dir, fullname:false}); } catch (_) {}
       try { head = await this.git.resolveRef({fs:this.fs, dir:repository.dir, ref:'HEAD'}); } catch (_) {}
-      const value = {root:repository.root, branch, head, changes, clean:changes.length === 0};
+      const value = {root:repository.root, branch, head, changes, clean:changes.length === 0, mergeState};
       this.statusCache = {
         cwd,
         root:repository.root,
@@ -569,6 +574,225 @@
 
     async _readConfig(repository, path) {
       return await this.git.getConfig({fs:this.fs, dir:repository.dir, path});
+    }
+
+
+    _mergeStatePath(repository) {
+      const root = String(repository.root || '/').replace(/\/+$/, '');
+      return normalizeGitPath((root || '') + '/.git/editor-merge-state.json');
+    }
+
+    async _readMergeState(repository) {
+      const path = this._mergeStatePath(repository);
+      let state;
+      try {
+        state = JSON.parse(await this.fs.promises.readFile(path, {encoding:'utf8'}));
+      } catch (error) {
+        if (error?.code === 'ENOENT' || error?.name === 'NotFoundError' || error?.code === 'NotFoundError') return null;
+        throw new Error('Could not read the saved merge state: ' + String(error?.message || error));
+      }
+      if (!state || state.version !== 1 || !state.branch || !/^[0-9a-f]{40}$/i.test(String(state.currentHead || '')) || !/^[0-9a-f]{40}$/i.test(String(state.targetOid || '')) || !Array.isArray(state.conflictPaths)) {
+        throw new Error('The saved merge state is invalid. Do not edit or remove .git/editor-merge-state.json manually; preserve the workspace and inspect its Git metadata.');
+      }
+      state.conflictPaths = Array.from(new Set(state.conflictPaths.map(path => String(path || '')).filter(Boolean)));
+      state.resolvedPaths = Array.from(new Set((Array.isArray(state.resolvedPaths) ? state.resolvedPaths : []).map(path => String(path || '')).filter(path => state.conflictPaths.includes(path))));
+      state.phase = state.phase || 'conflicted';
+      if (!state.conflictPaths.length) throw new Error('The saved merge state has no conflict paths. Preserve the workspace and inspect its Git metadata.');
+      let head = null;
+      try { head = await this.git.resolveRef({fs:this.fs, dir:repository.dir, ref:'HEAD'}); } catch (_) {}
+      if (head && head !== state.currentHead) {
+        try {
+          const committed = await this.git.readCommit({fs:this.fs, dir:repository.dir, oid:head});
+          const parents = committed.commit?.parent || [];
+          if (parents[0] === state.currentHead && parents[1] === state.targetOid) {
+            await this._clearMergeState(repository);
+            return null;
+          }
+        } catch (_) {}
+        throw new Error('The current branch moved while a merge was in progress. The saved merge state no longer matches HEAD; preserve the workspace and inspect the Git history before continuing.');
+      }
+      return state;
+    }
+
+    async getMergeState(cwd = '/') {
+      return await this._readMergeState(await this._repository(cwd));
+    }
+
+    async _writeMergeState(repository, state) {
+      await this.fs.promises.writeFile(this._mergeStatePath(repository), JSON.stringify(state), {encoding:'utf8'});
+      await this.adapter.flush();
+    }
+
+    async _clearMergeState(repository) {
+      try { await this.fs.promises.unlink(this._mergeStatePath(repository)); }
+      catch (error) {
+        if (error?.code !== 'ENOENT' && error?.name !== 'NotFoundError' && error?.code !== 'NotFoundError') throw error;
+      }
+      await this.adapter.flush();
+    }
+
+    async _readMergeCommitFile(repository, oid, filepath) {
+      if (!oid) return {exists:false, binary:false, text:null, oid:null};
+      let blobOid = null;
+      await this.git.walk({
+        fs:this.fs,
+        dir:repository.dir,
+        trees:[this.git.TREE({ref:oid})],
+        map:async (path, [entry]) => {
+          if (path !== filepath || !entry || await entry.type() !== 'blob') return undefined;
+          blobOid = await entry.oid();
+          return blobOid;
+        }
+      });
+      if (!blobOid) return {exists:false, binary:false, text:null, oid:null};
+      const result = await this.git.readBlob({fs:this.fs, dir:repository.dir, oid:blobOid});
+      const bytes = new Uint8Array(result.blob);
+      if (bytes.includes(0)) return {exists:true, binary:true, text:null, oid:blobOid};
+      try {
+        return {exists:true, binary:false, text:new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes), oid:blobOid};
+      } catch (_) {
+        return {exists:true, binary:true, text:null, oid:blobOid};
+      }
+    }
+
+    async getMergeConflict(cwd = '/', filepath) {
+      const path = String(filepath || '');
+      const repository = await this._repository(cwd);
+      const state = await this._readMergeState(repository);
+      if (!state) throw new Error('There is no merge in progress.');
+      if (state.phase !== 'conflicted') throw new Error('The merge was interrupted before conflict preparation finished. Abort the merge and start again.');
+      if (!state.conflictPaths.includes(path)) throw new Error('This file is not part of the active merge: ' + path);
+      const [base, current, incoming] = await Promise.all([
+        this._readMergeCommitFile(repository, state.mergeBase, path),
+        this._readMergeCommitFile(repository, state.currentHead, path),
+        this._readMergeCommitFile(repository, state.targetOid, path)
+      ]);
+      const absolutePath = this.resolvePath('/' + path);
+      const relativePath = this.adapter.relative(absolutePath);
+      const resultExists = this.filesystem.existsSync(relativePath) && !this.filesystem.isDirectorySync(relativePath);
+      let result = {exists:resultExists, binary:false, text:null};
+      if (resultExists) {
+        const raw = this.filesystem.readFileSync(relativePath, 'binary');
+        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw || []);
+        if (bytes.includes(0)) result.binary = true;
+        else {
+          try { result.text = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes); }
+          catch (_) { result.binary = true; }
+        }
+      }
+      const binary = base.binary || current.binary || incoming.binary || result.binary;
+      return {
+        path,
+        branch:state.branch,
+        target:state.target,
+        baseExists:base.exists,
+        currentExists:current.exists,
+        incomingExists:incoming.exists,
+        resultExists,
+        binary,
+        baseText:binary ? null : base.text,
+        currentText:binary ? null : current.text,
+        incomingText:binary ? null : incoming.text,
+        resultText:binary ? null : result.text
+      };
+    }
+
+    async resolveMergeConflict(cwd = '/', filepath, resolution = {}) {
+      const path = String(filepath || '');
+      const repository = await this._repository(cwd);
+      const state = await this._readMergeState(repository);
+      if (!state) throw new Error('There is no merge in progress.');
+      if (state.phase !== 'conflicted') throw new Error('The merge was interrupted before conflict preparation finished. Abort the merge and start again.');
+      if (!state.conflictPaths.includes(path)) throw new Error('This file is not part of the active merge: ' + path);
+      const absolutePath = this.resolvePath('/' + path);
+      const relativePath = this.adapter.relative(absolutePath);
+      let deleted = !!resolution.deleted;
+      let bytes = null;
+      if (resolution.side) {
+        const sideRefs = {base:state.mergeBase, current:state.currentHead, incoming:state.targetOid};
+        if (!Object.prototype.hasOwnProperty.call(sideRefs, resolution.side)) throw new Error('Choose the base, current, or incoming version.');
+        const version = await this._readMergeCommitFile(repository, sideRefs[resolution.side], path);
+        deleted = !version.exists;
+        if (version.exists) {
+          if (!version.oid) throw new Error('The selected version of ' + path + ' has no readable Git blob.');
+          const blob = await this.git.readBlob({fs:this.fs, dir:repository.dir, oid:version.oid});
+          bytes = new Uint8Array(blob.blob);
+        }
+      } else if (!deleted && typeof resolution.text === 'string') {
+        bytes = new TextEncoder().encode(resolution.text);
+      } else if (!deleted) {
+        throw new Error('The merge editor did not provide a resolved file or a version to accept.');
+      }
+
+      if (deleted) {
+        try { await this.fs.promises.unlink(absolutePath); }
+        catch (error) { if (error?.code !== 'ENOENT') throw error; }
+        await this.git.remove({fs:this.fs, dir:repository.dir, filepath:path});
+      } else {
+        await this.fs.promises.writeFile(absolutePath, bytes);
+        await this.git.add({fs:this.fs, dir:repository.dir, filepath:path});
+      }
+
+      state.resolvedPaths = Array.from(new Set([...state.resolvedPaths, path]));
+      await this._writeMergeState(repository, state);
+      this.statusCache = null;
+      return {path, deleted, resolvedPaths:state.resolvedPaths.slice(), conflictPaths:state.conflictPaths.slice()};
+    }
+
+    async continueMerge(cwd = '/', message = '') {
+      const repository = await this._repository(cwd);
+      const state = await this._readMergeState(repository);
+      if (!state) throw new Error('There is no merge in progress.');
+      if (state.phase !== 'conflicted') throw new Error('The merge was interrupted before conflict preparation finished. Abort the merge and start again.');
+      const unresolved = state.conflictPaths.filter(path => !state.resolvedPaths.includes(path));
+      if (unresolved.length) {
+        throw new Error('Resolve and stage every conflicting file before continuing. Still unresolved: ' + unresolved.join(', '));
+      }
+      const branch = await this.git.currentBranch({fs:this.fs, dir:repository.dir, fullname:false});
+      const head = await this.git.resolveRef({fs:this.fs, dir:repository.dir, ref:'HEAD'});
+      if (branch !== state.branch || head !== state.currentHead) throw new Error('The checked-out branch changed during this merge. Do not continue until the saved merge state has been inspected.');
+
+      // Re-stage the resolved paths so edits made after the merge editor was
+      // opened are included, while preserving the cleanly merged index entries.
+      for (const path of state.conflictPaths) {
+        const absolutePath = this.resolvePath('/' + path);
+        const relativePath = this.adapter.relative(absolutePath);
+        if (this.filesystem.existsSync(relativePath) && !this.filesystem.isDirectorySync(relativePath)) {
+          await this.git.add({fs:this.fs, dir:repository.dir, filepath:path});
+        } else {
+          await this.git.remove({fs:this.fs, dir:repository.dir, filepath:path});
+        }
+      }
+
+      const name = await this._readConfig(repository, 'user.name');
+      const email = await this._readConfig(repository, 'user.email');
+      if (!name || !email) throw new Error('Author identity unknown. Set it with: git config user.name "Your Name" and git config user.email "you@example.com"');
+      const commitMessage = String(message || state.message || '').trim() || ('Merge ' + String(state.target || 'incoming branch') + ' into ' + state.branch);
+      const oid = await this.git.commit({
+        fs:this.fs,
+        dir:repository.dir,
+        ref:'refs/heads/' + state.branch,
+        parent:[state.currentHead, state.targetOid],
+        message:commitMessage,
+        author:{name:String(name), email:String(email)},
+        committer:{name:String(name), email:String(email)}
+      });
+      await this._clearMergeState(repository);
+      this.statusCache = null;
+      return {output:'Completed merge into ' + state.branch + ' with merge commit ' + oid.slice(0, 7) + '.', value:{changed:true, mergeCommit:true, head:oid, previousHead:state.currentHead, target:state.target, targetOid:state.targetOid, branch:state.branch}};
+    }
+
+    async abortMerge(cwd = '/') {
+      const repository = await this._repository(cwd);
+      const state = await this._readMergeState(repository);
+      if (!state) throw new Error('There is no merge in progress.');
+      const head = await this.git.resolveRef({fs:this.fs, dir:repository.dir, ref:'HEAD'});
+      if (head !== state.currentHead) throw new Error('The current branch moved during this merge. The Editor will not reset a different HEAD automatically.');
+      if (typeof this.git.abortMerge !== 'function') throw new Error('The bundled Git engine does not support safely aborting an interrupted merge.');
+      await this.git.abortMerge({fs:this.fs, dir:repository.dir, commit:state.currentHead});
+      await this._clearMergeState(repository);
+      this.statusCache = null;
+      return {output:'Aborted the merge. The current branch remains at ' + state.currentHead.slice(0, 7) + '.', value:{changed:true, head:state.currentHead, branch:state.branch}};
     }
 
     async pushStatus(cwd = '/') {
@@ -724,6 +948,7 @@
       if (!Number.isInteger(maxCommits) || maxCommits < 1 || maxCommits > 100) throw new Error('Fetch depth must be a whole number from 1 to 100.');
 
       const repository = await this._repository(cwd);
+      if (await this._readMergeState(repository)) throw new Error('A merge is in progress. Finish or abort it before fetching another revision.');
       const localBranch = await this.git.currentBranch({fs:this.fs, dir:repository.dir, fullname:false});
       if (!branchName && !localBranch) throw new Error('Specify a remote branch while HEAD is detached.');
       const configuredMerge = localBranch ? await this._readConfig(repository, 'branch.' + localBranch + '.merge') : null;
@@ -813,6 +1038,7 @@
       if (!status.branch || !status.head) throw new Error('Cannot merge while HEAD is detached or the current branch has no commits.');
       if (!status.clean) throw new Error('Cannot merge with staged, unstaged, or untracked changes. Commit or stash them first.');
       const repository = await this._repository(cwd);
+      if (await this._readMergeState(repository)) throw new Error('A merge is already in progress. Continue or abort it first.');
       const target = String(targetRef);
       const targetOid = await this.git.resolveRef({fs:this.fs, dir:repository.dir, ref:target});
       if (targetOid === status.head) return {output:'Already up to date.', value:{changed:false, head:status.head, branch:status.branch}};
@@ -845,13 +1071,14 @@
 
     async mergeBranch(cwd = '/', targetRef = null) {
       if (!targetRef) throw new Error('git merge: specify one branch or remote-tracking ref.');
+      const repository = await this._repository(cwd);
+      if (await this._readMergeState(repository)) throw new Error('A merge is already in progress. Continue or abort it first.');
       const status = await this.status(cwd);
       if (!status.branch || !status.head) throw new Error('Cannot merge while HEAD is detached or the current branch has no commits.');
-      if (!status.clean) throw new Error('Cannot merge with staged, unstaged, or untracked changes. Commit or stash them first.');
-      const repository = await this._repository(cwd);
+      if (!status.clean) throw new Error('Cannot merge with staged, unstaged, or untracked changes. Commit or restore them first.');
       const target = String(targetRef);
       const targetOid = await this.git.resolveRef({fs:this.fs, dir:repository.dir, ref:target});
-      if (targetOid === status.head) return {output:'Already up to date.', value:{changed:false, head:status.head, branch:status.branch}};
+      if (targetOid === status.head) return {output:'Already up to date.', value:{changed:false, head:status.head, branch:status.branch, target}};
       if (typeof this.git.findMergeBase !== 'function' || typeof this.git.merge !== 'function' || typeof this.git.checkout !== 'function') throw new Error('The installed Git engine does not expose the required merge operations.');
       const bases = await this.git.findMergeBase({fs:this.fs, dir:repository.dir, oids:[status.head, targetOid]});
       if (!Array.isArray(bases) || bases.length === 0) throw new Error('The current branch and ' + target + ' do not share a fetched merge base. Fetch more history before merging. No merge was started.');
@@ -859,25 +1086,95 @@
       const name = await this._readConfig(repository, 'user.name');
       const email = await this._readConfig(repository, 'user.email');
       if (!name || !email) throw new Error('Author identity unknown. Set it with: git config user.name "Your Name" and git config user.email "you@example.com"');
-      let result;
+
+      await this.git.checkout({fs:this.fs, dir:repository.dir, ref:target, noUpdateHead:true, dryRun:true, force:false});
+      const mergeOptions = {
+        fs:this.fs,
+        dir:repository.dir,
+        ours:status.branch,
+        theirs:target,
+        fastForward:true,
+        fastForwardOnly:false,
+        author:{name:String(name), email:String(email)},
+        committer:{name:String(name), email:String(email)}
+      };
+
+      // Preflight with abortOnConflict so the merge engine reports the complete
+      // conflict set without touching the index or worktree. Persist that set
+      // before running the real merge, making interrupted merges recoverable.
+      let conflictData = null;
       try {
-        result = await this.git.merge({
-          fs:this.fs,
-          dir:repository.dir,
-          ours:status.branch,
-          theirs:target,
-          fastForward:true,
-          fastForwardOnly:false,
-          abortOnConflict:true,
-          author:{name:String(name), email:String(email)},
-          committer:{name:String(name), email:String(email)}
-        });
+        await this.git.merge({...mergeOptions, dryRun:true, abortOnConflict:true});
       } catch (error) {
-        if (error?.name === 'MergeNotSupportedError' || error?.name === 'MergeConflictError') {
-          throw new Error('Automatic merge could not resolve every changed file. The Git engine aborted without writing conflict markers or changing the worktree or index. Conflict resolution is not available in Source Control yet. Details: ' + String(error.message || error));
-        }
-        throw error;
+        if (error?.name !== 'MergeConflictError') throw error;
+        conflictData = error.data || {};
       }
+
+      if (conflictData) {
+        const conflictPaths = Array.from(new Set([
+          ...(conflictData.filepaths || []),
+          ...(conflictData.bothModified || []),
+          ...(conflictData.deleteByUs || []),
+          ...(conflictData.deleteByTheirs || [])
+        ].map(path => String(path || '')).filter(Boolean))).sort();
+        if (!conflictPaths.length) throw new Error('The Git engine reported a merge conflict without identifying any files. No merge was started.');
+        const targetName = target.replace(/^refs\/(remotes\/|heads\/)?/, '');
+        const mergeState = {
+          version:1,
+          branch:status.branch,
+          currentHead:status.head,
+          target,
+          targetName,
+          targetOid,
+          mergeBase:bases[0],
+          conflictPaths,
+          resolvedPaths:[],
+          phase:'preparing',
+          message:"Merge '" + targetName + "' into " + status.branch,
+          startedAt:new Date().toISOString()
+        };
+        await this._writeMergeState(repository, mergeState);
+        try {
+          await this.git.merge({...mergeOptions, abortOnConflict:false});
+        } catch (error) {
+          if (error?.name !== 'MergeConflictError') {
+            let abortError = null;
+            try { await this.git.abortMerge({fs:this.fs, dir:repository.dir, commit:status.head}); }
+            catch (failure) { abortError = failure; }
+            if (!abortError) {
+              try { await this._clearMergeState(repository); }
+              catch (failure) { abortError = failure; }
+            }
+            if (abortError) {
+              mergeState.phase = 'recovery-required';
+              mergeState.recoveryError = String(abortError.message || abortError);
+              try { await this._writeMergeState(repository, mergeState); }
+              catch (failure) { error.message = String(error.message || error) + ' Merge recovery metadata could not be saved: ' + String(failure.message || failure); }
+              error.message = String(error.message || error) + ' The merge cleanup also failed: ' + String(abortError.message || abortError) + '. Reopen Source Control and use Abort Merge to retry recovery.';
+            }
+            throw error;
+          }
+          const actualPaths = Array.from(new Set([
+            ...(error.data?.filepaths || []),
+            ...(error.data?.bothModified || []),
+            ...(error.data?.deleteByUs || []),
+            ...(error.data?.deleteByTheirs || [])
+          ].map(path => String(path || '')).filter(Boolean)));
+          if (actualPaths.some(path => !conflictPaths.includes(path))) {
+            mergeState.conflictPaths = Array.from(new Set([...conflictPaths, ...actualPaths])).sort();
+          }
+          mergeState.phase = 'conflicted';
+          await this._writeMergeState(repository, mergeState);
+        }
+        this.statusCache = null;
+        await this.adapter.flush();
+        return {
+          output:'Merge paused with ' + conflictPaths.length + ' conflicting file' + (conflictPaths.length === 1 ? '' : 's') + '. Resolve each file in the Merge Editor, then continue or abort the merge.',
+          value:{changed:true, mergeInProgress:true, conflictPaths, branch:status.branch, target, targetOid}
+        };
+      }
+
+      const result = await this.git.merge({...mergeOptions, abortOnConflict:true});
       if (result.fastForward) await this.git.checkout({fs:this.fs, dir:repository.dir, ref:'HEAD', force:false});
       const updated = await this.status(cwd);
       if (!updated.clean) throw new Error('Git updated the branch, but the worktree is not clean afterward. Inspect Git status before continuing.');
@@ -895,6 +1192,7 @@
 
     async pull(cwd = '/', remoteName = 'origin', branchName = null, maxCommits = 20) {
       if (remoteName !== 'origin') throw new Error('git pull currently supports only the origin remote.');
+      if (await this.getMergeState(cwd)) throw new Error('A merge is in progress. Continue or abort it before pulling.');
       const before = await this.status(cwd);
       if (!before.branch || !before.head) throw new Error('Cannot pull while HEAD is detached or the current branch has no commits.');
       if (!before.clean) throw new Error('Cannot pull with staged, unstaged, or untracked changes. Commit or stash them first.');
@@ -914,6 +1212,7 @@
     async push(cwd = '/', remoteName = 'origin', branchName = null) {
       if (remoteName !== 'origin') throw new Error('Only the origin remote is supported for GitHub pushes.');
       const repository = await this._repository(cwd);
+      if (await this._readMergeState(repository)) throw new Error('A merge is in progress. Complete or abort it before pushing.');
       const branch = branchName || await this.git.currentBranch({fs:this.fs, dir:repository.dir, fullname:false});
       if (!branch) throw new Error('Cannot push while HEAD is detached.');
       const remoteUrl = await this._readConfig(repository, 'remote.origin.url');
@@ -968,6 +1267,10 @@
         return {output:'git version ' + version + ' (isomorphic-git)', value:version};
       }
       const cwd = context.cwd || '/';
+      if (['add','restore','restore-commit','reset','commit','branch','switch','checkout','tag'].includes(operation)) {
+        const repository = await this._repository(cwd);
+        if (await this._readMergeState(repository)) throw new Error('A merge is in progress. Resolve its conflicts and continue or abort it before running git ' + operation + '.');
+      }
       if (operation === 'init') {
         let branch = 'main';
         let directory = cwd;
@@ -1313,6 +1616,27 @@
       }
       if (operation === 'merge') {
         const args = command.slice(1);
+        if (args[0] === '--resolve') {
+          if (args.length !== 3) throw new Error('git merge --resolve: specify a conflict path and one JSON resolution object.');
+          let resolution;
+          try { resolution = JSON.parse(args[2]); }
+          catch (_) { throw new Error('git merge --resolve: the resolution must be valid JSON.'); }
+          if (!resolution || typeof resolution !== 'object' || Array.isArray(resolution)) throw new Error('git merge --resolve: expected a JSON object.');
+          return await this.resolveMergeConflict(cwd, args[1], resolution);
+        }
+        if (args[0] === '--continue') {
+          let message = '';
+          for (let i = 1; i < args.length; i++) {
+            if (args[i] === '-m' || args[i] === '--message') message = args[++i] || '';
+            else if (args[i].startsWith('--message=')) message = args[i].slice(10);
+            else throw new Error('git merge --continue: only -m or --message is supported.');
+          }
+          return await this.continueMerge(cwd, message);
+        }
+        if (args[0] === '--abort') {
+          if (args.length !== 1) throw new Error('git merge --abort does not accept additional arguments.');
+          return await this.abortMerge(cwd);
+        }
         if (args[0] === '--ff-only') {
           if (args.length !== 2) throw new Error('git merge --ff-only: specify exactly one branch or remote-tracking ref.');
           return await this.mergeFastForward(cwd, args[1]);
@@ -1346,7 +1670,7 @@
         if (args.some(arg => arg.startsWith('-'))) throw new Error('git push: force, tags, and other options are not supported.');
         return await this.push(cwd, args[0] || 'origin', args[1] || null);
       }
-      if (operation === '--help' || operation === '-h' || operation === 'help') return {output:'Supported Git commands: --version, init, status, add, restore, reset (mixed), config, commit, log, show, diff, branch, switch, checkout, tag (lightweight), remote, fetch (GitHub objects, --deepen N), merge (automatic or --ff-only), pull (--ff-only, --deepen N), push, rev-parse.', value:null};
+      if (operation === '--help' || operation === '-h' || operation === 'help') return {output:'Supported Git commands: --version, init, status, add, restore, reset (mixed), config, commit, log, show, diff, branch, switch, checkout, tag (lightweight), remote, fetch (GitHub objects, --deepen N), merge (automatic, --ff-only, --resolve, --continue, --abort), pull (--ff-only, --deepen N), push, rev-parse.', value:null};
       throw new Error('git: command not implemented yet: ' + operation);
     }
 

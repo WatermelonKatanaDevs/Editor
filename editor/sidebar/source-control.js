@@ -1,10 +1,334 @@
 (function() {
+  function escapeMergeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+      '&':'&amp;',
+      '<':'&lt;',
+      '>':'&gt;',
+      '"':'&quot;',
+      "'":'&#39;'
+    }[character]));
+  }
+
+  function parseMergeConflictBlocks(value) {
+    const lines = String(value ?? '').split('\n');
+    const blocks = [];
+    let malformed = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (!/^<{7}(?:\s|$)/.test(lines[i])) continue;
+      let separator = -1;
+      let baseMarker = -1;
+      let end = -1;
+      for (let j = i + 1; j < lines.length; j++) {
+        if (separator < 0 && /^\|{7}(?:\s|$)/.test(lines[j])) baseMarker = j;
+        if (/^={7}$/.test(lines[j])) { separator = j; break; }
+      }
+      if (separator >= 0) {
+        for (let j = separator + 1; j < lines.length; j++) {
+          if (/^>{7}(?:\s|$)/.test(lines[j])) { end = j; break; }
+        }
+      }
+      if (separator < 0 || end < 0) {
+        malformed++;
+        continue;
+      }
+      const currentEnd = baseMarker > i && baseMarker < separator ? baseMarker : separator;
+      blocks.push({
+        startLine:i,
+        endLine:end,
+        current:lines.slice(i + 1, currentEnd).join('\n'),
+        base:baseMarker > i && baseMarker < separator ? lines.slice(baseMarker + 1, separator).join('\n') : null,
+        incoming:lines.slice(separator + 1, end).join('\n')
+      });
+      i = end;
+    }
+    return {lines, blocks, malformed};
+  }
+
+  async function renderMergeConflictTab(ctx, g, tab, data) {
+    const wrap = document.createElement('div');
+    wrap.className = 'source-control-merge-tab';
+    const path = String(data.path || 'Conflicting file');
+    const escape = escapeMergeHtml;
+    const sideLabel = (name, exists) => name + (exists ? '' : ' · deleted');
+    wrap.innerHTML =
+      '<div class="source-control-merge-toolbar">' +
+        '<div class="source-control-merge-heading"><strong>Merge conflict</strong><span></span></div>' +
+        '<div class="source-control-merge-toolbar-actions">' +
+          '<button type="button" data-merge-delete-result>Delete Result</button>' +
+          '<button type="button" data-merge-reload>Reload</button>' +
+          '<button type="button" data-merge-save class="primary">Save &amp; Stage</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="source-control-merge-file"><strong></strong><span></span></div>' +
+      '<div class="source-control-merge-sources">' +
+        '<section class="source-control-merge-source"><header>Base</header><pre data-merge-base></pre></section>' +
+        '<section class="source-control-merge-source"><header>Current · ' + escape(data.branch || 'local') + '</header><pre data-merge-current></pre><button type="button" data-merge-file-side="current">Use Current File</button></section>' +
+        '<section class="source-control-merge-source"><header>Incoming · ' + escape(data.target || 'remote') + '</header><pre data-merge-incoming></pre><button type="button" data-merge-file-side="incoming">Use Incoming File</button></section>' +
+      '</div>' +
+      '<div class="source-control-merge-conflicts"><div class="source-control-merge-section-heading"><strong>Conflicts in this file</strong><span data-merge-conflict-count></span></div><div data-merge-hunks class="source-control-merge-hunks"></div></div>' +
+      '<div class="source-control-merge-result"><div class="source-control-merge-section-heading"><strong>Result · editable</strong><span data-merge-result-state></span></div><div data-merge-result-editor class="source-control-merge-result-editor"></div></div>' +
+      '<div class="source-control-merge-footer"><span data-merge-status role="status"></span><span>Save &amp; Stage marks this file resolved; the merge is not committed until you choose Continue Merge.</span></div>';
+    g.viewBody.appendChild(wrap);
+
+    const fileHeading = wrap.querySelector('.source-control-merge-file strong');
+    const fileSubheading = wrap.querySelector('.source-control-merge-file span');
+    const baseView = wrap.querySelector('[data-merge-base]');
+    const currentView = wrap.querySelector('[data-merge-current]');
+    const incomingView = wrap.querySelector('[data-merge-incoming]');
+    const hunkHost = wrap.querySelector('[data-merge-hunks]');
+    const countLabel = wrap.querySelector('[data-merge-conflict-count]');
+    const resultState = wrap.querySelector('[data-merge-result-state]');
+    const resultHost = wrap.querySelector('[data-merge-result-editor]');
+    const status = wrap.querySelector('[data-merge-status]');
+    const saveButton = wrap.querySelector('[data-merge-save]');
+    const reloadButton = wrap.querySelector('[data-merge-reload]');
+    const saveLabel = saveButton.textContent;
+    fileHeading.textContent = path;
+    fileSubheading.textContent = 'Base → Current + Incoming · ' + String(data.branch || '') + ' ← ' + String(data.target || '');
+    let disposed = false;
+    let busy = false;
+    let resolved = false;
+    let binarySide = null;
+    let resultDeleted = false;
+    let monaco = null;
+    let resultModel = null;
+    let resultEditor = null;
+    let resizeObserver = null;
+    let contentSubscription = null;
+    let currentData = {...data};
+    let closeNotified = false;
+    const notifyClose = () => {
+      if (closeNotified) return;
+      closeNotified = true;
+      try { data.onClose?.(); } catch (error) { console.error('[Source Control] Closing merge editor', error); }
+    };
+    tab._mergeCleanup = notifyClose;
+    const setStatus = (message, isError = false) => {
+      status.textContent = message || '';
+      status.classList.toggle('is-error', !!isError);
+    };
+    const setBusy = value => {
+      busy = !!value;
+      reloadButton.disabled = busy;
+      saveButton.disabled = busy || resolved;
+      saveButton.textContent = busy ? 'Saving…' : resolved ? 'Staged' : saveLabel;
+      for (const button of wrap.querySelectorAll('[data-merge-file-side], [data-merge-hunk-action], [data-merge-delete-result]')) button.disabled = busy || resolved;
+    };
+    const toDisplayText = (text, exists) => !exists ? 'This version deletes the file.' : text == null ? 'Binary or non-text data · preview unavailable.' : String(text);
+    const renderSource = () => {
+      baseView.textContent = toDisplayText(currentData.baseText, currentData.baseExists);
+      currentView.textContent = toDisplayText(currentData.currentText, currentData.currentExists);
+      incomingView.textContent = toDisplayText(currentData.incomingText, currentData.incomingExists);
+      wrap.querySelector('[data-merge-file-side="current"]').textContent = currentData.currentExists ? 'Use Current File' : 'Delete File (Current)';
+      wrap.querySelector('[data-merge-file-side="incoming"]').textContent = currentData.incomingExists ? 'Use Incoming File' : 'Delete File (Incoming)';
+      const baseButton = document.createElement('button');
+      baseButton.type = 'button';
+      baseButton.dataset.mergeFileSide = 'base';
+      baseButton.textContent = currentData.baseExists ? 'Use Base File' : 'Delete File (Base)';
+      let existingBaseButton = wrap.querySelector('[data-merge-file-side="base"]');
+      if (!existingBaseButton) {
+        existingBaseButton = baseButton;
+        baseView.parentElement.appendChild(existingBaseButton);
+      } else {
+        existingBaseButton.textContent = baseButton.textContent;
+      }
+      existingBaseButton.hidden = !currentData.baseExists && !currentData.currentExists && !currentData.incomingExists;
+      for (const button of wrap.querySelectorAll('[data-merge-file-side]')) button.disabled = busy || resolved;
+    };
+    const renderHunks = () => {
+      if (!resultModel) return;
+      const parsed = parseMergeConflictBlocks(resultModel.getValue());
+      countLabel.textContent = parsed.blocks.length + ' remaining';
+      resultState.textContent = resultDeleted ? 'File will be deleted' : parsed.malformed ? 'Malformed conflict marker' : parsed.blocks.length ? 'Resolve every conflict marker before staging' : 'No conflict markers';
+      if (!parsed.blocks.length && !parsed.malformed) {
+        hunkHost.innerHTML = '<div class="source-control-merge-no-conflicts">No conflict markers remain. Review the result, then save and stage it.</div>';
+      } else {
+        hunkHost.innerHTML = parsed.blocks.map((block, index) =>
+          '<div class="source-control-merge-hunk"><div><strong>Conflict ' + (index + 1) + '</strong><span>Lines ' + (block.startLine + 1) + '–' + (block.endLine + 1) + '</span></div>' +
+          '<div class="source-control-merge-hunk-actions">' +
+            '<button type="button" data-merge-hunk-action="current" data-merge-hunk-index="' + index + '">Use Current</button>' +
+            '<button type="button" data-merge-hunk-action="incoming" data-merge-hunk-index="' + index + '">Use Incoming</button>' +
+            (block.base !== null ? '<button type="button" data-merge-hunk-action="base" data-merge-hunk-index="' + index + '">Use Base</button>' : '') +
+            '<button type="button" data-merge-hunk-action="both" data-merge-hunk-index="' + index + '">Use Both</button>' +
+          '</div></div>'
+        ).join('') + (parsed.malformed ? '<div class="source-control-merge-malformed">' + parsed.malformed + ' incomplete conflict marker block(s) remain. Fix them manually before staging.</div>' : '');
+        for (const button of hunkHost.querySelectorAll('button')) button.disabled = busy || resolved;
+      }
+      saveButton.disabled = busy || resolved || (!resultDeleted && (parsed.blocks.length > 0 || parsed.malformed > 0));
+    };
+    const setResult = (text, deleted = false) => {
+      if (!resultModel) return;
+      resultModel.setValue(String(text ?? ''));
+      resultDeleted = !!deleted;
+      resultEditor?.updateOptions({readOnly:resultDeleted});
+      renderHunks();
+    };
+    const fileSideText = side => ({
+      base:{text:currentData.baseText, exists:currentData.baseExists},
+      current:{text:currentData.currentText, exists:currentData.currentExists},
+      incoming:{text:currentData.incomingText, exists:currentData.incomingExists}
+    }[side]);
+    const completeResolution = async resolution => {
+      if (busy || resolved || typeof data.onComplete !== 'function') return;
+      setBusy(true);
+      try {
+        await data.onComplete(resolution);
+        resolved = true;
+        setStatus('Resolved and staged. You can close this tab or reopen the file to review it.');
+        setBusy(false);
+        renderHunks();
+        saveButton.textContent = 'Staged';
+        saveButton.disabled = true;
+        for (const button of wrap.querySelectorAll('[data-merge-file-side], [data-merge-hunk-action], [data-merge-delete-result]')) button.disabled = true;
+      } catch (error) {
+        setBusy(false);
+        setStatus(error?.message || String(error), true);
+        renderHunks();
+      }
+    };
+
+    try {
+      if (currentData.binary) {
+        wrap.classList.add('is-binary');
+        hunkHost.innerHTML =
+          '<div class="source-control-merge-binary"><strong>This file is binary or is not valid UTF-8.</strong><span>Text editing is unavailable. Choose one complete version to resolve the conflict.</span></div>';
+        resultHost.innerHTML = '<div class="source-control-merge-binary-result">Binary result · choose a version above.</div>';
+        renderSource();
+        for (const button of wrap.querySelectorAll('[data-merge-file-side]')) {
+          button.addEventListener('click', () => completeResolution({side:button.dataset.mergeFileSide}));
+        }
+        wrap.querySelector('[data-merge-delete-result]').addEventListener('click', () => completeResolution({deleted:true}));
+        saveButton.hidden = true;
+        reloadButton.addEventListener('click', async () => {
+          if (busy || typeof data.onReload !== 'function') return;
+          setBusy(true);
+          try {
+            currentData = {...currentData, ...await data.onReload()};
+            renderSource();
+            setStatus('Reloaded the current merge versions.');
+          } catch (error) { setStatus(error?.message || String(error), true); }
+          setBusy(false);
+          renderSource();
+        });
+        return wrap;
+      }
+
+      monaco = await ctx.state.ensureMonaco();
+      if (disposed || !wrap.isConnected) return wrap;
+      renderSource();
+      const language = window.EditorMonacoLanguage?.(path) || 'plaintext';
+      const uri = monaco.Uri.parse('inmemory://watermelonkatana-merge-result/' + encodeURIComponent(path) + '-' + Math.random().toString(36).slice(2));
+      resultModel = monaco.editor.createModel(String(currentData.resultText ?? ''), language, uri);
+      resultDeleted = !currentData.resultExists;
+      resultEditor = monaco.editor.create(resultHost, {
+        model:resultModel,
+        theme:window.EditorTheme?.id || 'vs-dark',
+        readOnly:resultDeleted,
+        domReadOnly:resultDeleted,
+        minimap:{enabled:false},
+        automaticLayout:true,
+        scrollBeyondLastLine:false,
+        wordWrap:'off',
+        lineNumbers:'on',
+        glyphMargin:false,
+        folding:true,
+        renderLineHighlight:'line',
+        contextmenu:true,
+        scrollbar:{vertical:'auto',horizontal:'auto',alwaysConsumeMouseWheel:false}
+      });
+      contentSubscription = resultModel.onDidChangeContent(() => {
+        resultDeleted = false;
+        renderHunks();
+      });
+      hunkHost.addEventListener('click', event => {
+        const button = event.target.closest('[data-merge-hunk-action]');
+        if (!button || busy || resolved) return;
+        const parsed = parseMergeConflictBlocks(resultModel.getValue());
+        const index = Number(button.dataset.mergeHunkIndex);
+        const block = parsed.blocks[index];
+        if (!block) return;
+        const action = button.dataset.mergeHunkAction;
+        const replacement = action === 'current' ? block.current
+          : action === 'incoming' ? block.incoming
+            : action === 'base' ? block.base
+              : [block.current, block.incoming].filter(Boolean).join('\n');
+        if (replacement == null) return;
+        const lines = parsed.lines.slice();
+        lines.splice(block.startLine, block.endLine - block.startLine + 1, ...String(replacement).split('\n'));
+        setResult(lines.join('\n'));
+      });
+      wrap.querySelector('[data-merge-delete-result]').addEventListener('click', () => {
+        if (busy || resolved) return;
+        setResult('', true);
+        setStatus('Result will delete this file. Save & Stage to confirm.');
+      });
+      for (const button of wrap.querySelectorAll('[data-merge-file-side]')) {
+        button.addEventListener('click', () => {
+          if (busy || resolved) return;
+          const selected = fileSideText(button.dataset.mergeFileSide);
+          if (!selected) return;
+          setResult(selected.text || '', !selected.exists);
+          setStatus(selected.exists ? 'Loaded that complete file version into Result.' : 'Result will delete this file.');
+        });
+      }
+      wrap.querySelector('[data-merge-reload]').addEventListener('click', async () => {
+        if (busy || typeof data.onReload !== 'function') return;
+        setBusy(true);
+        try {
+          currentData = {...currentData, ...await data.onReload()};
+          setResult(currentData.resultText || '', !currentData.resultExists);
+          renderSource();
+          setStatus('Reloaded the current merge result.');
+        } catch (error) { setStatus(error?.message || String(error), true); }
+        setBusy(false);
+        renderSource();
+        renderHunks();
+      });
+      saveButton.addEventListener('click', () => {
+        if (resultDeleted) return void completeResolution({deleted:true});
+        const parsed = parseMergeConflictBlocks(resultModel.getValue());
+        if (parsed.blocks.length || parsed.malformed) {
+          setStatus('Resolve every conflict marker before saving this file.', true);
+          return;
+        }
+        void completeResolution({text:resultModel.getValue()});
+      });
+      const layout = () => {
+        if (disposed || !wrap.isConnected || !resultEditor) return;
+        const rect = resultHost.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) resultEditor.layout({width:Math.floor(rect.width),height:Math.floor(rect.height)});
+      };
+      resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(layout) : null;
+      resizeObserver?.observe(resultHost);
+      window.addEventListener('resize', layout);
+      tab._mergeCleanup = () => {
+        disposed = true;
+        notifyClose();
+        window.removeEventListener('resize', layout);
+        try { resizeObserver?.disconnect(); } catch (_) {}
+        try { contentSubscription?.dispose(); } catch (_) {}
+        try { resultEditor?.dispose(); } catch (_) {}
+        try { resultModel?.dispose(); } catch (_) {}
+      };
+      requestAnimationFrame(() => requestAnimationFrame(layout));
+      renderHunks();
+      setStatus('Choose versions per conflict or edit Result directly. Save & Stage when the markers are gone.');
+    } catch (error) {
+      const message = document.createElement('div');
+      message.className = 'source-control-diff-error';
+      message.textContent = error?.message || String(error);
+      resultHost.appendChild(message);
+    }
+    return wrap;
+  }
+
   window.EditorBuiltinFactories = window.EditorBuiltinFactories || {};
   window.EditorBuiltinFactories['source-control-diff'] = ctx => ({
     title: 'Diff Viewer',
     icon: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M5 4h14v16H5zM8 8h3m-3 4h3m2-4h3m-3 4h3M8 16h3m2 0h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     async render(g, tab) {
       const data = tab.diffData || {};
+      if (data.mode === 'merge-conflict') return await renderMergeConflictTab(ctx, g, tab, data);
       const wrap = document.createElement('div');
       wrap.className = 'source-control-diff-tab';
       wrap.innerHTML = '<div class="source-control-diff-tab-head"><strong></strong><span>Read only</span></div><div class="source-control-diff-tab-editor"></div>';
@@ -253,7 +577,7 @@
       }
       return wrap;
     },
-    dispose(tab) { tab._diffCleanup?.(); }
+    dispose(tab) { tab._mergeCleanup?.(); tab._diffCleanup?.(); }
   });
 })();
 (function() {
@@ -279,6 +603,18 @@
     let localGitRepository = null;
     let localGitStatus = null;
     let localGitPushStatus = null;
+    let localGitMergeState = null;
+    let localGitMergeStateFilesystem = null;
+    const activeMergeEditorCounts = new Map();
+    function getActiveMergeEditorCounts(filesystem = state.fs) {
+      if (!filesystem) return new Map();
+      let counts = activeMergeEditorCounts.get(filesystem);
+      if (!counts) {
+        counts = new Map();
+        activeMergeEditorCounts.set(filesystem, counts);
+      }
+      return counts;
+    }
     function getLocalGit() {
       if (!state.fs) throw new Error('No workspace filesystem is open.');
       if (typeof window.LocalGitService !== 'function') throw new Error('Local Git support has not loaded.');
@@ -388,6 +724,13 @@
       const hasRepository = !!localGitRepository?.isRepository;
       const connectedRemote = state.gitRemote?.provider === 'github' ? state.gitRemote : null;
       const changes = localGitStatus?.changes || [];
+      const mergeState = localGitMergeStateFilesystem === state.fs ? localGitMergeState : null;
+      const mergeInProgress = !!mergeState;
+      const mergeReady = mergeState?.phase === 'conflicted';
+      const conflictPaths = mergeState?.conflictPaths || [];
+      const resolvedPaths = new Set(mergeState?.resolvedPaths || []);
+      const unresolvedCount = conflictPaths.filter(path => !resolvedPaths.has(path)).length;
+      const openMergeEditorCount = Array.from(getActiveMergeEditorCounts().values()).reduce((total, count) => total + count, 0);
       const staged = changes.filter(change => change.staged);
       const unstaged = changes.filter(change => change.unstaged);
       const hasPendingPush = !!connectedRemote && !!localGitPushStatus?.ahead;
@@ -406,7 +749,7 @@
                 : 'Fetched origin at ' + localGitPushStatus.lastFetch.slice(0, 7);
       const localIdentity = (() => { try { return JSON.parse(localStorage.getItem('editor.localGit.identity') || '{}'); } catch (_) { return {}; } })();
       const hasLocalIdentity = !!String(localIdentity.name || '').trim() && !!String(localIdentity.email || '').trim();
-      const commitDisabled = commitBusy || (staged.length > 0 && !hasLocalIdentity) || (connectedRemote ? (!staged.length && !hasPendingPush) : !staged.length);
+      const commitDisabled = mergeInProgress || commitBusy || (staged.length > 0 && !hasLocalIdentity) || (connectedRemote ? (!staged.length && !hasPendingPush) : !staged.length);
       const commitLabel = connectedRemote ? (hasPendingPush && !staged.length ? 'Push' : 'Commit & Push') : 'Commit';
       const renderChange = (change, area) => {
         const type = area === 'staged'
@@ -417,6 +760,16 @@
         const actionLabel = area === 'staged' ? 'Unstage' : 'Stage';
         return '<div class="source-control-change source-control-local-change"><span class="source-control-change-type source-' + type + '">' + label + '</span><button type="button" class="source-control-change-open" data-local-diff="' + esc(change.path) + '" title="View changes in ' + esc(change.path) + '"><span>' + esc(change.path) + '</span><span class="source-control-diff-indicator">Diff</span></button><button type="button" class="source-control-local-action" data-local-action="' + action + '" data-local-path="' + esc(change.path) + '">' + actionLabel + '</button></div>';
       };
+      const mergeSection = mergeInProgress
+        ? '<section class="source-control-section source-control-merge-section"><div class="source-control-section-title">Merge in progress</div>' +
+          '<div class="source-control-merge-sidebar-summary"><strong>' + esc(mergeState.branch) + ' ← ' + esc(mergeState.targetName || mergeState.target) + '</strong><span>' + unresolvedCount + ' unresolved · ' + (conflictPaths.length - unresolvedCount) + ' resolved</span><p>' + (mergeReady ? 'Resolve each conflicting file in the Merge Editor. Files merged automatically are already included in the merge result.' : 'Merge preparation was interrupted. Abort this merge to restore the workspace before starting again.') + '</p></div>' +
+          '<div class="source-control-merge-sidebar-files">' + conflictPaths.map(path =>
+            '<button type="button" data-local-merge-conflict data-local-path="' + esc(path) + '"' + (mergeReady ? '' : ' disabled') + ' class="source-control-merge-sidebar-file' + (resolvedPaths.has(path) ? ' is-resolved' : '') + '"><span class="source-control-merge-file-status">' + (resolvedPaths.has(path) ? '✓' : '!') + '</span><span>' + esc(path) + '</span><span>' + (resolvedPaths.has(path) ? 'Review' : 'Resolve') + '</span></button>'
+          ).join('') + '</div>' +
+          '<label class="source-control-merge-message-label">Merge commit message<textarea data-local-merge-message rows="2">' + esc(mergeState.message || ('Merge ' + (mergeState.targetName || mergeState.target) + ' into ' + mergeState.branch)) + '</textarea></label>' +
+          '<div class="source-control-merge-sidebar-actions"><span data-local-merge-status>' + (unresolvedCount ? unresolvedCount + ' file(s) still need resolution' : openMergeEditorCount ? 'Close open Merge Editor tabs to continue' : 'All conflicts resolved · ready to continue') + '</span><div><button type="button" data-local-merge-abort' + (openMergeEditorCount ? ' disabled' : '') + '>Abort Merge</button><button type="button" data-local-merge-continue class="primary"' + (!mergeReady || unresolvedCount || openMergeEditorCount ? ' disabled' : '') + '>Continue Merge</button></div></div>' +
+        '</section>'
+        : '';
       const defaultRepositoryName = String(state.projectName || 'workspace').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'workspace';
       const publishPanel = github?.isSignedIn?.()
         ? '<form class="source-control-create-panel source-control-repository-create-form" data-local-publish-form hidden>' +
@@ -432,23 +785,35 @@
         '<div class="source-control-head"><div class="activity-sidebar-title">Source Control</div><button data-refresh title="Refresh">↻</button></div>' +
         '<section class="source-control-section"><div class="source-control-section-title">Local Repository</div>' +
         (hasRepository
-          ? '<div class="source-control-local-repo"><strong>' + esc(state.projectName || 'Workspace') + '</strong><span>Branch: ' + esc(localGitRepository.branch || 'HEAD') + '</span>' + (connectedRemote ? '<span>GitHub: ' + esc(connectedRemote.owner + '/' + connectedRemote.repo) + '</span><span>' + (hasPendingPush ? 'Local commit ready to push' : 'Tracking ' + esc(connectedRemote.branch || 'main')) + '</span><span class="source-control-local-remote-status">' + esc(remoteFetchStatus) + '</span>' : '<span>' + (persistent ? 'Stored in the selected folder' : 'Stored in project ZIP; export the project to keep its Git history') + '</span>') + '</div><button type="button" class="source-control-local-identity' + (hasLocalIdentity ? ' assigned' : ' missing') + '" data-local-identity>' + (hasLocalIdentity ? 'Committing as ' + esc(localIdentity.name) + ' &lt;' + esc(localIdentity.email) + '&gt; · Edit in Profile' : 'Please assign local identity · Open Profile') + '</button><div class="source-control-local-branch"><select data-local-branch aria-label="Switch branch"></select><button type="button" data-local-branch-create' + (localGitRepository.head ? '' : ' disabled') + '>New Branch</button><button type="button" data-local-branch-delete' + (!localGitRepository.head ? ' disabled' : '') + '>Delete</button></div>'
+          ? '<div class="source-control-local-repo"><strong>' + esc(state.projectName || 'Workspace') + '</strong><span>Branch: ' + esc(localGitRepository.branch || 'HEAD') + '</span>' + (connectedRemote ? '<span>GitHub: ' + esc(connectedRemote.owner + '/' + connectedRemote.repo) + '</span><span>' + (hasPendingPush ? 'Local commit ready to push' : 'Tracking ' + esc(connectedRemote.branch || 'main')) + '</span><span class="source-control-local-remote-status">' + esc(remoteFetchStatus) + '</span>' : '<span>' + (persistent ? 'Stored in the selected folder' : 'Stored in project ZIP; export the project to keep its Git history') + '</span>') + '</div><button type="button" class="source-control-local-identity' + (hasLocalIdentity ? ' assigned' : ' missing') + '" data-local-identity>' + (hasLocalIdentity ? 'Committing as ' + esc(localIdentity.name) + ' &lt;' + esc(localIdentity.email) + '&gt; · Edit in Profile' : 'Please assign local identity · Open Profile') + '</button><div class="source-control-local-branch"><select data-local-branch aria-label="Switch branch"' + (mergeInProgress ? ' disabled' : '') + '></select><button type="button" data-local-branch-create' + (!localGitRepository.head || mergeInProgress ? ' disabled' : '') + '>New Branch</button><button type="button" data-local-branch-delete' + (!localGitRepository.head || mergeInProgress ? ' disabled' : '') + '>Delete</button></div>'
           : localGitAvailable
             ? '<div class="source-control-local-hint">' + (persistent ? 'This folder is not being tracked by Git yet. Choose how to start source control.' : 'This project can keep Git history inside its virtual filesystem. Export the project as a ZIP to carry that history with it.') + '</div><div class="source-control-local-setup"><button type="button" class="source-control-create-repo" data-local-init>Initialize Local Git</button>' + (github?.isSignedIn?.() ? '<button type="button" class="source-control-create-repo" data-local-publish>Create GitHub Repository</button>' + publishPanel : '<button type="button" class="source-control-create-repo" data-local-github-signin>Sign in to create GitHub repository</button>') + '</div>'
             : '<div class="source-control-local-hint">Local Git is unavailable for this read-only project source.</div>') +
         '</section>' +
-        (hasRepository && connectedRemote ? '<section class="source-control-section"><div class="source-control-local-remote-actions"><button type="button" class="source-control-local-fetch" data-local-fetch title="Download remote commits and objects without changing workspace files">Fetch</button><button type="button" class="source-control-local-pull" data-local-pull' + (localGitStatus?.clean ? '' : ' disabled') + ' title="Fetch and fast-forward the current branch; refuses divergent histories and local changes">Pull (FF only)</button><button type="button" class="source-control-local-pull" data-local-merge' + (localGitStatus?.clean && localGitRepository?.head ? '' : ' disabled') + ' title="Merge the fetched origin branch; conflicts abort without changing workspace files">Merge</button></div></section>' : '') +
-        (!connectedRemote && hasRepository && github?.isSignedIn?.() ? '<section class="source-control-section"><button type="button" class="source-control-create-repo" data-local-publish>Publish to GitHub</button>' + publishPanel + '</section>' : '') +
+        (hasRepository && connectedRemote ? '<section class="source-control-section"><div class="source-control-local-remote-actions"><button type="button" class="source-control-local-fetch" data-local-fetch' + (mergeInProgress ? ' disabled' : '') + ' title="Download remote commits and objects without changing workspace files">Fetch</button><button type="button" class="source-control-local-pull" data-local-pull' + (localGitStatus?.clean && !mergeInProgress ? '' : ' disabled') + ' title="Fetch and fast-forward the current branch; refuses divergent histories and local changes">Pull (FF only)</button><button type="button" class="source-control-local-pull" data-local-merge' + (localGitStatus?.clean && localGitRepository?.head && !mergeInProgress ? '' : ' disabled') + ' title="Merge the fetched origin branch; conflicting files open in the Merge Editor">Merge</button></div></section>' : '') +
+        (!mergeInProgress && !connectedRemote && hasRepository && github?.isSignedIn?.() ? '<section class="source-control-section"><button type="button" class="source-control-create-repo" data-local-publish>Publish to GitHub</button>' + publishPanel + '</section>' : '') +
         (hasRepository
-          ? '<section class="source-control-section"><div class="source-control-section-title">Changes</div>' +
+          ? (mergeInProgress ? mergeSection :
+            '<section class="source-control-section"><div class="source-control-section-title">Changes</div>' +
             '<div class="source-control-local-bulk"><button type="button" data-local-stage-all ' + (unstaged.length ? '' : 'disabled') + '>Stage All</button><button type="button" data-local-unstage-all ' + (staged.length ? '' : 'disabled') + '>Unstage All</button></div>' +
             '<div class="source-control-local-group"><div class="source-control-local-group-title">Staged Changes <span>' + staged.length + '</span></div><div data-local-staged>' + (staged.length ? staged.map(change => renderChange(change, 'staged')).join('') : localGitStatus ? '<div class="source-control-clean">No staged changes</div>' : '<div class="source-control-loading">Checking repository status…</div>') + '</div></div>' +
             '<div class="source-control-local-group"><div class="source-control-local-group-title">Changes <span>' + unstaged.length + '</span></div><div data-local-unstaged>' + (unstaged.length ? unstaged.map(change => renderChange(change, 'unstaged')).join('') : localGitStatus ? '<div class="source-control-clean">No unstaged changes</div>' : '<div class="source-control-loading">Checking repository status…</div>') + '</div></div>' +
-            '<textarea data-local-commit-message placeholder="Commit message" rows="3"></textarea><button class="source-control-commit" data-local-commit ' + (commitDisabled ? 'disabled' : '') + '>' + commitLabel + '</button></section>' +
+            '<textarea data-local-commit-message placeholder="Commit message" rows="3"></textarea><button class="source-control-commit" data-local-commit ' + (commitDisabled ? 'disabled' : '') + '>' + commitLabel + '</button></section>') +
             '<section class="source-control-section"><div class="source-control-section-title">History</div><div data-local-history class="source-control-history"><div class="source-control-loading">Loading commits…</div></div></section>'
           : '') +
         '<div data-status class="source-control-status"></div></div>';
       tree.querySelector('[data-refresh]')?.addEventListener('click', () => void openLocalSourceControl());
+      tree.querySelectorAll('[data-local-merge-conflict]').forEach(button => button.addEventListener('click', () => {
+        void openLocalMergeConflict(button.dataset.localPath);
+      }));
+      tree.querySelector('[data-local-merge-continue]')?.addEventListener('click', () => {
+        const message = tree.querySelector('[data-local-merge-message]')?.value.trim() || '';
+        void runLocalGitAction(['merge', '--continue', ...(message ? ['-m', message] : [])], 'Completed the merge.');
+      });
+      tree.querySelector('[data-local-merge-abort]')?.addEventListener('click', () => {
+        if (!window.confirm('Abort this merge and restore the workspace to ' + String(mergeState?.currentHead || '').slice(0, 7) + '?')) return;
+        void runLocalGitAction(['merge', '--abort'], 'Aborted the merge.');
+      });
       tree.querySelector('[data-local-branch]')?.addEventListener('change', event => {
         const branch = event.currentTarget.value;
         if (branch && branch !== localGitRepository?.branch) void runLocalGitAction(['switch', branch], 'Switched to branch ' + branch + '.');
@@ -551,7 +916,7 @@
         const branches = await service.git.listBranches({fs:service.fs, dir:(await service._repository('/')).dir});
         const current = localGitRepository.branch || '';
         select.innerHTML = branches.map(name => '<option value="' + esc(name) + '"' + (name === current ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
-        select.disabled = branches.length < 2;
+        select.disabled = branches.length < 2 || !!localGitMergeState;
       } catch (error) {
         select.innerHTML = '<option value="">' + esc(error.message || 'Could not load branches') + '</option>';
         select.disabled = true;
@@ -588,13 +953,15 @@
 
     async function refreshLocalStatus() {
       const token = ++statusToken;
-      if (!tree.querySelector('[data-local-staged]') || !localGitRepository?.isRepository) return;
+      if (!tree.querySelector('[data-local-history]') || !localGitRepository?.isRepository) return;
       try {
         const service = getLocalGit();
         const [status, pushStatus] = await Promise.all([service.status('/'), service.pushStatus('/')]);
         if (token !== statusToken) return;
         localGitStatus = status;
         localGitPushStatus = pushStatus;
+        localGitMergeState = status.mergeState || null;
+        localGitMergeStateFilesystem = state.fs;
         if (!state.gitRemote?.provider && localGitPushStatus.remoteUrl) {
           try {
             const remote = service._parseGitHubRemote(localGitPushStatus.remoteUrl);
@@ -619,11 +986,83 @@
         return true;
       } catch (error) {
         if (token !== statusToken) return false;
-        const target = tree.querySelector('[data-local-staged]');
+        const target = tree.querySelector('[data-local-staged], [data-local-history]');
         reportLocalGitError('Refreshing local repository status', error, target);
         const button = tree.querySelector('[data-local-commit]');
         if (button) button.disabled = true;
         return false;
+      }
+    }
+
+    function updateMergeContinueControl() {
+      const button = tree.querySelector('[data-local-merge-continue]');
+      const abortButton = tree.querySelector('[data-local-merge-abort]');
+      if (!button && !abortButton) return;
+      const state = localGitMergeState;
+      const paths = state?.conflictPaths || [];
+      const resolved = new Set(state?.resolvedPaths || []);
+      const unresolved = paths.filter(path => !resolved.has(path)).length;
+      const openCount = Array.from(getActiveMergeEditorCounts().values()).reduce((total, count) => total + count, 0);
+      if (button) button.disabled = !state || state.phase !== 'conflicted' || unresolved > 0 || openCount > 0;
+      if (abortButton) abortButton.disabled = openCount > 0;
+      const label = tree.querySelector('[data-local-merge-status]');
+      if (label) label.textContent = unresolved
+        ? unresolved + ' file(s) still need resolution'
+        : openCount
+          ? 'Close open Merge Editor tabs to continue'
+          : 'All conflicts resolved · ready to continue';
+    }
+
+    function markMergeEditorOpen(path, filesystem = state.fs) {
+      const counts = getActiveMergeEditorCounts(filesystem);
+      counts.set(path, (counts.get(path) || 0) + 1);
+      updateMergeContinueControl();
+    }
+
+    function markMergeEditorClosed(path, filesystem = state.fs) {
+      const counts = getActiveMergeEditorCounts(filesystem);
+      const count = counts.get(path) || 0;
+      if (count <= 1) counts.delete(path);
+      else counts.set(path, count - 1);
+      updateMergeContinueControl();
+    }
+
+    async function openLocalMergeConflict(path) {
+      let markedOpen = false;
+      const editorFilesystem = state.fs;
+      try {
+        if ((getActiveMergeEditorCounts(editorFilesystem).get(path) || 0) > 0) {
+          showStatus(path + ' is already open in the Merge Editor.', true);
+          return;
+        }
+        const service = getLocalGit();
+        const conflict = await service.getMergeConflict('/', path);
+        markMergeEditorOpen(path, editorFilesystem);
+        markedOpen = true;
+        const tab = openDiffTab?.({
+          title:'Merge: ' + String(path).split('/').pop(),
+          diffData:{
+            mode:'merge-conflict',
+            ...conflict,
+            onComplete:async resolution => {
+              await service.runSerialized(['merge', '--resolve', path, JSON.stringify(resolution)], {cwd:'/'});
+              state.markDirty?.('.git');
+              await refreshLocalStatus();
+              await loadLocalHistory();
+              showStatus('Resolved and staged ' + path + '.');
+            },
+            onReload:async () => await service.getMergeConflict('/', path),
+            onClose:() => markMergeEditorClosed(path, editorFilesystem)
+          }
+        });
+        if (!tab) {
+          markMergeEditorClosed(path, editorFilesystem);
+          markedOpen = false;
+          showStatus('Could not open the Merge Editor for ' + path + '.', true);
+        }
+      } catch (error) {
+        if (markedOpen) markMergeEditorClosed(path, editorFilesystem);
+        showStatus(error?.message || String(error), true);
       }
     }
 
@@ -768,7 +1207,11 @@
       historyEl.dataset.commitEventsBound = 'true';
       historyEl.addEventListener('click', event => {
         const local = event.target.closest('[data-local-commit-sha]');
-        if (local) { void restoreLocalCommit(local.dataset.localCommitSha); return; }
+        if (local) {
+          if (localGitMergeState) { showStatus('Cannot restore a commit while a merge is in progress. Continue or abort the merge first.', true); return; }
+          void restoreLocalCommit(local.dataset.localCommitSha);
+          return;
+        }
         const remote = event.target.closest('[data-remote-commit-sha]');
         if (remote) { void openCommitRestore(remote.dataset.remoteCommitSha); return; }
         const githubCommit = event.target.closest('[data-commit-sha]');
@@ -815,6 +1258,7 @@
     }
 
     async function restoreLocalCommit(oid) {
+      if (localGitMergeState) { showStatus('Cannot restore a commit while a merge is in progress. Continue or abort the merge first.', true); return; }
       if (!oid || !window.confirm('Restore the workspace files to commit ' + oid.slice(0, 7) + '? Current tracked files will be overwritten. Your current branch will not move.')) return;
       try {
         const service = getLocalGit();
@@ -1414,6 +1858,7 @@
     }
 
     async function openCommitRestore(commitSha) {
+      if (localGitMergeState) { showStatus('Cannot restore a commit while a merge is in progress. Continue or abort the merge first.', true); return; }
       if (!selected.repo || !commitSha) return;
       let commit = null;
       try {
@@ -1445,6 +1890,7 @@
         confirmButton.textContent = 'Restoring…';
         status.textContent = '';
         try {
+          if (localGitMergeState) throw new Error('Cannot restore a commit while a merge is in progress. Continue or abort the merge first.');
           if (typeof JSZip === 'undefined') throw new Error('JSZip is unavailable, so the commit archive cannot be restored.');
           const ignoreNodeModules = state.behavior?.ignoreNodeModules !== false;
           const isNodeModulesPath = path => ignoreNodeModules && String(path || '').replace(/^\/+/, '').split('/').includes('node_modules');
