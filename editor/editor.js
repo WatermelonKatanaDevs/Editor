@@ -3247,6 +3247,7 @@ window.__editorInitPromise = (async function () {
   }
   function isZipSource(source) {
     if (!source) return false;
+    if (source instanceof File || source instanceof Blob) return /\.zip$/i.test(source.name || '');
     if (Array.isArray(source)) return source.length === 1 && /\.zip$/i.test(source[0]?.name || '');
     return source.kind === 'file' && /\.zip$/i.test(source.name || '');
   }
