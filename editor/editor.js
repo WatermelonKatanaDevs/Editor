@@ -903,6 +903,10 @@ window.__editorInitPromise = (async function () {
   }
   async function storeLocalFolderHandle(id, handle) {
     if (!id || !handle) return false;
+    if (handle.__wkRemoteFileSystemHandleKind === 'directory') {
+      if (!window.EditorHost || !window.WKHostFileSystem) return false;
+      return await window.EditorHost.rememberDirectoryHandle(String(id), handle.sessionId);
+    }
     const db = await openLocalFolderDb();
     if (!db) return false;
     return new Promise(resolve => {
@@ -945,8 +949,14 @@ window.__editorInitPromise = (async function () {
     return connected;
   }
   async function loadRecentProject(record) {
-    const handle = await getLocalFolderHandle(record.id);
-    if (handle && typeof FileSystemDirectoryHandle !== 'undefined' && handle instanceof FileSystemDirectoryHandle) {
+    let handle = await getLocalFolderHandle(record.id);
+    if (!handle && window.EditorHost && window.WKHostFileSystem?.createDirectoryHandle) {
+      const remembered = await window.EditorHost.getRememberedDirectoryHandle(String(record.id));
+      if (remembered) handle = window.WKHostFileSystem.createDirectoryHandle(remembered);
+    }
+    const isNativeDirectoryHandle = !!handle && typeof FileSystemDirectoryHandle !== 'undefined' && handle instanceof FileSystemDirectoryHandle;
+    const isRemoteDirectoryHandle = handle?.__wkRemoteFileSystemHandleKind === 'directory';
+    if (handle && (isNativeDirectoryHandle || isRemoteDirectoryHandle)) {
       let permission = await handle.queryPermission?.({mode:'readwrite'});
       if (permission !== 'granted' && typeof handle.requestPermission === 'function') permission = await handle.requestPermission({mode:'readwrite'});
       if (permission === 'granted') {
@@ -3266,7 +3276,8 @@ window.__editorInitPromise = (async function () {
       }
 
       if (zipSource) updateRemoteLoadProgress('Building workspace…', 90, 'Creating virtual file system');
-      const directoryHandleSource = typeof FileSystemDirectoryHandle !== 'undefined' && filesystemSource instanceof FileSystemDirectoryHandle;
+      const directoryHandleSource = (typeof FileSystemDirectoryHandle !== 'undefined' && filesystemSource instanceof FileSystemDirectoryHandle) ||
+        filesystemSource?.__wkRemoteFileSystemHandleKind === 'directory';
       if (directoryHandleSource) {
         let permission = await filesystemSource.queryPermission?.({mode:'readwrite'});
         if (permission !== 'granted' && typeof filesystemSource.requestPermission === 'function') permission = await filesystemSource.requestPermission({mode:'readwrite'});
