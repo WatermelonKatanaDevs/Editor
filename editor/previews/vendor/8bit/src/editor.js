@@ -2153,8 +2153,8 @@ export class MusicMaker {
       });
     } else if (key==="t" && !hasModifier) {
       this.transposeSelection({
-        wholeSong:!event.shiftKey,
-        waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
+        wholeSong:event.shiftKey || !this.state.selection,
+        waveformFilter:event.shiftKey?this.state.waveform:null
       });
     } else if (key==="y" && !hasModifier) {
       this.invertSelection({
