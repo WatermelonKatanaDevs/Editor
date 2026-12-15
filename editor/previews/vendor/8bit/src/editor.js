@@ -579,17 +579,28 @@ export class MusicMaker {
         const value=page[index];
         if (!value) continue;
 
-        const isolateComponent=this.isWaveformNote(value,activeWaveform);
-        if (waveformFilter!==null && !isolateComponent) continue;
+        let movingValue=0;
+        let componentOnly=false;
+        let componentWaveform=null;
 
-        const componentOnly=isolateComponent;
-        const componentWaveform=componentOnly?activeWaveform:null;
-        const movingValue=componentOnly
-          ? this.extractWaveformNote(value,componentWaveform)
-          : value;
-        nextPage[index]=componentOnly
-          ? this.removeWaveformFromNote(value,componentWaveform)
-          : 0;
+        if (waveformFilter!==null) {
+          if (!this.isWaveformNote(value,waveformFilter)) continue;
+          componentOnly=true;
+          componentWaveform=waveformFilter;
+          movingValue=this.extractWaveformNote(value,componentWaveform);
+          nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
+        } else if (activeWaveform<=4 && this.isWaveformNote(value,activeWaveform)) {
+          componentOnly=true;
+          componentWaveform=activeWaveform;
+          movingValue=this.extractWaveformNote(value,componentWaveform);
+          nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
+        } else {
+          // Noise is percussion: keep it at its original pitch unless the selection explicitly filters to noise.
+          movingValue=this.removeWaveformFromNote(value,5);
+          if (!movingValue) continue;
+          nextPage[index]=this.extractWaveformNote(value,5);
+        }
+
         movingNotes.push({row,column,index,value:movingValue,componentOnly,componentWaveform});
       }
     }
@@ -600,7 +611,7 @@ export class MusicMaker {
         sourcePitch,
         keyPitchClass,
         scaleIntervals
-      );
+      ).filter(candidatePitch=>note.componentWaveform!==5 || candidatePitch<=HARMONIZE_PITCH_MAX-8);
       const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
       let targetPitch=null;
 
