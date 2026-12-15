@@ -12,6 +12,7 @@ const PLAYHEAD_START_X = -40;
 const QUARTER_BEAT = 0.25;
 const MAX_HISTORY_ENTRIES = 100;
 const LOCAL_STORAGE_KEY = "8-bit-music-maker:last-session";
+const LOCAL_STORAGE_KEY_PREFIX = "watermelonkatana:8bit-preview:draft:v1:";
 const LOCAL_STORAGE_FORMAT = "8-bit-music-maker-local-session";
 const LOCAL_STORAGE_VERSION = 1;
 const HOST_BRIDGE_CHANNEL = "watermelonkatana-8bit-preview";
@@ -68,6 +69,7 @@ export class MusicMaker {
       hoveredName:null
     };
     this.hostMode = window.parent !== window;
+    this.localStorageKey = this.hostMode ? null : LOCAL_STORAGE_KEY;
     this.hostSavePending = false;
     this.hostMessageListener = event => this.handleHostMessage(event);
     if (this.hostMode) window.addEventListener("message",this.hostMessageListener);
@@ -123,9 +125,16 @@ export class MusicMaker {
     };
   }
 
+  getHostLocalStorageKey(fileKey) {
+    const normalizedPath=String(fileKey??"").replace(/\\/g,"/").replace(/^\/+/,"");
+    if (!normalizedPath) throw new Error("The Editor did not provide a file path for this 8-Bit draft.");
+    return LOCAL_STORAGE_KEY_PREFIX+encodeURIComponent(normalizedPath);
+  }
+
   restoreLocalSong() {
+    if (!this.localStorageKey) return false;
     try {
-      const storedText=window.localStorage.getItem(LOCAL_STORAGE_KEY);
+      const storedText=window.localStorage.getItem(this.localStorageKey);
       if (!storedText) return false;
 
       const stored=JSON.parse(storedText);
@@ -152,7 +161,7 @@ export class MusicMaker {
   }
 
   saveLocalSong() {
-    if (this.hostMode) return true;
+    if (!this.localStorageKey) return true;
     try {
       const song=normalizeSong({
         format:"8-bit-music-maker",
@@ -168,11 +177,22 @@ export class MusicMaker {
         currentPageIndex:this.state.currentPageIndex,
         song
       };
-      window.localStorage.setItem(LOCAL_STORAGE_KEY,JSON.stringify(stored));
+      window.localStorage.setItem(this.localStorageKey,JSON.stringify(stored));
       return true;
     } catch (error) {
       console.error("Could not save the 8-Bit Music Maker session locally.",error);
       this.setSpriteMessage("save","Local save failed: "+(error.message||error),6000);
+      return false;
+    }
+  }
+
+  clearLocalSong() {
+    if (!this.localStorageKey) return true;
+    try {
+      window.localStorage.removeItem(this.localStorageKey);
+      return true;
+    } catch (error) {
+      console.error("Could not clear the saved 8-Bit Music Maker draft.",error);
       return false;
     }
   }
@@ -188,19 +208,28 @@ export class MusicMaker {
     if (!message || message.channel!==HOST_BRIDGE_CHANNEL) return;
     if (message.type==="load") {
       try {
-        const fallbackName=String(message.fileName||"Untitled")
-          .replace(/\.[^.]+$/,"")
-          .replace(/[-_]+/g," ")
-          .trim()||"Untitled";
-        const song=message.song
-          ? normalizeSong(message.song,fallbackName)
-          : normalizeSong({format:"8-bit-music-maker",version:1,name:fallbackName,bpm:150,loop:false,pages:[createEmptyPage()]},fallbackName);
-        this.applySong(song);
+        this.localStorageKey=this.getHostLocalStorageKey(message.fileKey);
+        const restoredDraft=this.restoreLocalSong();
+        if (!restoredDraft) {
+          const fallbackName=String(message.fileName||"Untitled")
+            .replace(/\.[^.]+$/,"")
+            .replace(/[-_]+/g," ")
+            .trim()||"Untitled";
+          const song=message.song
+            ? normalizeSong(message.song,fallbackName)
+            : normalizeSong({format:"8-bit-music-maker",version:1,name:fallbackName,bpm:150,loop:false,pages:[createEmptyPage()]},fallbackName);
+          this.applySong(song);
+          this.clearLocalSong();
+        } else {
+          this.render();
+        }
         this.undoStack.length=0;
         this.redoStack.length=0;
         this.historyTransaction=null;
-        this.setSpriteMessage("save",message.hasProject?"Loaded saved 8-Bit project.":"Ready for a new song.",3500);
-        window.parent.postMessage({channel:HOST_BRIDGE_CHANNEL,type:"loaded"},"*");
+        this.setSpriteMessage("save",restoredDraft
+          ? "Restored unsaved changes for this WAV."
+          : message.hasProject?"Loaded saved 8-Bit project.":"Ready for a new song.",3500);
+        window.parent.postMessage({channel:HOST_BRIDGE_CHANNEL,type:"loaded",restoredDraft},"*");
       } catch (error) {
         this.reportError(error,"import");
         window.parent.postMessage({channel:HOST_BRIDGE_CHANNEL,type:"loaded",error:error.message||String(error)},"*");
@@ -210,6 +239,17 @@ export class MusicMaker {
     if (message.type==="save-result") {
       this.hostSavePending=false;
       if (message.success) {
+        const currentSong=normalizeSong({
+          format:"8-bit-music-maker",
+          version:1,
+          name:this.state.name||"Untitled",
+          bpm:this.state.bpm,
+          loop:this.state.loop,
+          pages:this.state.pages
+        });
+        const savedSong=message.savedSong?normalizeSong(message.savedSong):null;
+        if (!savedSong || JSON.stringify(currentSong)===JSON.stringify(savedSong)) this.clearLocalSong();
+        else this.saveLocalSong();
         this.audio.playEffect("pop.wav",0.5);
         this.setSpriteMessage("save",message.message||"Saved WAV and 8-Bit project.",5000);
       } else if (message.cancelled) {
@@ -286,6 +326,7 @@ export class MusicMaker {
   }
 
   stop() {
+    this.commitHistoryTransaction();
     this.running = false;
     if (this.hostMessageListener) window.removeEventListener("message",this.hostMessageListener);
     if (this.animationFrame) cancelAnimationFrame(this.animationFrame);
