@@ -1002,45 +1002,6 @@ window.__deploymentNetworkReady = (async function() {
       return 'download';
     }
 
-    async function triggerDownload(url, filename, sourcePage = page) {
-      const resolved = new URL(url, getDeploymentPageBaseUrl(sourcePage));
-      if (!['http:', 'https:', 'data:', 'blob:'].includes(resolved.protocol)) return false;
-
-      let response = null;
-      try {
-        response = await network.request(
-          resolved.href,
-          resolved.origin,
-          {},
-          'download'
-        );
-      } catch (_) {}
-
-      if (!response?.ok) {
-        const link = document.createElement('a');
-        link.href = resolved.href;
-        if (filename) link.download = filename;
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        return true;
-      }
-
-      const blob = await response.blob();
-      const name = getDownloadName(resolved.href, filename, response);
-      const blobUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = name;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
-      return true;
-    }
-
     function getOrCreateDeploymentChildPage(frame, parentPage, initialLocation = null) {
       if (!frame) return null;
 
@@ -1185,11 +1146,56 @@ window.__deploymentNetworkReady = (async function() {
       currentPage.interceptEvent('error', (error, location) => forwardError(error, location));
 
       currentPage.interceptEvent('download', async (url, filenameOrUnused, filename) => {
-        return await triggerDownload(
-          url,
+        const resolved = new URL(url, getDeploymentPageBaseUrl(currentPage));
+        if (!['http:', 'https:', 'data:', 'blob:'].includes(resolved.protocol)) return false;
+
+        let response = null;
+        try {
+          response = await network.request(
+            resolved.href,
+            resolved.origin,
+            {},
+            'download'
+          );
+        } catch (_) {}
+
+        if (!response?.ok) {
+          const link = document.createElement('a');
+          link.href = resolved.href;
+          const downloadFilename = filename ?? filenameOrUnused;
+          if (downloadFilename) link.download = downloadFilename;
+          link.style.display = 'none';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          return true;
+        }
+
+        const blob = await response.blob();
+        const name = getDownloadName(
+          resolved.href,
           filename ?? filenameOrUnused,
-          currentPage
+          response
         );
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = name;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+        return true;
+      });
+
+      currentPage.interceptEvent('upload', input => {
+        if (input && !input.disabled) {
+          // Use the deployment document's native method to bypass the
+          // emulated document's click interceptor and open the file picker.
+          HTMLElement.prototype.click.call(input);
+        }
+        return true;
       });
 
       currentPage.interceptEvent('open', (url, activateTab = true) => {
