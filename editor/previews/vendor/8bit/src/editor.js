@@ -35,6 +35,47 @@ const TOOLTIP_TEXT = {
   import:"Import song data (.8bmm)"
 };
 
+
+const HARMONIZE_PITCH_MIN = 59;
+const HARMONIZE_PITCH_MAX = 82;
+const HARMONIZE_KEY_PITCH_CLASSES = Object.freeze({
+  C:0,
+  D:2,
+  E:4,
+  F:5,
+  G:7,
+  A:9,
+  B:11
+});
+const HARMONIZE_SCALE_INTERVALS = Object.freeze({
+  major:Object.freeze([0,2,4,5,7,9,11]),
+  minor:Object.freeze([0,2,3,5,7,8,10]),
+  dorian:Object.freeze([0,2,3,5,7,9,10]),
+  phrygian:Object.freeze([0,1,3,5,7,8,10]),
+  lydian:Object.freeze([0,2,4,6,7,9,11]),
+  mixolydian:Object.freeze([0,2,4,5,7,9,10]),
+  locrian:Object.freeze([0,1,3,5,6,8,10]),
+  majorpentatonic:Object.freeze([0,2,4,7,9]),
+  minorpentatonic:Object.freeze([0,3,5,7,10]),
+  blues:Object.freeze([0,3,5,6,7,10]),
+  harmonicminor:Object.freeze([0,2,3,5,7,8,11]),
+  melodicminor:Object.freeze([0,2,3,5,7,9,11]),
+  wholetone:Object.freeze([0,2,4,6,8,10]),
+  chromatic:Object.freeze([0,1,2,3,4,5,6,7,8,9,10,11])
+});
+const HARMONIZE_SCALE_ALIASES = Object.freeze({
+  ionian:"major",
+  aeolian:"minor",
+  naturalminor:"minor",
+  majpentatonic:"majorpentatonic",
+  pentatonic:"majorpentatonic",
+  minpentatonic:"minorpentatonic",
+  harmonicminor:"harmonicminor",
+  melodicminor:"melodicminor",
+  wholetone:"wholetone",
+  wholetones:"wholetone"
+});
+
 export class MusicMaker {
   constructor(canvas,context,imageAssets,audioEngine) {
     this.canvas = canvas;
@@ -468,6 +509,145 @@ export class MusicMaker {
 
     const mergedValue=noteValueFromFlags(targetFlags);
     return mergedValue<0?sourceValue:mergedValue;
+  }
+
+  parseHarmonizeKey(keyName) {
+    const match=String(keyName??"").trim().match(/^([A-Ga-g])([#b♯♭]?)$/);
+    if (!match) return null;
+    const basePitch=HARMONIZE_KEY_PITCH_CLASSES[match[1].toUpperCase()];
+    const accidental=match[2]==="#" || match[2]==="♯"
+      ? 1
+      : match[2]==="b" || match[2]==="♭"
+        ? -1
+        : 0;
+    return (basePitch+accidental+12)%12;
+  }
+
+  getHarmonizeScaleIntervals(scaleName) {
+    const normalized=String(scaleName??"").trim().toLowerCase().replace(/[\s_-]+/g,"");
+    const canonicalName=HARMONIZE_SCALE_ALIASES[normalized]||normalized;
+    return HARMONIZE_SCALE_INTERVALS[canonicalName]||null;
+  }
+
+  getNearestScalePitches(pitch,keyPitchClass,scaleIntervals) {
+    const candidates=[];
+    for (let candidate=HARMONIZE_PITCH_MIN;candidate<=HARMONIZE_PITCH_MAX;candidate+=1) {
+      if (scaleIntervals.includes((candidate-keyPitchClass+12)%12)) candidates.push(candidate);
+    }
+    return candidates.sort((first,second)=>
+      Math.abs(first-pitch)-Math.abs(second-pitch) || first-second
+    );
+  }
+
+  harmonizeSelection() {
+    const bounds=this.getSelectionBounds();
+    if (!bounds || this.state.helpOpen || this.state.playingMode || this.state.erasing) return false;
+
+    const keyAnswer=window.prompt(
+      "Harmonize to which key? (For example: C, D#, F, Ab)"
+    );
+    if (keyAnswer===null || keyAnswer.trim()==="") return false;
+    const keyPitchClass=this.parseHarmonizeKey(keyAnswer);
+    if (keyPitchClass===null) {
+      this.audio.playEffect("error.wav",0.5);
+      this.setSpriteMessage("sample","Invalid key. Use a note such as C, D#, F, or Ab.",4000);
+      this.render();
+      return false;
+    }
+
+    const scaleAnswer=window.prompt(
+      "Which scale? (major, minor, dorian, phrygian, lydian, mixolydian, locrian, pentatonic, minor pentatonic, blues, harmonic minor, melodic minor, whole tone, chromatic)"
+    );
+    if (scaleAnswer===null || scaleAnswer.trim()==="") return false;
+    const scaleIntervals=this.getHarmonizeScaleIntervals(scaleAnswer);
+    if (!scaleIntervals) {
+      this.audio.playEffect("error.wav",0.5);
+      this.setSpriteMessage("sample","Unknown scale. Try major, minor, lydian, or pentatonic.",4000);
+      this.render();
+      return false;
+    }
+
+    const waveformFilter=this.state.selection.waveformFilter??null;
+    const activeWaveform=waveformFilter??this.state.waveform;
+    const page=this.getCurrentPage();
+    const nextPage=[...page];
+    const movingNotes=[];
+
+    for (let row=Math.max(0,bounds.top);row<=Math.min(GRID_ROWS-1,bounds.bottom);row+=1) {
+      for (let column=Math.max(0,bounds.left);column<=Math.min(GRID_COLUMNS-1,bounds.right);column+=1) {
+        const index=row*GRID_COLUMNS+column;
+        const value=page[index];
+        if (!value) continue;
+
+        const isolateComponent=this.isWaveformNote(value,activeWaveform);
+        if (waveformFilter!==null && !isolateComponent) continue;
+
+        const componentOnly=isolateComponent;
+        const componentWaveform=componentOnly?activeWaveform:null;
+        const movingValue=componentOnly
+          ? this.extractWaveformNote(value,componentWaveform)
+          : value;
+        nextPage[index]=componentOnly
+          ? this.removeWaveformFromNote(value,componentWaveform)
+          : 0;
+        movingNotes.push({row,column,index,value:movingValue,componentOnly,componentWaveform});
+      }
+    }
+
+    for (const note of movingNotes) {
+      const sourcePitch=HARMONIZE_PITCH_MAX-note.row;
+      const candidatePitches=this.getNearestScalePitches(
+        sourcePitch,
+        keyPitchClass,
+        scaleIntervals
+      );
+      const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
+      let targetPitch=null;
+
+      for (const candidatePitch of candidatePitches) {
+        const targetRow=HARMONIZE_PITCH_MAX-candidatePitch;
+        const targetIndex=targetRow*GRID_COLUMNS+note.column;
+        const targetBaseIndex=this.getNoteFlags(nextPage[targetIndex]??0)
+          .slice(0,3).indexOf(true);
+        if (sourceBaseIndex>=0 && targetBaseIndex>=0 && sourceBaseIndex!==targetBaseIndex) {
+          continue;
+        }
+        targetPitch=candidatePitch;
+        break;
+      }
+
+      if (targetPitch===null) {
+        nextPage[note.index]=this.mergeNoteValues(
+          nextPage[note.index],
+          note.value,
+          note.componentOnly?note.componentWaveform:null
+        );
+        continue;
+      }
+
+      const targetRow=HARMONIZE_PITCH_MAX-targetPitch;
+      const targetIndex=targetRow*GRID_COLUMNS+note.column;
+      nextPage[targetIndex]=this.mergeNoteValues(
+        nextPage[targetIndex]??0,
+        note.value,
+        note.componentOnly?note.componentWaveform:null
+      );
+    }
+
+    const changed=nextPage.some((value,index)=>value!==page[index]);
+    if (changed) {
+      this.beginHistoryTransaction();
+      for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      this.commitHistoryTransaction();
+    }
+
+    this.setSpriteMessage(
+      "sample",
+      `Harmonized selection to ${keyAnswer.trim()} ${scaleAnswer.trim()}.`,
+      3500
+    );
+    this.render();
+    return changed;
   }
 
   clearSelection() {
@@ -1362,6 +1542,7 @@ export class MusicMaker {
 
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
+    if (key==="h" && !this.state.helpOpen && this.state.selection) event.preventDefault();
     if (key==="space") event.preventDefault();
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
       event.preventDefault();
@@ -1444,6 +1625,8 @@ export class MusicMaker {
           this.lastErasedIndex=-1;
         }
       }
+    } else if (key==="h") {
+      if (this.state.selection) this.harmonizeSelection();
     } else if (key==="l") {
       this.toggleLoop();
     } else if (key==="space") {
