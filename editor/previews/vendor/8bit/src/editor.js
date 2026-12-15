@@ -886,23 +886,19 @@ export class MusicMaker {
         const value=page[index];
         if (!value) continue;
 
-        const isolateComponent=waveformFilter!==null
-          ? this.isWaveformNote(value,waveformFilter)
-          : this.isWaveformNote(value,activeWaveform);
-        if (waveformFilter!==null && !isolateComponent) continue;
-
-        if (isolateComponent) {
-          const componentWaveform=waveformFilter??activeWaveform;
+        if (waveformFilter!==null) {
+          if (!this.isWaveformNote(value,waveformFilter)) continue;
           movingNotes.push({
             row,
             column,
-            value:this.extractWaveformNote(value,componentWaveform),
-            componentWaveform,
+            value:this.extractWaveformNote(value,waveformFilter),
+            componentWaveform:waveformFilter,
             componentOnly:true,
             index
           });
-          nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
+          nextPage[index]=this.removeWaveformFromNote(value,waveformFilter);
         } else {
+          // An unfiltered selection moves the entire note block, including combined waveforms.
           movingNotes.push({row,column,value,componentWaveform:null,componentOnly:false,index});
           nextPage[index]=0;
         }
@@ -916,16 +912,18 @@ export class MusicMaker {
       const targetIndex=targetRow*GRID_COLUMNS+targetColumn;
       const targetValue=nextPage[targetIndex];
 
-      if (note.componentOnly && note.componentWaveform<=3) {
-        const targetBaseIndex=this.getNoteFlags(targetValue).slice(0,3).indexOf(true);
-        if (targetBaseIndex>=0 && targetBaseIndex!==note.componentWaveform-1) {
-          nextPage[note.index]=this.mergeNoteValues(
-            nextPage[note.index],
-            note.value,
-            note.componentWaveform
-          );
-          continue;
-        }
+      const targetBaseIndex=this.getNoteFlags(targetValue).slice(0,3).indexOf(true);
+      const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
+      const hasBaseWaveformConflict=targetBaseIndex>=0 && sourceBaseIndex>=0 &&
+        targetBaseIndex!==sourceBaseIndex;
+
+      if (hasBaseWaveformConflict) {
+        nextPage[note.index]=this.mergeNoteValues(
+          nextPage[note.index],
+          note.value,
+          note.componentOnly?note.componentWaveform:null
+        );
+        continue;
       }
 
       nextPage[targetIndex]=this.mergeNoteValues(
