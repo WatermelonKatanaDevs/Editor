@@ -709,8 +709,10 @@ export default {
     // 9. CORSFIX FALLBACK
     // ========================================================
 
+    // Never forward upstream credentials to the third-party Corsfix fallback.
     const shouldUseCorsfix =
       USE_CORSFIX_FALLBACK &&
+      !newHeaders.has("authorization") &&
       (
         directFetchFailed ||
         (
