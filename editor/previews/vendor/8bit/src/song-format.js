@@ -78,6 +78,87 @@ export function normalizeSong(data, fallbackName = "Untitled") {
   };
 }
 
+
+export function decodeScratchCode(code, songName = "Imported Scratch song") {
+  if (typeof code !== "string" || !code.trim()) {
+    throw new Error("Paste the complete Code.txt export from the original Scratch 8-Bit Music Maker.");
+  }
+
+  const normalizedCode = code.replace(/^\uFEFF/, "").trim().replace(/\s+/g, " ");
+  const tokens = normalizedCode.split(" ");
+  const pageTokenCount = tokens.length - 3;
+
+  if (tokens.length < 3 || !/^\d+$/.test(tokens[0])) {
+    throw new Error("The Scratch code is missing its BPM, loop setting, or checksum.");
+  }
+
+  const bpm = Number(tokens[0]);
+  if (!Number.isInteger(bpm) || bpm < 100 || bpm > 400) {
+    throw new Error("The Scratch code BPM must be a whole number from 100 through 400.");
+  }
+
+  if (tokens[1] !== "0" && tokens[1] !== "1") {
+    throw new Error("The Scratch code loop setting must be 0 or 1.");
+  }
+
+  if (!/^\d{1,6}$/.test(tokens[2])) {
+    throw new Error("The Scratch code checksum is invalid.");
+  }
+
+  if (pageTokenCount < CELLS_PER_PAGE || pageTokenCount % CELLS_PER_PAGE !== 0) {
+    throw new Error("The Scratch code must contain one or more complete 768-note pages.");
+  }
+
+  const pageCount = pageTokenCount / CELLS_PER_PAGE;
+  if (pageCount > MAX_PAGES) {
+    throw new Error("The Scratch code contains too many pages; the maximum is " + MAX_PAGES + ".");
+  }
+
+  const noteTokens = tokens.slice(3);
+  const pages = [];
+  for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
+    const pageTokens = noteTokens.slice(
+      pageIndex * CELLS_PER_PAGE,
+      (pageIndex + 1) * CELLS_PER_PAGE
+    );
+    const page = pageTokens.map((token, cellIndex) => {
+      if (!/^\d{2}$/.test(token)) {
+        throw new Error("Page " + (pageIndex + 1) + ", note " + (cellIndex + 1) +
+          " is not a two-digit Scratch note value.");
+      }
+      const value = Number(token);
+      if (value >= NOTE_INFO.length) {
+        throw new Error("Page " + (pageIndex + 1) + ", note " + (cellIndex + 1) +
+          " has an unsupported note value: " + token + ".");
+      }
+      return value;
+    });
+    pages.push(page);
+  }
+
+  const checksumInput = [tokens[0], tokens[1], ...noteTokens].join(" ");
+  let checksum = 0;
+  for (let index = 0; index < checksumInput.length; index += 1) {
+    const character = checksumInput[index];
+    const value = character === " " ? 43 : Number(character) + 1;
+    checksum += value * ((index + 1) % 11 + 1);
+  }
+  checksum %= 1000000;
+
+  if (checksum !== Number(tokens[2])) {
+    throw new Error("The Scratch code checksum does not match. Check that the entire Code.txt file was pasted.");
+  }
+
+  return normalizeSong({
+    format: SONG_FORMAT,
+    version: SONG_VERSION,
+    name: songName,
+    bpm,
+    loop: tokens[1] === "1",
+    pages
+  }, songName);
+}
+
 export function createSong(name, bpm, loop, pages) {
   return normalizeSong({
     format:SONG_FORMAT,
