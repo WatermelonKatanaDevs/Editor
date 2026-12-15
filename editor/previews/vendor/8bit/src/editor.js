@@ -843,6 +843,14 @@ export class MusicMaker {
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
     if (key==="space") event.preventDefault();
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
+      event.preventDefault();
+      if (!event.repeat) {
+        this.audio.startFromGesture();
+        this.handleSpriteClick("save");
+      }
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && key==="z") {
       event.preventDefault();
       if (this.state.helpOpen || event.repeat) return;
