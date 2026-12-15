@@ -342,6 +342,21 @@ export class AudioEngine {
     this.soundSources.clear();
   }
 
+  dispose() {
+    this.stopAll();
+    const audioContext=this.audioContext;
+    this.audioContext=null;
+    this.soundBuffers.clear();
+    if (!audioContext || audioContext.state==="closed") return;
+    try {
+      audioContext.close().catch(error=>{
+        if (error?.name!=="InvalidStateError") this.reportError(error);
+      });
+    } catch (error) {
+      if (error?.name!=="InvalidStateError") this.reportError(error);
+    }
+  }
+
   reportError(error) {
     console.error("8-Bit Music Maker audio error",error);
   }
