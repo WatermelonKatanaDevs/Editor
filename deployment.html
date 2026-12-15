@@ -1189,12 +1189,8 @@ window.__deploymentNetworkReady = (async function() {
         return true;
       });
 
-      currentPage.interceptEvent('upload', (input, nativeClick) => {
-        if (input && !input.disabled && typeof nativeClick === 'function') {
-          nativeClick.call(input);
-        }
-        return true;
-      });
+      // Decline upload interception so the emulated page's native file picker opens.
+      currentPage.interceptEvent('upload', () => false);
 
       currentPage.interceptEvent('open', (url, activateTab = true) => {
         const resolved = new URL(url, getDeploymentPageBaseUrl(currentPage));
