@@ -1189,11 +1189,9 @@ window.__deploymentNetworkReady = (async function() {
         return true;
       });
 
-      currentPage.interceptEvent('upload', input => {
-        if (input && !input.disabled) {
-          // Use the deployment document's native method to bypass the
-          // emulated document's click interceptor and open the file picker.
-          HTMLElement.prototype.click.call(input);
+      currentPage.interceptEvent('upload', (input, nativeClick) => {
+        if (input && !input.disabled && typeof nativeClick === 'function') {
+          nativeClick.call(input);
         }
         return true;
       });
