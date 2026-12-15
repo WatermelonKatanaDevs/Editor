@@ -213,13 +213,21 @@
       this.hideNodeModules = !!value;
       if (refresh) this.refresh({notify:false});
     }
+    getCompanionPaths(path) {
+      const companions = [];
+      if (this.fs?.existsSync?.(path + '.piskel')) companions.push(path + '.piskel');
+      if (/\.wav$/i.test(String(path || '')) && this.fs?.existsSync?.(path + '.8bmm')) companions.push(path + '.8bmm');
+      return companions;
+    }
     isHiddenPath(path) {
-      // Piskel sidecars are hidden workspace metadata just like dotfiles.
-      // Check every path segment so hidden folders also hide their contents.
-      return this.normalize(path).split('/').some(part => {
+      const normalized = this.normalize(path);
+      const hiddenSegment = normalized.split('/').some(part => {
         const name = part.toLowerCase();
         return name.startsWith('.') || name.endsWith('.piskel');
       });
+      if (hiddenSegment) return true;
+      if (/\.wav\.8bmm$/i.test(normalized)) return !!this.fs?.existsSync?.(normalized.slice(0, -5));
+      return false;
     }
     isNodeModulesPath(path) {
       return this.normalize(path).split('/').includes('node_modules');
@@ -1075,7 +1083,24 @@
         this.fs.mkdirSync(newPath);
         const prefix = node.path + '/';
         for (const p of this.fs.listFilesSync()) if (p.startsWith(prefix)) await this.copyFile(p, newPath + p.slice(node.path.length));
-      } else await this.copyFile(node.path, newPath);
+      } else {
+        const companions = this.getCompanionPaths(node.path);
+        const targets = companions.map(path => newPath + path.slice(node.path.length));
+        const conflict = targets.find(path => this.fs.existsSync(path) || this.fs.isDirectorySync?.(path));
+        if (conflict) throw new Error('Cannot copy "' + node.path + '" because its companion already exists at "' + conflict + '".');
+        await this.copyFile(node.path, newPath);
+        const copied = [];
+        try {
+          for (let i = 0; i < companions.length; i++) {
+            await this.copyFile(companions[i], targets[i]);
+            copied.push(targets[i]);
+          }
+        } catch (error) {
+          for (const path of copied) this.fs.deleteFileSync(path);
+          this.fs.deleteFileSync(newPath);
+          throw error;
+        }
+      }
       this.refresh();
     }
     async copyFile(oldPath, newPath) {
@@ -1083,8 +1108,29 @@
       this.fs.writeFileSync(newPath, this.fs.readFileSync(oldPath, 'binary'));
     }
     async moveFile(oldPath, newPath) {
-      if (this.fs.existsSync(newPath) && !confirm('File ' + newPath + ' already exists. Replace it?')) return;
-      await this.copyFile(oldPath, newPath);
+      if (oldPath === newPath) return;
+      const pathExists = path => !!this.fs.existsSync?.(path) || !!this.fs.isDirectorySync?.(path);
+      if (pathExists(newPath) && !confirm('File ' + newPath + ' already exists. Replace it?')) return;
+      const companions = this.getCompanionPaths(oldPath);
+      const companionMoves = companions.map(old => ({ old, next: newPath + old.slice(oldPath.length) }));
+      for (const companion of companionMoves) {
+        if (pathExists(companion.next) && !confirm('Associated project file ' + companion.next + ' already exists. Replace it?')) return;
+      }
+      const writes = [{ old: oldPath, next: newPath }, ...companionMoves];
+      const previous = new Map();
+      for (const item of writes) previous.set(item.next, pathExists(item.next) ? this.fs.readFileSync(item.next, 'binary') : null);
+      const written = [];
+      try {
+        for (const item of writes) { await this.copyFile(item.old, item.next); written.push(item.next); }
+      } catch (error) {
+        for (const path of written.reverse()) {
+          const prior=previous.get(path);
+          if (prior===null) this.fs.deleteFileSync(path);
+          else this.fs.writeFileSync(path,prior);
+        }
+        throw error;
+      }
+      for (const companion of companions) this.fs.deleteFileSync(companion);
       this.fs.deleteFileSync(oldPath);
     }
     async movePath(oldPath, newPath, isDir = false) {
@@ -1097,13 +1143,13 @@
       if (!pathExists(oldPath)) throw new Error('The item no longer exists: ' + oldPath);
       if (pathExists(newPath)) throw new Error('Cannot move "' + oldPath + '" because "' + newPath + '" already exists.');
       if (typeof this.fs.moveSync !== 'function') throw new Error('This workspace filesystem does not support moving files and folders.');
-      const companionOld = !isDir && this.fs.existsSync?.(oldPath + '.piskel') ? oldPath + '.piskel' : '';
-      const companionNew = companionOld ? newPath + '.piskel' : '';
-      if (companionNew && pathExists(companionNew)) {
-        throw new Error('Cannot move "' + oldPath + '" because its Piskel data already exists at "' + companionNew + '".');
+      const companionMoves = isDir ? [] : this.getCompanionPaths(oldPath)
+        .map(old => ({ old, next: newPath + old.slice(oldPath.length) }));
+      for (const companion of companionMoves) {
+        if (pathExists(companion.next)) throw new Error('Cannot move "' + oldPath + '" because its companion already exists at "' + companion.next + '".');
       }
       const collapsed = [...this.collapsedPaths].filter(p => p === oldPath || p.startsWith(oldPath + '/'));
-      let movedCompanion = false;
+      const movedCompanions = [];
       let movedMain = false;
       const finishMove = () => {
         for (const p of collapsed) {
@@ -1115,9 +1161,9 @@
         this.onMove(oldPath, newPath, isDir);
       };
       try {
-        if (companionOld) {
-          if (!this.fs.moveSync(companionOld, companionNew)) throw new Error('Could not move the associated Piskel data: ' + companionOld);
-          movedCompanion = true;
+        for (const companion of companionMoves) {
+          if (!this.fs.moveSync(companion.old, companion.next)) throw new Error('Could not move the associated project data: ' + companion.old);
+          movedCompanions.push(companion);
         }
         if (!this.fs.moveSync(oldPath, newPath)) throw new Error('Could not move "' + oldPath + '" to "' + newPath + '".');
         movedMain = true;
@@ -1127,12 +1173,12 @@
           finishMove();
           throw new Error('The item was moved in the workspace, but storage synchronization failed: ' + (error?.message || error));
         }
-        if (movedCompanion) {
+        if (movedCompanions.length) {
           try {
-            this.fs.moveSync(companionNew, companionOld);
+            for (const companion of movedCompanions.reverse()) this.fs.moveSync(companion.next, companion.old);
             await this.fs.flush?.();
           } catch (rollbackError) {
-            throw new Error((error?.message || error) + ' The associated Piskel data could not be restored: ' + (rollbackError?.message || rollbackError));
+            throw new Error((error?.message || error) + ' The associated project data could not be restored: ' + (rollbackError?.message || rollbackError));
           }
         }
         throw error;
@@ -1157,8 +1203,8 @@
       const old = node.path;
       const isDir = node.isDir;
       if (isDir) this.fs.deleteDirectorySync?.(old); else {
+        for (const companion of this.getCompanionPaths(old)) this.fs.deleteFileSync(companion);
         this.fs.deleteFileSync(old);
-        if (this.fs.existsSync(old + '.piskel')) this.fs.deleteFileSync(old + '.piskel');
       }
       this.refresh();
       this.onDelete(old, isDir);
@@ -1171,8 +1217,8 @@
         if (!this.nodeByPath.has(node.path)) continue;
         if (node.isDir) this.fs.deleteDirectorySync?.(node.path);
         else {
+          for (const companion of this.getCompanionPaths(node.path)) this.fs.deleteFileSync(companion);
           this.fs.deleteFileSync(node.path);
-          if (this.fs.existsSync(node.path + '.piskel')) this.fs.deleteFileSync(node.path + '.piskel');
         }
         this.onDelete(node.path, node.isDir);
       }

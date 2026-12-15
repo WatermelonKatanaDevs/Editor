@@ -1,0 +1,90 @@
+export const SONG_FORMAT = "8-bit-music-maker";
+export const SONG_VERSION = 1;
+export const PAGE_COLUMNS = 32;
+export const PAGE_ROWS = 24;
+export const CELLS_PER_PAGE = PAGE_COLUMNS * PAGE_ROWS;
+export const MAX_PAGES = 99;
+
+export const NOTE_INFO = [
+  "00000",
+  "10000",
+  "01000",
+  "00100",
+  "00010",
+  "00001",
+  "10010",
+  "01010",
+  "00110",
+  "10001",
+  "01001",
+  "00101",
+  "10011",
+  "01011",
+  "00111",
+  "00011",
+  "00000"
+];
+
+export function createEmptyPage() {
+  return Array(CELLS_PER_PAGE).fill(0);
+}
+
+export function noteValueFromFlags(flags) {
+  const key = flags.map(Boolean).map(value => value ? "1" : "0").join("");
+  return NOTE_INFO.indexOf(key);
+}
+
+export function normalizeSong(data, fallbackName = "Untitled") {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("The song file must contain a JSON object.");
+  }
+  if (data.format !== SONG_FORMAT) {
+    throw new Error(`Unsupported song format. Expected "${SONG_FORMAT}".`);
+  }
+  if (data.version !== SONG_VERSION) {
+    throw new Error(`Unsupported song version: ${String(data.version)}.`);
+  }
+  if (!Number.isInteger(data.bpm) || data.bpm < 100 || data.bpm > 400) {
+    throw new Error("BPM must be a whole number from 100 through 400.");
+  }
+  if (typeof data.loop !== "boolean") {
+    throw new Error("The loop field must be true or false.");
+  }
+  if (!Array.isArray(data.pages) || data.pages.length < 1 || data.pages.length > MAX_PAGES) {
+    throw new Error(`A song must contain between 1 and ${MAX_PAGES} pages.`);
+  }
+
+  const pages = data.pages.map((page, pageIndex) => {
+    if (!Array.isArray(page) || page.length !== CELLS_PER_PAGE) {
+      throw new Error(`Page ${pageIndex + 1} must contain exactly ${CELLS_PER_PAGE} note cells.`);
+    }
+    return page.map((value, cellIndex) => {
+      if (!Number.isInteger(value) || value < 0 || value >= NOTE_INFO.length) {
+        throw new Error(`Page ${pageIndex + 1}, cell ${cellIndex + 1} must be an integer from 0 through 15.`);
+      }
+      return value;
+    });
+  });
+
+  const requestedName = typeof data.name === "string" ? data.name.trim() : "";
+  const name = (requestedName || String(fallbackName || "Untitled").trim() || "Untitled").slice(0,120);
+  return {
+    format:SONG_FORMAT,
+    version:SONG_VERSION,
+    name,
+    bpm:data.bpm,
+    loop:data.loop,
+    pages
+  };
+}
+
+export function createSong(name, bpm, loop, pages) {
+  return normalizeSong({
+    format:SONG_FORMAT,
+    version:SONG_VERSION,
+    name,
+    bpm,
+    loop,
+    pages
+  });
+}
