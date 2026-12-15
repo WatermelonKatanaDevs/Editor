@@ -559,7 +559,7 @@
     }
     async function runLocalGitAction(args, message) {
       const operation = args[0];
-      const refreshHistory = operation === 'pull' || operation === 'merge';
+      const refreshHistory = operation === 'fetch' || operation === 'pull' || operation === 'merge';
       try {
         const result = await getLocalGit().runSerialized(args, {cwd:'/'});
         state.markDirty?.('.git');
