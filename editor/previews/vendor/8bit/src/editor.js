@@ -658,7 +658,6 @@ export class MusicMaker {
   }
 
   moveSelection(rowOffset,columnOffset) {
-  moveSelection(rowOffset,columnOffset) {
     const bounds=this.getSelectionBounds();
     if (!bounds || this.state.playingMode || this.state.erasing) return false;
     const rows=bounds.bottom-bounds.top+1;
