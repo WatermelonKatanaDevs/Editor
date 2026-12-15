@@ -96,6 +96,7 @@
         promise: null,
         cleanups: [],
         urls: [],
+        keepAlive: view.keepAlive !== false,
         generation
       };
       instances.set(id, instance);
@@ -148,6 +149,11 @@
         addCleanup: cleanup => {
           if (typeof cleanup !== 'function') return;
           instance.cleanups.push(cleanup);
+        },
+        onTabDispose: cleanup => {
+          if (typeof cleanup !== 'function') return;
+          const callbacks = tab._previewTabDisposers ||= new Map();
+          callbacks.set(id, cleanup);
         }
       };
 
@@ -163,17 +169,16 @@
       }
       return context.isCurrent();
     }
-    dispose(file, id = null) {
+    dispose(file, id = null, options = {}) {
       if (!file) return;
       const instances = file._previewInstances;
       if (id == null && file.id != null) this.fileViews.delete(String(file.id));
-      if (!instances) return;
 
       const disposeInstance = (key, instance) => {
         if (!instance) return;
         instance.host.dataset.disposed = '1';
         for (const cleanup of instance.cleanups || []) {
-          try { cleanup(); } catch (_) {}
+          try { cleanup(options); } catch (_) {}
         }
         instance.cleanups = [];
         for (const url of instance.urls || []) {
@@ -181,21 +186,46 @@
         }
         instance.urls = [];
         try { instance.host.remove(); } catch (_) {}
-        instances.delete(key);
+        instances?.delete(key);
       };
 
       if (id != null) {
-        disposeInstance(id, instances.get(id));
-      } else {
+        disposeInstance(id, instances?.get(id));
+      } else if (instances) {
         for (const [key, instance] of [...instances]) disposeInstance(key, instance);
       }
 
-      file._previewGeneration = (file._previewGeneration || 0) + 1;
-      file._previewHost = null;
-      file._previewViewId = null;
-      file._previewPromise = null;
-      if (!instances.size) delete file._previewInstances;
+      if (id == null) {
+        const callbacks = file._previewTabDisposers;
+        for (const cleanup of callbacks?.values?.() || []) {
+          try { cleanup(); } catch (_) {}
+        }
+        callbacks?.clear?.();
+        delete file._previewTabDisposers;
+        file._previewGeneration = (file._previewGeneration || 0) + 1;
+        file._previewHost = null;
+        file._previewViewId = null;
+        file._previewPromise = null;
+        if (instances && !instances.size) delete file._previewInstances;
+      } else {
+        if (file._previewViewId === id) {
+          file._previewHost = null;
+          file._previewViewId = null;
+          file._previewPromise = null;
+        }
+        if (instances && !instances.size) delete file._previewInstances;
+      }
     }
+
+    disposeOnTabClose(file, options = {}) {
+      if (!file?._previewInstances) return;
+      for (const [id, instance] of [...file._previewInstances]) {
+        if (instance?.keepAlive === false) {
+          this.dispose(file, id, {preserveState:options.preserveState === true});
+        }
+      }
+    }
+
   }
   window.EditorPreviewManager = EditorPreviewManager;
 })();
