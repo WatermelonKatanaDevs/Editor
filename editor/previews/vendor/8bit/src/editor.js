@@ -86,6 +86,7 @@ export class MusicMaker {
     this.lastPreviewRow = null;
     this.lastErasedIndex = -1;
     this.selectionClipboard = null;
+    this.clipboardPreviewSuppressed = false;
     this.playbackToken = 0;
     this.animationFrame = 0;
     this.running = false;
@@ -548,6 +549,7 @@ export class MusicMaker {
       waveformFilter,
       waveform:activeWaveform
     };
+    this.clipboardPreviewSuppressed=false;
     return true;
   }
 
@@ -587,17 +589,16 @@ export class MusicMaker {
     return true;
   }
 
-  pasteSelection() {
+  getClipboardPastePreview(cell=this.getGridCell()) {
     const clipboard=this.selectionClipboard;
-    const cell=this.getGridCell();
-    if (!clipboard || !cell || this.state.playingMode || this.state.erasing) return false;
-    const page=this.getCurrentPage();
-    const nextPage=[...page];
+    if (!clipboard || !cell || this.state.playingMode || this.state.erasing) return null;
     const targetFilter=this.state.selection?.waveformFilter??null;
     const clipboardFilter=clipboard.waveformFilter??null;
     const waveformFilter=targetFilter??clipboardFilter;
-    if (targetFilter!==null && clipboardFilter!==null && targetFilter!==clipboardFilter) return false;
+    if (targetFilter!==null && clipboardFilter!==null && targetFilter!==clipboardFilter) return null;
 
+    const page=this.getCurrentPage();
+    const targets=[];
     for (let rowOffset=0;rowOffset<clipboard.rows;rowOffset+=1) {
       for (let columnOffset=0;columnOffset<clipboard.columns;columnOffset+=1) {
         const row=cell.row+rowOffset;
@@ -613,30 +614,50 @@ export class MusicMaker {
           : sourceValue;
         if (!pasteValue) continue;
         const index=row*GRID_COLUMNS+column;
-        nextPage[index]=this.mergeNoteValues(
-          nextPage[index],
+        const currentValue=page[index]??0;
+        const nextValue=this.mergeNoteValues(
+          currentValue,
           pasteValue,
           componentOnly?componentWaveform:null
         );
+        if (nextValue!==currentValue) targets.push({row,column,index,value:nextValue});
       }
     }
+    return {
+      cell,
+      rows:clipboard.rows,
+      columns:clipboard.columns,
+      waveformFilter,
+      targets
+    };
+  }
+
+  pasteSelection() {
+    const preview=this.getClipboardPastePreview();
+    if (!preview) return false;
+    this.clipboardPreviewSuppressed=true;
+    const page=this.getCurrentPage();
+    const nextPage=[...page];
+    for (const target of preview.targets) nextPage[target.index]=target.value;
     if (nextPage.some((value,index)=>value!==page[index])) {
       this.beginHistoryTransaction();
       for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
       this.commitHistoryTransaction();
     }
+    const cell=preview.cell;
     this.state.selection={
       startRow:cell.row,
       startColumn:cell.column,
-      endRow:cell.row+clipboard.rows-1,
-      endColumn:cell.column+clipboard.columns-1,
-      waveformFilter
+      endRow:cell.row+preview.rows-1,
+      endColumn:cell.column+preview.columns-1,
+      waveformFilter:preview.waveformFilter
     };
     this.state.selectionDragging=false;
     this.render();
     return true;
   }
 
+  moveSelection(rowOffset,columnOffset) {
   moveSelection(rowOffset,columnOffset) {
     const bounds=this.getSelectionBounds();
     if (!bounds || this.state.playingMode || this.state.erasing) return false;
@@ -726,6 +747,54 @@ export class MusicMaker {
       : null;
     this.render();
     return true;
+  }
+
+  drawClipboardPreview() {
+    const previewKeyDown=this.state.keysDown.has("control") ||
+      this.state.keysDown.has("meta") ||
+      this.state.keysDown.has("v");
+    if (!this.selectionClipboard || !previewKeyDown || this.clipboardPreviewSuppressed ||
+      this.state.helpOpen || this.state.selectionDragging || this.state.playingMode || this.state.erasing) return;
+
+    const noteSprite=this.getSprite("note");
+    const preview=this.getClipboardPastePreview();
+    if (!noteSprite || !preview || !preview.targets.length) return;
+
+    const context=this.context;
+    const tileSize=GRID_CELL_SIZE*STAGE_SCALE;
+    context.save();
+    context.fillStyle="rgba(90,165,255,0.12)";
+    for (const target of preview.targets) {
+      const x=(GRID_LEFT+target.column*GRID_CELL_SIZE+240)*STAGE_SCALE-tileSize/2;
+      const y=(180-(GRID_TOP-target.row*GRID_CELL_SIZE))*STAGE_SCALE-tileSize/2;
+      context.fillRect(x,y,tileSize,tileSize);
+      this.drawSpriteState(
+        noteSprite,
+        target.value-1,
+        GRID_LEFT+target.column*GRID_CELL_SIZE,
+        GRID_TOP-target.row*GRID_CELL_SIZE,
+        100,
+        90,
+        58
+      );
+    }
+
+    const top=Math.max(0,preview.cell.row);
+    const left=Math.max(0,preview.cell.column);
+    const bottom=Math.min(GRID_ROWS-1,preview.cell.row+preview.rows-1);
+    const right=Math.min(GRID_COLUMNS-1,preview.cell.column+preview.columns-1);
+    if (top<=bottom && left<=right) {
+      const x=(GRID_LEFT+left*GRID_CELL_SIZE+240)*STAGE_SCALE-tileSize/2;
+      const y=(180-(GRID_TOP-top*GRID_CELL_SIZE))*STAGE_SCALE-tileSize/2;
+      const width=(right-left+1)*tileSize;
+      const height=(bottom-top+1)*tileSize;
+      context.strokeStyle="rgba(145,205,255,0.72)";
+      context.lineWidth=1;
+      context.setLineDash([4,3]);
+      context.strokeRect(x+1,y+1,Math.max(0,width-2),Math.max(0,height-2));
+      context.setLineDash([]);
+    }
+    context.restore();
   }
 
   drawSelectionOverlay() {
@@ -1071,6 +1140,7 @@ export class MusicMaker {
     context.fillRect(0,0,STAGE_WIDTH,STAGE_HEIGHT);
     if (background) context.drawImage(background,0,0,STAGE_WIDTH,STAGE_HEIGHT);
     this.drawNotes();
+    this.drawClipboardPreview();
     this.drawSelectionOverlay();
 
     const ordered=[...this.sprites.values()]
@@ -1261,6 +1331,7 @@ export class MusicMaker {
   onWindowBlur() {
     this.commitHistoryTransaction();
     this.state.keysDown.clear();
+    this.clipboardPreviewSuppressed=false;
     this.state.mouseDown=false;
     this.state.pointerDown=false;
     this.state.selectionDragging=false;
@@ -1319,6 +1390,7 @@ export class MusicMaker {
       if (key==="c" && this.state.selection) {
         event.preventDefault();
         this.copySelection();
+        this.render();
         return;
       }
       if (key==="x" && this.state.selection) {
@@ -1398,6 +1470,10 @@ export class MusicMaker {
   onKeyUp(event) {
     const key=this.normalizeKey(event.key);
     this.state.keysDown.delete(key);
+    if (key==="control" || key==="meta" || key==="v") {
+      if (!this.state.keysDown.has("control") && !this.state.keysDown.has("meta") &&
+        !this.state.keysDown.has("v")) this.clipboardPreviewSuppressed=false;
+    }
     if (key==="e") {
       this.finishEraserActivation();
     } else if (key==="9" && this.resetKeyTimer) {
