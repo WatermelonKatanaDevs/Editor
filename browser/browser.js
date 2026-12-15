@@ -2032,8 +2032,8 @@ function createNewPage(iframe,parentPage=null) {
   page.interceptEvent('open', function(resolved, activateTab) {
     return window.createNewTab(resolved, activateTab).page;
   });
-  page.interceptEvent('download', async function(resolved, activateTab, filename) {
-    return await performDownload(resolved,filename);
+  page.interceptEvent('download', async function(resolved, filename) {
+    return await performDownload(resolved,filename || undefined);
   });
   page.interceptEvent('upload', function(input) {
     openUploadPicker(input);
