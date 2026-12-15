@@ -58,6 +58,9 @@
       const view = this.getView(file, id);
       if (!view) return false;
       const tab = group?.tabs?.find(t => t.id === file.id) || file;
+      // File tab IDs are path-based, so use a separate per-object identity for
+      // drafts that must not bleed between tabs opened in different groups.
+      const tabSessionId = tab._previewTabSessionId ||= crypto.randomUUID();
 
       // Keep a live preview instance for every view of a file. Switching tabs,
       // moving groups, or changing between preview views must detach/reattach
@@ -108,6 +111,7 @@
         state: this.state,
         file,
         tab,
+        tabSessionId,
         host: previewHost,
         group,
         manager: this,
