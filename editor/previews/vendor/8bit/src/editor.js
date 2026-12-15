@@ -1775,7 +1775,7 @@ export class MusicMaker {
 
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
-    if ((key==="h" || key==="t") && !this.state.helpOpen) event.preventDefault();
+    if ((key==="h" || (key==="t" && !event.ctrlKey && !event.metaKey)) && !this.state.helpOpen) event.preventDefault();
     if (key==="space") event.preventDefault();
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
       event.preventDefault();
@@ -1863,7 +1863,7 @@ export class MusicMaker {
         wholeSong:event.shiftKey || !this.state.selection,
         waveformFilter:event.shiftKey?this.state.waveform:null
       });
-    } else if (key==="t") {
+    } else if (key==="t" && !hasModifier) {
       this.transposeSelection({
         wholeSong:!event.shiftKey,
         waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
