@@ -2915,17 +2915,27 @@
           }
         });
 
-        // Catch file input activation before the native file picker can open.
+        // File inputs retain the native click path. Their click events are
+        // intercepted synchronously at the document level below.
         const nativeElementClick = HTMLElement.prototype.click;
-        HTMLElement.prototype.click = function() {
-          if (this.tagName === 'INPUT' && String(this.getAttribute('type') || '').toLowerCase() === 'file') {
-            if (!this.disabled) {
-              void sendAsyncEvent('upload', this, nativeElementClick).catch(error => {
-                console.error('[Browser Emulator] File upload failed:', error);
-              });
+
+        // Route explicit file-input showPicker() calls through the same upload
+        // interceptor, falling back to the browser's native picker when declined.
+        const nativeInputShowPicker = HTMLInputElement.prototype.showPicker;
+        if (typeof nativeInputShowPicker === 'function') {
+          HTMLInputElement.prototype.showPicker = function() {
+            if (
+              String(this.getAttribute('type') || '').toLowerCase() === 'file' &&
+              !this.disabled &&
+              sendEvent('upload', this)
+            ) {
+              return;
             }
-            return;
-          }
+            return nativeInputShowPicker.apply(this, arguments);
+          };
+        }
+
+        HTMLElement.prototype.click = function() {
           if (this.tagName === 'A') {
             const href = this.getAttribute('href');
             if (href) {
@@ -2970,9 +2980,10 @@
         addEventListener(document, 'click', function(e) {
           const fileInput = e.target.closest('input[type=\"file\"]');
           if (fileInput) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!fileInput.disabled) void sendAsyncEvent('upload',fileInput).catch(() => {});
+            if (!fileInput.disabled && sendEvent('upload', fileInput)) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
             return;
           }
           const link = e.target.closest('a');
