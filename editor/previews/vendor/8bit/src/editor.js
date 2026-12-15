@@ -579,7 +579,7 @@ export class MusicMaker {
     this.setDigitSprite("tmp l1",Number(tempoDigits[2]),true);
 
     for (const [name,message] of Object.entries(TOOLTIP_TEXT)) {
-      if (name==="get" && this.exportingSong) continue;
+      if ((name==="get" || name==="save") && this.exportingSong) continue;
       this.setSpriteMessage(name,!state.playingMode&&hover===name?message:"");
     }
   }
