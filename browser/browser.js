@@ -1644,6 +1644,13 @@ function isRegisteredPageEmulator(candidate) {
 function createNewPage(iframe,parentPage=null) {
   var page = new PageEmulator(iframe,{network:browserNetwork});
   // File inputs can belong to the top-level page or any emulated child frame.
+  // Register this on every PageEmulator so deployed apps and embedded
+  // documents use the editor's file picker instead of emitting an unhandled event.
+  page.interceptEvent('upload', function(input) {
+    openUploadPicker(input);
+    return true;
+  });
+  // File inputs can belong to the top-level page or any emulated child frame.
   // Register the upload handler on each PageEmulator so deployed apps and
   // embedded documents use the editor's file picker instead of emitting an
   // unhandled `upload` event.
@@ -2038,10 +2045,6 @@ function createNewPage(iframe,parentPage=null) {
   });
   page.interceptEvent('download', async function(resolved, filename) {
     return await performDownload(resolved,filename || undefined);
-  });
-  page.interceptEvent('upload', function(input) {
-    openUploadPicker(input);
-    return true;
   });
   page.addRuntimeInterceptor(function(){
     addEventListener(window, 'click', function(e) {
