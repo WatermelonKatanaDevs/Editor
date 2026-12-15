@@ -12,7 +12,8 @@ const PLAYHEAD_START_X = -40;
 const QUARTER_BEAT = 0.25;
 const MAX_HISTORY_ENTRIES = 100;
 const LOCAL_STORAGE_KEY = "8-bit-music-maker:last-session";
-const LOCAL_STORAGE_KEY_PREFIX = "watermelonkatana:8bit-preview:draft:v1:";
+const LOCAL_STORAGE_KEY_PREFIX = "watermelonkatana:8bit-preview:draft:v2:";
+const LEGACY_LOCAL_STORAGE_KEY_PREFIX = "watermelonkatana:8bit-preview:draft:v1:";
 const LOCAL_STORAGE_FORMAT = "8-bit-music-maker-local-session";
 const LOCAL_STORAGE_VERSION = 1;
 const HOST_BRIDGE_CHANNEL = "watermelonkatana-8bit-preview";
@@ -84,6 +85,7 @@ export class MusicMaker {
     this.playbackToken = 0;
     this.animationFrame = 0;
     this.running = false;
+    this.stopped = false;
     this.resetKeyTimer = 0;
     this.exportingSong = false;
     this.songFileInput = null;
@@ -125,10 +127,20 @@ export class MusicMaker {
     };
   }
 
-  getHostLocalStorageKey(fileKey) {
-    const normalizedPath=String(fileKey??"").replace(/\\/g,"/").replace(/^\/+/,"");
-    if (!normalizedPath) throw new Error("The Editor did not provide a file path for this 8-Bit draft.");
-    return LOCAL_STORAGE_KEY_PREFIX+encodeURIComponent(normalizedPath);
+  getHostLocalStorageKey(tabId) {
+    const normalizedTabId=String(tabId??"").trim();
+    if (!normalizedTabId) throw new Error("The Editor did not provide a tab ID for this 8-Bit draft.");
+    return LOCAL_STORAGE_KEY_PREFIX+encodeURIComponent(normalizedTabId);
+  }
+
+  clearLegacyFileDraft(fileKey) {
+    const normalizedPath=String(fileKey??"").replace(/\\/g,"/").replace(/^\\/+/, "");
+    if (!normalizedPath) return;
+    try {
+      window.localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY_PREFIX+encodeURIComponent(normalizedPath));
+    } catch (error) {
+      console.error("Could not clear the previous per-file 8-Bit draft.",error);
+    }
   }
 
   restoreLocalSong() {
@@ -208,7 +220,8 @@ export class MusicMaker {
     if (!message || message.channel!==HOST_BRIDGE_CHANNEL) return;
     if (message.type==="load") {
       try {
-        this.localStorageKey=this.getHostLocalStorageKey(message.fileKey);
+        this.localStorageKey=this.getHostLocalStorageKey(message.tabId);
+        this.clearLegacyFileDraft(message.fileKey);
         const restoredDraft=this.restoreLocalSong();
         if (!restoredDraft) {
           const fallbackName=String(message.fileName||"Untitled")
@@ -320,19 +333,36 @@ export class MusicMaker {
 
   start() {
     if (this.running) return;
+    this.stopped = false;
     this.running = true;
     this.render();
     this.animationFrame = requestAnimationFrame(() => this.animate());
   }
 
-  stop() {
+  stop({preserveDraft = true} = {}) {
+    if (this.stopped) return;
+    this.stopped = true;
     this.commitHistoryTransaction();
+    if (this.hostMode) {
+      if (preserveDraft) this.saveLocalSong();
+      else this.clearLocalSong();
+    }
+    this.state.keysDown.clear();
+    this.state.mouseDown = false;
+    this.state.pointerDown = false;
+    this.state.mouseErasing = false;
+    this.state.keyboardErasing = false;
+    this.state.eraserActivationPending = false;
+    this.state.eraserHasEnteredGrid = false;
+    this.state.erasing = false;
+    if (this.resetKeyTimer) window.clearTimeout(this.resetKeyTimer);
+    this.resetKeyTimer = 0;
     this.running = false;
     if (this.hostMessageListener) window.removeEventListener("message",this.hostMessageListener);
     if (this.animationFrame) cancelAnimationFrame(this.animationFrame);
     this.animationFrame = 0;
     this.stopPlayback();
-    this.audio.stopAll();
+    this.audio.dispose();
     if (this.songFileInput?.parentNode) this.songFileInput.remove();
   }
 
