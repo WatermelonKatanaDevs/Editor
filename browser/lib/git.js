@@ -802,8 +802,8 @@
         ? ' The fetched history is shallow; increase the fetch depth to retrieve older commits.'
         : ' The fetched history is complete.';
       return {
-        output:'Fetched origin/' + branch + ' at ' + sha.slice(0, 7) + (differsFromLastPush ? ' (different from the last pushed commit).' : '.') + ' Downloaded the original Git objects through smart HTTP.' + depthMessage + ' The working tree was not changed.',
-        value:{branch, commitSha:sha, changed, differsFromLastPush, downloadedObjects:true, shallow:shallow.size > 0, commits:null, blobs:null, trees:null}
+        output:'Fetched origin/' + branch + ' at ' + sha.slice(0, 7) + (differsFromLastPush ? ' (different from the last pushed commit).' : '.') + ' Retrieved the original Git objects through smart HTTP.' + depthMessage + ' The working tree was not changed.',
+        value:{branch, commitSha:sha, changed, differsFromLastPush, shallow:shallow.size > 0}
       };
     }
 
