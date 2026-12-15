@@ -2169,8 +2169,8 @@ export class MusicMaker {
       });
     } else if (key==="r" && !hasModifier) {
       this.reverseSelection({
-        wholeSong:!event.shiftKey,
-        waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
+        wholeSong:event.shiftKey || !this.state.selection,
+        waveformFilter:event.shiftKey?this.state.waveform:null
       });
     } else if (key==="l") {
       this.toggleLoop();
