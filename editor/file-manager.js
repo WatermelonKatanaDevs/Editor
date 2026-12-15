@@ -216,7 +216,7 @@
     getCompanionPaths(path) {
       const companions = [];
       if (this.fs?.existsSync?.(path + '.piskel')) companions.push(path + '.piskel');
-      if (/\\.wav$/i.test(String(path || '')) && this.fs?.existsSync?.(path + '.8bmm')) {
+      if (/\.wav$/i.test(String(path || '')) && this.fs?.existsSync?.(path + '.8bmm')) {
         companions.push(path + '.8bmm');
       }
       return companions;
@@ -230,7 +230,7 @@
         return name.startsWith('.') || name.endsWith('.piskel');
       });
       if (hiddenSegment) return true;
-      if (/\\.wav\\.8bmm$/i.test(normalized)) {
+      if (/\.wav\.8bmm$/i.test(normalized)) {
         const wavPath = normalized.slice(0, -5);
         return !!this.fs?.existsSync?.(wavPath);
       }
