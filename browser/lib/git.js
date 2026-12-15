@@ -612,118 +612,156 @@
       return {entry, changes};
     }
 
-    async _fetchRemoteCommitObjects(repository, owner, repo, sha, github) {
-      const local = async () => {
-        try {
-          const result = await this.git.readCommit({fs:this.fs, dir:repository.dir, oid:sha});
-          await this.git.readTree({fs:this.fs, dir:repository.dir, oid:result.commit.tree});
-          return result.commit;
-        } catch (_) {
-          return null;
+    async _collectGitHttpRequestBody(body) {
+      if (body == null) return undefined;
+      if (body instanceof Uint8Array) return body;
+      if (body instanceof ArrayBuffer) return new Uint8Array(body);
+      if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+
+      const chunks = [];
+      let byteLength = 0;
+      for await (const chunk of body) {
+        let bytes;
+        if (chunk instanceof Uint8Array) bytes = chunk;
+        else if (chunk instanceof ArrayBuffer) bytes = new Uint8Array(chunk);
+        else if (ArrayBuffer.isView(chunk)) bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+        else throw new TypeError('Git HTTP request bodies must contain binary chunks.');
+        chunks.push(bytes);
+        byteLength += bytes.byteLength;
+      }
+
+      const result = new Uint8Array(byteLength);
+      let offset = 0;
+      for (const chunk of chunks) {
+        result.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return result;
+    }
+
+    async _createGitHttpClient(remoteUrl) {
+      if (window.__workersConfigReady) await window.__workersConfigReady;
+      const configuredProxy = String(window.WorkerConfig?.proxy || '').trim();
+      if (!configuredProxy) throw new Error('GitHub smart-HTTP fetch requires the configured CORS proxy. Check workers.json and reload the Editor.');
+
+      const remote = new URL(remoteUrl);
+      if (remote.protocol !== 'https:' || remote.hostname.toLowerCase() !== 'github.com') {
+        throw new Error('GitHub smart-HTTP fetch only supports HTTPS GitHub remotes.');
+      }
+      const remotePath = remote.pathname.replace(/\/+$/, '');
+
+      return {
+        request: async ({url, method = 'GET', headers = {}, body, signal}) => {
+          const target = new URL(url);
+          if (target.origin !== remote.origin || (target.pathname !== remotePath && !target.pathname.startsWith(remotePath + '/'))) {
+            throw new Error('GitHub returned a Git transport URL outside the configured repository.');
+          }
+
+          const proxyUrl = new URL(configuredProxy);
+          proxyUrl.searchParams.set('url', target.href);
+
+          const requestHeaders = new Headers(headers);
+          const token = window.GitHubService?.getToken?.();
+          if (token) requestHeaders.set('Authorization', 'Basic ' + btoa('x-access-token:' + token));
+
+          const requestBody = await this._collectGitHttpRequestBody(body);
+          const requestOptions = {
+            method,
+            headers:requestHeaders,
+            cache:'no-store',
+            credentials:'omit'
+          };
+          if (signal) requestOptions.signal = signal;
+          if (requestBody && method !== 'GET' && method !== 'HEAD') requestOptions.body = requestBody;
+
+          const response = await fetch(proxyUrl.href, requestOptions);
+          const responseHeaders = {};
+          response.headers.forEach((value, key) => {
+            responseHeaders[key.toLowerCase()] = value;
+          });
+
+          let responseBody;
+          if (response.body?.getReader) {
+            responseBody = (async function*() {
+              const reader = response.body.getReader();
+              try {
+                while (true) {
+                  const item = await reader.read();
+                  if (item.done) break;
+                  if (item.value?.byteLength) yield new Uint8Array(item.value);
+                }
+              } finally {
+                try { reader.releaseLock(); } catch (_) {}
+              }
+            })();
+          } else {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            responseBody = bytes.byteLength ? [bytes] : [];
+          }
+
+          return {
+            url:response.headers.get('x-final-url') || target.href,
+            method,
+            headers:responseHeaders,
+            body:responseBody,
+            statusCode:response.status,
+            statusMessage:response.statusText
+          };
         }
       };
-      const existing = await local();
-      if (existing) return {commit:existing, downloaded:false, blobs:0, trees:0};
-      const remoteState = await github.getRemoteCommitState(owner, repo, sha);
-      if (String(remoteState.commitSha) !== sha) throw new Error('GitHub returned a different commit than the requested remote head.');
-      if (remoteState.truncated) throw new Error('The remote Git tree is too large for one complete recursive response at commit ' + sha.slice(0, 7) + '.');
-      if (String(remoteState.commit?.tree?.sha || '') !== String(remoteState.treeSha)) throw new Error('GitHub commit metadata and tree response do not match.');
-      const entries = Array.isArray(remoteState.tree) ? remoteState.tree : [];
-      const treesByPath = new Map(entries.filter(entry => entry?.type === 'tree').map(entry => [String(entry.path), entry]));
-      const childrenByPath = new Map();
-      for (const entry of entries) {
-        const path = String(entry?.path || '');
-        if (!path || path.startsWith('/') || path.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('GitHub returned an invalid path in its remote Git tree.');
-        const validModes = entry.type === 'tree' ? ['040000'] : entry.type === 'commit' ? ['160000'] : ['100644', '100755', '120000'];
-        if (!validModes.includes(String(entry.mode))) throw new Error('GitHub returned an unsupported Git mode at ' + path + '.');
-        const slash = path.lastIndexOf('/');
-        const parent = slash < 0 ? '' : path.slice(0, slash);
-        if (parent && !treesByPath.has(parent)) throw new Error('The remote Git tree is incomplete at ' + parent + '.');
-        if (!childrenByPath.has(parent)) childrenByPath.set(parent, []);
-        childrenByPath.get(parent).push(entry);
-      }
-      const blobs = new Map();
-      for (const entry of entries) {
-        if (entry.type !== 'blob') continue;
-        if (!entry.sha || !entry.mode) throw new Error('GitHub returned an incomplete blob entry.');
-        blobs.set(String(entry.sha), entry);
-      }
-      const blobList = Array.from(blobs.keys());
-      let blobCount = 0;
-      for (let i = 0; i < blobList.length; i += 4) {
-        const batch = blobList.slice(i, i + 4);
-        const written = await Promise.all(batch.map(async blobSha => {
-          try {
-            await this.git.readBlob({fs:this.fs, dir:repository.dir, oid:blobSha});
-            return false;
-          } catch (_) {}
-          const data = await github.readBlob(owner, repo, blobSha);
-          const writtenSha = await this.git.writeBlob({fs:this.fs, dir:repository.dir, blob:new Uint8Array(data)});
-          if (writtenSha !== blobSha) throw new Error('A downloaded Git blob failed its SHA-1 integrity check: ' + blobSha + '.');
-          return true;
-        }));
-        blobCount += written.filter(Boolean).length;
-      }
-      const writeTree = async path => {
-        const children = childrenByPath.get(path) || [];
-        const tree = [];
-        for (const entry of children) {
-          const name = path ? String(entry.path).slice(path.length + 1) : String(entry.path);
-          let oid = String(entry.sha || '');
-          if (entry.type === 'tree') oid = await writeTree(String(entry.path));
-          else if (entry.type !== 'blob' && entry.type !== 'commit') throw new Error('Unsupported remote Git object type at ' + entry.path + '.');
-          if (!oid) throw new Error('GitHub returned an incomplete tree entry at ' + entry.path + '.');
-          tree.push({mode:String(entry.mode), path:name, oid, type:entry.type});
-        }
-        const oid = await this.git.writeTree({fs:this.fs, dir:repository.dir, tree});
-        const expected = path ? String(treesByPath.get(path)?.sha || '') : String(remoteState.treeSha);
-        if (oid !== expected) throw new Error('A downloaded Git tree failed its SHA-1 integrity check' + (path ? ' at ' + path : '') + '.');
-        return oid;
-      };
-      await writeTree('');
-      const parseIdentity = (identity, label) => {
-        if (!identity || !identity.date || !identity.name || !identity.email) throw new Error('GitHub did not provide complete ' + label + ' identity metadata; refusing to create an inexact commit.');
-        const timestamp = Date.parse(identity.date);
-        if (!Number.isFinite(timestamp)) throw new Error('GitHub returned an invalid ' + label + ' timestamp.');
-        const zone = String(identity.date).match(/([+-])(\d{2}):?(\d{2})$/);
-        const offsetMinutes = zone ? (Number(zone[2]) * 60 + Number(zone[3])) * (zone[1] === '+' ? -1 : 1) : 0;
-        return {name:String(identity.name), email:String(identity.email), timestamp:Math.floor(timestamp / 1000), timezoneOffset:offsetMinutes};
-      };
-      const commitData = remoteState.commit;
-      const commitObject = {
-        message:String(commitData.message || ''),
-        tree:String(remoteState.treeSha),
-        parent:Array.isArray(commitData.parents) ? commitData.parents.map(parent => String(parent.sha)) : [],
-        author:parseIdentity(commitData.author, 'author'),
-        committer:parseIdentity(commitData.committer, 'committer')
-      };
-      if (commitData.verification?.signature) commitObject.gpgsig = String(commitData.verification.signature);
-      const writtenCommit = await this.git.writeCommit({fs:this.fs, dir:repository.dir, commit:commitObject});
-      if (writtenCommit !== sha) throw new Error('The remote commit could not be reconstructed byte-for-byte (expected ' + sha.slice(0, 7) + ', got ' + writtenCommit.slice(0, 7) + '). Its signature or metadata format may not be supported yet.');
-      return {commit:commitObject, downloaded:true, blobs:blobCount, trees:treesByPath.size + 1};
     }
 
     async fetch(cwd = '/', remoteName = 'origin', branchName = null, maxCommits = 20) {
       if (remoteName !== 'origin') throw new Error('Only the origin remote is supported for GitHub fetch.');
       maxCommits = Number(maxCommits);
       if (!Number.isInteger(maxCommits) || maxCommits < 1 || maxCommits > 100) throw new Error('Fetch depth must be a whole number from 1 to 100.');
+
       const repository = await this._repository(cwd);
       const localBranch = await this.git.currentBranch({fs:this.fs, dir:repository.dir, fullname:false});
       if (!branchName && !localBranch) throw new Error('Specify a remote branch while HEAD is detached.');
       const configuredMerge = localBranch ? await this._readConfig(repository, 'branch.' + localBranch + '.merge') : null;
       const branch = String(branchName || configuredMerge || localBranch || '').replace(/^refs\/heads\//, '');
       if (!branch) throw new Error('Specify a branch to fetch from origin.');
+
       const remoteUrl = await this._readConfig(repository, 'remote.origin.url');
       if (!remoteUrl) throw new Error('No remote named origin. Add one with git remote add origin https://github.com/owner/repository.git.');
       const {owner, repo} = this._parseGitHubRemote(remoteUrl);
-      const github = window.GitHubService;
-      if (typeof github?.getRemoteHead !== 'function' || typeof github?.getRemoteCommitState !== 'function' || typeof github?.readBlob !== 'function') throw new Error('GitHub remote fetch support has not loaded.');
-      const remote = await github.getRemoteHead(owner, repo, branch);
+      const httpRemoteUrl = 'https://github.com/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo) + '.git';
+      const http = await this._createGitHttpClient(httpRemoteUrl);
+
+      // isomorphic-git maps fetched branch refs through remote.<name>.fetch.
+      // Older workspaces created by the Editor may not have that config yet.
+      const fetchRefspec = await this._readConfig(repository, 'remote.origin.fetch');
+      if (!fetchRefspec) {
+        await this.git.setConfig({
+          fs:this.fs,
+          dir:repository.dir,
+          path:'remote.origin.fetch',
+          value:'+refs/heads/*:refs/remotes/origin/*'
+        });
+      }
+
       const ref = 'refs/remotes/origin/' + branch;
       const previousHead = String(await this._readConfig(repository, 'remote.origin.lastFetch') || '');
       const lastPush = String(await this._readConfig(repository, 'remote.origin.lastPush') || '');
-      if (!remote.commitSha) {
-        try { await this.git.deleteRef({fs:this.fs, dir:repository.dir, ref}); } catch (_) {}
+
+      const fetched = await this.git.fetch({
+        fs:this.fs,
+        http,
+        dir:repository.dir,
+        url:httpRemoteUrl,
+        remote:remoteName,
+        ref:branch,
+        remoteRef:'refs/heads/' + branch,
+        singleBranch:true,
+        depth:maxCommits,
+        tags:false
+      });
+
+      const sha = String(fetched.fetchHead || '');
+      if (!sha) {
+        try { await this.git.deleteRef({fs:this.fs, dir:repository.dir, ref}); }
+        catch (error) { if (error?.name !== 'NotFoundError' && error?.code !== 'ENOENT') throw error; }
         await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetch', value:''});
         await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetchComplete', value:''});
         await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetchShallow', value:'false'});
@@ -732,99 +770,33 @@
         await this.adapter.flush();
         return {output:'origin/' + branch + ' is empty or does not exist.', value:{branch, commitSha:null, changed:!!previousHead, empty:true, downloadedObjects:false}};
       }
+      if (!/^[0-9a-f]{40}$/i.test(sha)) throw new Error('The Git transport returned an invalid commit object ID.');
 
-      const sha = String(remote.commitSha);
+      // Explicitly maintain the tracking ref expected by the Editor's merge
+      // and pull commands, even when an older repository had a custom refspec.
+      await this.git.writeRef({fs:this.fs, dir:repository.dir, ref, value:sha, force:true});
+
       const shallowPath = repository.root.replace(/\/+$/, '') + '/.git/shallow';
       let shallowText = '';
       try { shallowText = await this.fs.promises.readFile(shallowPath, {encoding:'utf8'}); }
       catch (error) { if (error?.code !== 'ENOENT') throw error; }
       const shallow = new Set(String(shallowText || '').split(/\r?\n/).filter(Boolean));
-      const queue = [{oid:sha, searchBoundary:shallow.size > 0}];
-      const processed = new Map();
-      const parentSources = new Map();
-      let downloadedCommits = 0;
-      let downloadedBlobs = 0;
-      let downloadedTrees = 0;
-      let stoppedAtDepth = false;
 
-      while (queue.length) {
-        const item = queue.shift();
-        const oid = item.oid;
-        const wasProcessed = processed.get(oid);
-        if (wasProcessed === true || (wasProcessed === false && !item.searchBoundary)) continue;
-        let commit = null;
-        try {
-          const local = await this.git.readCommit({fs:this.fs, dir:repository.dir, oid});
-          await this.git.readTree({fs:this.fs, dir:repository.dir, oid:local.commit.tree});
-          commit = local.commit;
-        } catch (_) {}
-        const wasShallow = shallow.has(oid);
-        const traceExistingHistory = !!item.searchBoundary && !wasShallow;
-        if (!commit) {
-          if (downloadedCommits >= maxCommits) {
-            stoppedAtDepth = true;
-            queue.unshift(item);
-            break;
-          }
-          const result = await this._fetchRemoteCommitObjects(repository, owner, repo, oid, github);
-          commit = result.commit;
-          if (result.downloaded) downloadedCommits++;
-          downloadedBlobs += result.blobs;
-          downloadedTrees += result.trees;
-        } else if (!wasShallow && !item.searchBoundary) {
-          processed.set(oid, false);
-          continue;
-        }
-        processed.set(oid, traceExistingHistory);
-        shallow.delete(oid);
-        for (const parent of commit.parent || []) {
-          const parentSha = String(parent || '');
-          if (!parentSha) continue;
-          if (!parentSources.has(parentSha)) parentSources.set(parentSha, new Set());
-          parentSources.get(parentSha).add(oid);
-          queue.push({oid:parentSha, searchBoundary:traceExistingHistory});
-        }
-      }
-
-      if (stoppedAtDepth) {
-        for (const item of queue) {
-          const oid = item.oid;
-          if (processed.get(oid) === true || (processed.get(oid) === false && !item.searchBoundary)) continue;
-          const sources = parentSources.get(oid) || [];
-          let present = false;
-          try {
-            const local = await this.git.readCommit({fs:this.fs, dir:repository.dir, oid});
-            await this.git.readTree({fs:this.fs, dir:repository.dir, oid:local.commit.tree});
-            present = true;
-          } catch (_) {}
-          if (!present) for (const source of sources) shallow.add(source);
-        }
-      }
-
-      if (shallow.size) await this.fs.promises.writeFile(shallowPath, Array.from(shallow).sort().join('\n') + '\n');
-      else {
-        try { await this.fs.promises.unlink(shallowPath); }
-        catch (error) { if (error?.code !== 'ENOENT') throw error; }
-      }
-
-      await this.git.writeRef({fs:this.fs, dir:repository.dir, ref, value:sha, force:true});
       await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetch', value:sha});
       await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetchComplete', value:sha});
-      await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetchShallow', value:stoppedAtDepth ? 'true' : 'false'});
+      await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetchShallow', value:shallow.size ? 'true' : 'false'});
       await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetchBranch', value:branch});
       await this.git.setConfig({fs:this.fs, dir:repository.dir, path:'remote.origin.lastFetchAt', value:new Date().toISOString()});
       await this.adapter.flush();
 
       const changed = !!previousHead && previousHead !== sha;
       const differsFromLastPush = !!lastPush && lastPush !== sha;
-      const boundaryCount = shallow.size;
-      const summary = downloadedCommits
-        ? ' Downloaded ' + downloadedCommits + ' commit(s), ' + downloadedBlobs + ' blob(s), and ' + downloadedTrees + ' tree(s).'
-        : ' All required commit objects were already present locally.';
-      const depthMessage = stoppedAtDepth ? ' History remains shallow; run git fetch --deepen=' + maxCommits + ' to retrieve more.' : boundaryCount ? ' Some unrelated shallow history remains.' : ' The fetched history is complete.';
+      const depthMessage = shallow.size
+        ? ' The fetched history is shallow; increase the fetch depth to retrieve older commits.'
+        : ' The fetched history is complete.';
       return {
-        output:'Fetched origin/' + branch + ' at ' + sha.slice(0, 7) + (differsFromLastPush ? ' (different from the last pushed commit).' : '.') + summary + depthMessage + ' The working tree was not changed.',
-        value:{branch, commitSha:sha, changed, differsFromLastPush, downloadedObjects:downloadedCommits > 0, commits:downloadedCommits, blobs:downloadedBlobs, trees:downloadedTrees, shallow:stoppedAtDepth || boundaryCount > 0}
+        output:'Fetched origin/' + branch + ' at ' + sha.slice(0, 7) + (differsFromLastPush ? ' (different from the last pushed commit).' : '.') + ' Downloaded the original Git objects through smart HTTP.' + depthMessage + ' The working tree was not changed.',
+        value:{branch, commitSha:sha, changed, differsFromLastPush, downloadedObjects:true, shallow:shallow.size > 0, commits:null, blobs:null, trees:null}
       };
     }
 
