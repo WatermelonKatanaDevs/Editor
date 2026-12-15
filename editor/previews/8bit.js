@@ -141,6 +141,11 @@
         }
         if (previousProjectText !== null) {
           try { ctx.writeText(previousProjectText, sidecarPath); } catch (_) {}
+        } else if (ctx.exists(sidecarPath)) {
+          try {
+            ctx.state.fs.deleteFileSync(sidecarPath);
+            ctx.markDirty(sidecarPath);
+          } catch (_) {}
         }
         throw error;
       }
