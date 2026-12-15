@@ -568,7 +568,8 @@ export class MusicMaker {
       return false;
     }
 
-    const activeWaveform=waveformFilter??this.state.waveform;
+    const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
+    const activeWaveform=effectiveWaveformFilter??this.state.waveform;
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
@@ -590,10 +591,10 @@ export class MusicMaker {
           let componentOnly=false;
           let componentWaveform=null;
 
-          if (waveformFilter!==null) {
-            if (!this.isWaveformNote(value,waveformFilter)) continue;
+          if (effectiveWaveformFilter!==null) {
+            if (!this.isWaveformNote(value,effectiveWaveformFilter)) continue;
             componentOnly=true;
-            componentWaveform=waveformFilter;
+            componentWaveform=effectiveWaveformFilter;
             movingValue=this.extractWaveformNote(value,componentWaveform);
             nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
           } else if (activeWaveform<=4 && this.isWaveformNote(value,activeWaveform)) {
@@ -668,7 +669,7 @@ export class MusicMaker {
     }
 
     const scopeLabel=wholeSong
-      ? waveformFilter!==null?"the selected instrument throughout the song":"the entire song"
+      ? effectiveWaveformFilter!==null?"the selected instrument throughout the song":"the entire song"
       : "the selection";
     this.setSpriteMessage(
       "sample",
