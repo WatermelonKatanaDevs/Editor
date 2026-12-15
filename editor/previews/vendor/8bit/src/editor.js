@@ -594,6 +594,130 @@ export class MusicMaker {
     );
   }
 
+  reverseSelection({wholeSong=false,waveformFilter=null}={}) {
+    const selectionBounds=wholeSong?null:this.getSelectionBounds();
+    if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
+      this.state.playingMode || this.state.erasing) return false;
+
+    const effectiveWaveformFilter=wholeSong
+      ? waveformFilter
+      : this.state.selection.waveformFilter??null;
+    const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
+    const pageCount=targetPages.length;
+    const totalColumns=wholeSong?pageCount*GRID_COLUMNS:GRID_COLUMNS;
+    const top=wholeSong?0:Math.max(0,selectionBounds.top);
+    const bottom=wholeSong?GRID_ROWS-1:Math.min(GRID_ROWS-1,selectionBounds.bottom);
+    const left=wholeSong?0:Math.max(0,selectionBounds.left);
+    const right=wholeSong?totalColumns-1:Math.min(GRID_COLUMNS-1,selectionBounds.right);
+    const nextPages=targetPages.map(page=>[...page]);
+    let changed=false;
+    let conflictRows=0;
+
+    const getCell=(pageIndex,row,column)=>targetPages[pageIndex][row*GRID_COLUMNS+column]??0;
+    const setNextCell=(pageIndex,row,column,value)=>{
+      nextPages[pageIndex][row*GRID_COLUMNS+column]=value;
+    };
+
+    for (let row=top;row<=bottom;row+=1) {
+      if (effectiveWaveformFilter===null) {
+        // Whole-note reversal is a direct time-axis reflection, including percussion.
+        for (let offset=0;offset<Math.ceil((right-left+1)/2);offset+=1) {
+          const firstColumn=left+offset;
+          const secondColumn=right-offset;
+          if (firstColumn>=secondColumn) break;
+
+          const firstPageIndex=Math.floor(firstColumn/GRID_COLUMNS);
+          const firstPageColumn=firstColumn%GRID_COLUMNS;
+          const secondPageIndex=Math.floor(secondColumn/GRID_COLUMNS);
+          const secondPageColumn=secondColumn%GRID_COLUMNS;
+          const firstValue=getCell(firstPageIndex,row,firstPageColumn);
+          const secondValue=getCell(secondPageIndex,row,secondPageColumn);
+          setNextCell(firstPageIndex,row,firstPageColumn,secondValue);
+          setNextCell(secondPageIndex,row,secondPageColumn,firstValue);
+        }
+        continue;
+      }
+
+      const rowMoves=[];
+      for (let column=left;column<=right;column+=1) {
+        const pageIndex=Math.floor(column/GRID_COLUMNS);
+        const pageColumn=column%GRID_COLUMNS;
+        const value=getCell(pageIndex,row,pageColumn);
+        const movingValue=this.extractWaveformNote(value,effectiveWaveformFilter);
+        if (!movingValue) continue;
+        rowMoves.push({column,pageIndex,pageColumn,value:movingValue});
+        setNextCell(
+          pageIndex,
+          row,
+          pageColumn,
+          this.removeWaveformFromNote(value,effectiveWaveformFilter)
+        );
+      }
+
+      let rowConflict=false;
+      for (const note of rowMoves) {
+        const destinationColumn=left+(right-note.column);
+        const destinationPageIndex=Math.floor(destinationColumn/GRID_COLUMNS);
+        const destinationPageColumn=destinationColumn%GRID_COLUMNS;
+        const destinationValue=nextPages[destinationPageIndex][row*GRID_COLUMNS+destinationPageColumn];
+        const destinationBaseIndex=this.getNoteFlags(destinationValue).slice(0,3).indexOf(true);
+        const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
+
+        if (sourceBaseIndex>=0 && destinationBaseIndex>=0 &&
+          sourceBaseIndex!==destinationBaseIndex) {
+          rowConflict=true;
+          break;
+        }
+
+        const mergedValue=this.mergeNoteValues(
+          destinationValue,
+          note.value,
+          effectiveWaveformFilter
+        );
+        if (mergedValue===destinationValue && destinationBaseIndex>=0 &&
+          sourceBaseIndex!==destinationBaseIndex) {
+          rowConflict=true;
+          break;
+        }
+        nextPages[destinationPageIndex][row*GRID_COLUMNS+destinationPageColumn]=mergedValue;
+      }
+
+      if (rowConflict) {
+        for (let column=left;column<=right;column+=1) {
+          const pageIndex=Math.floor(column/GRID_COLUMNS);
+          const pageColumn=column%GRID_COLUMNS;
+          setNextCell(pageIndex,row,pageColumn,getCell(pageIndex,row,pageColumn));
+        }
+        conflictRows+=1;
+      }
+    }
+
+    for (let pageIndex=0;pageIndex<targetPages.length;pageIndex+=1) {
+      if (nextPages[pageIndex].some((value,index)=>value!==targetPages[pageIndex][index])) {
+        changed=true;
+        break;
+      }
+    }
+
+    if (changed) {
+      this.beginHistoryTransaction();
+      for (let pageIndex=0;pageIndex<targetPages.length;pageIndex+=1) {
+        const page=targetPages[pageIndex];
+        const nextPage=nextPages[pageIndex];
+        for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      }
+      this.commitHistoryTransaction();
+    }
+
+    const scopeLabel=wholeSong?"the entire song":"the selection";
+    const statusMessage=conflictRows
+      ? `Reversed ${scopeLabel}; left ${conflictRows} row(s) unchanged to avoid combining incompatible instruments.`
+      : `Reversed ${scopeLabel}.`;
+    this.setSpriteMessage("sample",statusMessage,3500);
+    this.render();
+    return changed;
+  }
+
   invertSelection({wholeSong=false,waveformFilter=null}={}) {
     const selectionBounds=wholeSong?null:this.getSelectionBounds();
     if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
@@ -1939,7 +2063,7 @@ export class MusicMaker {
 
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
-    if ((key==="h" || ((key==="t" || key==="y") && !event.ctrlKey && !event.metaKey)) && !this.state.helpOpen) event.preventDefault();
+    if ((key==="h" || ((key==="t" || key==="y" || key==="r") && !event.ctrlKey && !event.metaKey)) && !this.state.helpOpen) event.preventDefault();
     if (key==="space") event.preventDefault();
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
       event.preventDefault();
@@ -2034,6 +2158,11 @@ export class MusicMaker {
       });
     } else if (key==="y" && !hasModifier) {
       this.invertSelection({
+        wholeSong:!event.shiftKey,
+        waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
+      });
+    } else if (key==="r" && !hasModifier) {
+      this.reverseSelection({
         wholeSong:!event.shiftKey,
         waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
       });
