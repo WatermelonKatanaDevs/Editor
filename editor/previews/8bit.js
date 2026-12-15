@@ -1,5 +1,6 @@
 (function () {
   const CHANNEL='watermelonkatana-8bit-preview';
+  const DRAFT_STORAGE_KEY_PREFIX='watermelonkatana:8bit-preview:draft:v2:';
   const VENDOR_URL='editor/previews/vendor/8bit/index.html';
   function fileName(file){return String(file?.name||String(file?.path||'audio.wav').split('/').pop()||'audio.wav');}
   function toBytes(value){
@@ -13,6 +14,10 @@
   }
   function hasAudioData(parsed){return(parsed?.chunks||[]).some(chunk=>chunk.id==='data'&&chunk.data?.length>0);}
   async function create(ctx){
+    const tabId=String(ctx.tab?.id??ctx.file?.id??'').trim();
+    if(!tabId)throw new Error('The Editor did not provide a stable tab ID for this 8-Bit session.');
+    const draftStorageKey=DRAFT_STORAGE_KEY_PREFIX+encodeURIComponent(tabId);
+    ctx.onTabDispose?.(()=>{try{window.localStorage.removeItem(draftStorageKey);}catch(error){console.error('Could not clear the disposed 8-Bit tab draft:',error);}});
     const sidecarPath=ctx.file.path+'.8bmm';
     const initialWavBytes=toBytes(ctx.readBinary());
     let parsedWav={chunks:[]},sourceTags=null;
@@ -67,7 +72,7 @@
     function onMessage(event){
       if(disposed||event.source!==iframe.contentWindow||event.origin!==appOrigin)return;
       const message=event.data;if(!message||message.channel!==CHANNEL)return;
-      if(message.type==='ready'){if(ready)return;ready=true;setStatus('Loading '+fileName(ctx.file)+'…');send({type:'load',fileName:fileName(ctx.file),fileKey:String(ctx.file.path||fileName(ctx.file)),hasProject,song:projectData});return;}
+      if(message.type==='ready'){if(ready)return;ready=true;setStatus('Loading '+fileName(ctx.file)+'…');send({type:'load',fileName:fileName(ctx.file),fileKey:String(ctx.file.path||fileName(ctx.file)),tabId,hasProject,song:projectData});return;}
       if(message.type==='loaded'){
         if(message.error){loaded=false;setStatus('Could not load the paired 8-Bit project: '+message.error,true);return;}
         loaded=true;setStatus(hasProject?'Loaded saved 8-Bit project.':'Ready · '+fileName(ctx.file));return;
@@ -75,7 +80,7 @@
       if(message.type==='save'){setStatus('Saving WAV audio…');void saveProject(message).catch(error=>{setStatus(error?.message||'Could not save the 8-Bit project.',true);console.error('8-Bit preview could not save the WAV file:',error);reply(false,error?.message||'Could not save the 8-Bit project.');});}
     }
     function onFrameError(){setStatus('The vendored 8-Bit editor could not be loaded.',true);}
-    function cleanup(){if(disposed)return;try{iframe.contentWindow?.WatermelonKatana8BitPreview?.stop?.();}catch(error){console.error('Could not stop the 8-Bit preview cleanly:',error);}disposed=true;window.removeEventListener('message',onMessage);iframe.removeEventListener('error',onFrameError);iframe.remove();shell.remove();}
+    function cleanup(options={}){if(disposed)return;const preserveDraft=options?.preserveState===true;try{iframe.contentWindow?.WatermelonKatana8BitPreview?.stop?.({preserveDraft});}catch(error){console.error('Could not stop the 8-Bit preview cleanly:',error);}disposed=true;window.removeEventListener('message',onMessage);iframe.removeEventListener('error',onFrameError);iframe.remove();shell.remove();}
     window.addEventListener('message',onMessage);iframe.addEventListener('error',onFrameError);iframe.src=appUrl;ctx.addCleanup(cleanup);
   }
   const providers=window.EditorPreviewProviders=window.EditorPreviewProviders||[];
