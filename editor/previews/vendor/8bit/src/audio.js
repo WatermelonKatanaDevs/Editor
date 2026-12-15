@@ -17,9 +17,11 @@ export class AudioEngine {
     this.soundBuffers = new Map();
     this.soundSources = new Set();
     this.preloadFailures = [];
+    this.disposed = false;
   }
 
   startFromGesture() {
+    if (this.disposed) return null;
     if (!this.audioContext && this.audioContextClass) {
       this.audioContext = new this.audioContextClass();
     }
@@ -30,10 +32,12 @@ export class AudioEngine {
   }
 
   async loadSoundBuffer(file) {
+    if (this.disposed) return null;
     if (!this.audioContext && this.audioContextClass) {
       this.audioContext = new this.audioContextClass();
     }
-    if (!this.audioContext) return null;
+    const audioContext=this.audioContext;
+    if (!audioContext) return null;
 
     let cached = this.soundBuffers.get(file);
     if (!cached) {
@@ -43,13 +47,15 @@ export class AudioEngine {
           throw new Error(`Could not load sound "${file}" (HTTP ${response.status}).`);
         }
         const encodedAudio = await response.arrayBuffer();
-        return this.audioContext.decodeAudioData(encodedAudio);
+        if (this.disposed || this.audioContext!==audioContext) return null;
+        return audioContext.decodeAudioData(encodedAudio);
       })();
       this.soundBuffers.set(file,cached);
     }
 
     try {
       const buffer = await cached;
+      if (!buffer || this.disposed || this.audioContext!==audioContext) return null;
       this.soundBuffers.set(file,buffer);
       return buffer;
     } catch (error) {
@@ -59,7 +65,7 @@ export class AudioEngine {
   }
 
   async preloadSounds() {
-    if (!this.audioContextClass) return {loaded:0,failed:0};
+    if (this.disposed || !this.audioContextClass) return {loaded:0,failed:0};
     if (!this.audioContext) this.audioContext = new this.audioContextClass();
     const queue = [...new Set(AUDIO_FILES)];
     const failures = [];
@@ -83,11 +89,11 @@ export class AudioEngine {
   }
 
   async playSound(file, volume = 0.5) {
-    if (!file || !this.audioContextClass) return;
+    if (!file || !this.audioContextClass || this.disposed) return;
     try {
       this.startFromGesture();
       const buffer = await this.loadSoundBuffer(file);
-      if (!buffer) return;
+      if (!buffer || this.disposed || !this.audioContext) return;
 
       const source = this.audioContext.createBufferSource();
       const gain = this.audioContext.createGain();
@@ -343,6 +349,8 @@ export class AudioEngine {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.stopAll();
     const audioContext=this.audioContext;
     this.audioContext=null;
