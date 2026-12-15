@@ -19,6 +19,7 @@
       async create(ctx) {
         const iframe = document.createElement('iframe');
         iframe.className = 'editor-html-preview';
+        iframe.tabIndex = 0;
         iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-modals');
         iframe.srcdoc = ctx.readText();
         ctx.host.appendChild(iframe);
@@ -27,6 +28,12 @@
           try {
             const doc = iframe.contentDocument;
             if (!doc) return;
+
+            // Focus before project pointerdown handlers can cancel the default focus action.
+            doc.addEventListener('pointerdown', () => {
+              try { iframe.contentWindow?.focus(); } catch (_) {}
+            }, true);
+
             for (const el of doc.querySelectorAll('[src],[href]')) {
               const attr = el.hasAttribute('src') ? 'src' : 'href';
               const path = internalPath(ctx, el.getAttribute(attr));
