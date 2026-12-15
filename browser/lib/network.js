@@ -71,23 +71,6 @@ function isFileNetworkRequest(request) {
   catch (_) { return false; }
 }
 
-function getRequestEndpoints(endpoints, request) {
-  if (isFileNetworkRequest(request)) {
-    return endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint);
-  }
-
-  // The workspace FileEndpoint only understands file:// URLs. Do not let it
-  // intercept HTTPS or emulated loopback requests before their real handlers.
-  const nonFileEndpoints = endpoints.filter(endpoint => endpoint && !endpoint.__editorFileEndpoint);
-  if (isEmulatedLoopbackRequest(request)) {
-    return nonFileEndpoints.filter(endpoint =>
-      !endpoint.__browserDefaultFallback &&
-      !endpoint.__browserProxyEndpoint
-    );
-  }
-  return nonFileEndpoints;
-}
-
 function createSocketAbortError(signal) {
   const reason = signal && signal.reason;
   if (reason instanceof Error) return reason;
@@ -318,7 +301,17 @@ class Network extends EventHandler {
     };
     this.dispatchEvent('requeststart', request, type);
 
-    const endpointList = getRequestEndpoints(this.endpoints, request);
+    // Loopback URLs in an emulated page are virtual. Only local endpoints
+    // that explicitly implement a synchronous handler may satisfy them.
+    const endpointList = isFileNetworkRequest(request)
+      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
+      : isEmulatedLoopbackRequest(request)
+        ? this.endpoints.filter(endpoint =>
+            endpoint &&
+            !endpoint.__browserDefaultFallback &&
+            !endpoint.__browserProxyEndpoint
+          )
+        : this.endpoints;
     const acceptResponse = typeof filter === 'function' ? filter : (response => response.ok);
     let responseError = null;
     let lastResponse = null;
@@ -333,11 +326,17 @@ class Network extends EventHandler {
         if (!response) continue;
         endpoint.dispatchEvent('returnresponse', response, request, type);
 
+        // Default-error endpoints provide a last-resort response. Retain their
+        // response, but let later endpoints try before accepting it, even when
+        // the caller's filter would otherwise accept an HTTP error.
+        if (endpoint.defaultError) {
+          responseError = response;
+          continue;
+        }
         if (acceptResponse(response)) {
           selectedResponse = response;
           break;
         }
-        if (endpoint.defaultError) responseError = response;
         lastResponse = response;
       } catch (error) {
         console.log('[networkRequestSync] Endpoint error:', endpoint.constructor?.name || 'Endpoint', error && error.message || error);
@@ -364,9 +363,17 @@ class Network extends EventHandler {
     request.__original_url = request.url;
     request.request_type = type;
     this.dispatchEvent('requeststart',request,type);
-    // Loopback URLs are virtual, while file:// URLs belong exclusively to the
-    // workspace file endpoint. getRequestEndpoints keeps those routes isolated.
-    const endpointList = getRequestEndpoints(this.endpoints, request);
+    // localhost is the emulated page origin, not a real server that the
+    // browser should contact. Only in-process virtual endpoints may handle it.
+    const endpointList = isFileNetworkRequest(request)
+      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
+      : isEmulatedLoopbackRequest(request)
+        ? this.endpoints.filter(endpoint =>
+            endpoint &&
+            !endpoint.__browserDefaultFallback &&
+            !endpoint.__browserProxyEndpoint
+          )
+        : this.endpoints;
     const response = await this.searchEndpoints(async function(endp) {
       endp.dispatchEvent('handlerequest',request,type);
       var response = await endp.handleRequest(request.clone(), type);
@@ -498,6 +505,13 @@ class Network extends EventHandler {
       try {
         var response = await callback.call(this, endp);
         if (!response) continue;
+        // Default-error endpoints provide a last-resort response. Keep their
+        // response, but do not let them short-circuit the endpoint chain, even
+        // when the caller's response filter would otherwise accept an HTTP error.
+        if (endp.defaultError) {
+          responseError = response;
+          continue;
+        }
         // A later successful endpoint always wins over an earlier HTML error
         // page. Keep only the first eligible fallback while continuing the
         // chain so endpoint priority remains deterministic.
@@ -505,7 +519,6 @@ class Network extends EventHandler {
         if (!firstFallbackResponse && fallbackFilter && fallbackFilter(response)) {
           firstFallbackResponse = response;
         }
-        if (endp.defaultError) responseError = response;
         lastResponse = response;
       } catch (e) {
         console.log('[networkRequest] Endpoint error:', e && e.message || e);
