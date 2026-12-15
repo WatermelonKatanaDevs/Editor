@@ -1793,7 +1793,8 @@ window.__editorInitPromise = (async function () {
     const retentionMs = options.retain === false ? 0 : getClosedTabRetentionMs();
     const mediaState = pauseTabMedia(t);
     const entry = options.retain === false ? null : rememberClosedWorkbenchTab(t, g, mediaState, retentionMs);
-    if (!entry) disposeWorkbenchTab(t);
+    if (entry) state.previews?.disposeOnTabClose?.(t, {preserveState:true});
+    else disposeWorkbenchTab(t);
     const wb = g.ownerWorkbench || state.workbench;
     wb.removeTab(g, t.id);
     emitEditorEvent('tabClose', {
