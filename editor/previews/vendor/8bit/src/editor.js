@@ -68,7 +68,9 @@ export class MusicMaker {
       mouseDown:false,
       pointerDown:false,
       keysDown:new Set(),
-      hoveredName:null
+      hoveredName:null,
+      selection:null,
+      selectionDragging:false
     };
     this.hostMode = window.parent !== window;
     this.localStorageKey = this.hostMode ? null : LOCAL_STORAGE_KEY;
@@ -83,6 +85,7 @@ export class MusicMaker {
     this.mouseY = -10000;
     this.lastPreviewRow = null;
     this.lastErasedIndex = -1;
+    this.selectionClipboard = null;
     this.playbackToken = 0;
     this.animationFrame = 0;
     this.running = false;
@@ -298,6 +301,7 @@ export class MusicMaker {
       this.playbackToken+=1;
     }
     this.state.pages=snapshot.pages.map(page=>[...page]);
+    this.clearSelection();
     this.state.currentPageIndex=Math.min(snapshot.currentPageIndex,this.state.pages.length-1);
     this.state.name=snapshot.name;
     this.state.bpm=snapshot.bpm;
@@ -400,6 +404,202 @@ export class MusicMaker {
       x:GRID_LEFT+column*GRID_CELL_SIZE,
       y:GRID_TOP-row*GRID_CELL_SIZE
     };
+  }
+
+  getSelectionBounds() {
+    const selection=this.state.selection;
+    if (!selection) return null;
+    return {
+      top:Math.min(selection.startRow,selection.endRow),
+      left:Math.min(selection.startColumn,selection.endColumn),
+      bottom:Math.max(selection.startRow,selection.endRow),
+      right:Math.max(selection.startColumn,selection.endColumn)
+    };
+  }
+
+  clearSelection() {
+    this.state.selection=null;
+    this.state.selectionDragging=false;
+  }
+
+  startSelection(cell) {
+    if (this.state.playingMode || !cell) return;
+    this.commitHistoryTransaction();
+    this.state.selection={
+      startRow:cell.row,
+      startColumn:cell.column,
+      endRow:cell.row,
+      endColumn:cell.column
+    };
+    this.state.selectionDragging=true;
+    this.lastPreviewRow=null;
+  }
+
+  updateSelection(cell) {
+    if (!this.state.selectionDragging || !this.state.selection || !cell) return;
+    this.state.selection.endRow=cell.row;
+    this.state.selection.endColumn=cell.column;
+  }
+
+  selectAll() {
+    if (this.state.helpOpen || this.state.playingMode) return;
+    this.state.selection={
+      startRow:0,
+      startColumn:0,
+      endRow:GRID_ROWS-1,
+      endColumn:GRID_COLUMNS-1
+    };
+    this.state.selectionDragging=false;
+    this.render();
+  }
+
+  copySelection() {
+    const bounds=this.getSelectionBounds();
+    if (!bounds) return false;
+    const rows=bounds.bottom-bounds.top+1;
+    const columns=bounds.right-bounds.left+1;
+    const page=this.getCurrentPage();
+    const values=Array.from({length:rows},(_,rowOffset)=>
+      Array.from({length:columns},(_,columnOffset)=>{
+        const row=bounds.top+rowOffset;
+        const column=bounds.left+columnOffset;
+        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) return 0;
+        return page[row*GRID_COLUMNS+column]??0;
+      })
+    );
+    this.selectionClipboard={rows,columns,values};
+    return true;
+  }
+
+  cutSelection() {
+    if (!this.copySelection()) return false;
+    this.deleteSelection();
+    return true;
+  }
+
+  deleteSelection() {
+    const bounds=this.getSelectionBounds();
+    if (!bounds || this.state.playingMode) return false;
+    const page=this.getCurrentPage();
+    const cellsToClear=[];
+    for (let row=Math.max(0,bounds.top);row<=Math.min(GRID_ROWS-1,bounds.bottom);row+=1) {
+      for (let column=Math.max(0,bounds.left);column<=Math.min(GRID_COLUMNS-1,bounds.right);column+=1) {
+        const index=row*GRID_COLUMNS+column;
+        if (page[index]!==0) cellsToClear.push(index);
+      }
+    }
+    if (cellsToClear.length) {
+      this.beginHistoryTransaction();
+      for (const index of cellsToClear) page[index]=0;
+      this.commitHistoryTransaction();
+    }
+    this.render();
+    return true;
+  }
+
+  pasteSelection() {
+    const clipboard=this.selectionClipboard;
+    const cell=this.getGridCell();
+    if (!clipboard || !cell || this.state.playingMode || this.state.erasing) return false;
+    const page=this.getCurrentPage();
+    const nextPage=[...page];
+    for (let rowOffset=0;rowOffset<clipboard.rows;rowOffset+=1) {
+      for (let columnOffset=0;columnOffset<clipboard.columns;columnOffset+=1) {
+        const row=cell.row+rowOffset;
+        const column=cell.column+columnOffset;
+        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
+        nextPage[row*GRID_COLUMNS+column]=clipboard.values[rowOffset][columnOffset];
+      }
+    }
+    if (nextPage.some((value,index)=>value!==page[index])) {
+      this.beginHistoryTransaction();
+      for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      this.commitHistoryTransaction();
+    }
+    this.state.selection={
+      startRow:cell.row,
+      startColumn:cell.column,
+      endRow:cell.row+clipboard.rows-1,
+      endColumn:cell.column+clipboard.columns-1
+    };
+    this.state.selectionDragging=false;
+    this.render();
+    return true;
+  }
+
+  moveSelection(rowOffset,columnOffset) {
+    const bounds=this.getSelectionBounds();
+    if (!bounds || this.state.playingMode || this.state.erasing) return false;
+    const rows=bounds.bottom-bounds.top+1;
+    const columns=bounds.right-bounds.left+1;
+    const page=this.getCurrentPage();
+    const selectedValues=Array.from({length:rows},(_,rowOffsetInSelection)=>
+      Array.from({length:columns},(_,columnOffsetInSelection)=>{
+        const row=bounds.top+rowOffsetInSelection;
+        const column=bounds.left+columnOffsetInSelection;
+        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) return 0;
+        return page[row*GRID_COLUMNS+column]??0;
+      })
+    );
+    const nextPage=[...page];
+    for (let row=bounds.top;row<=bounds.bottom;row+=1) {
+      for (let column=bounds.left;column<=bounds.right;column+=1) {
+        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
+        nextPage[row*GRID_COLUMNS+column]=0;
+      }
+    }
+    const nextTop=bounds.top+rowOffset;
+    const nextLeft=bounds.left+columnOffset;
+    for (let rowOffsetInSelection=0;rowOffsetInSelection<rows;rowOffsetInSelection+=1) {
+      for (let columnOffsetInSelection=0;columnOffsetInSelection<columns;columnOffsetInSelection+=1) {
+        const row=nextTop+rowOffsetInSelection;
+        const column=nextLeft+columnOffsetInSelection;
+        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
+        nextPage[row*GRID_COLUMNS+column]=selectedValues[rowOffsetInSelection][columnOffsetInSelection];
+      }
+    }
+    if (nextPage.some((value,index)=>value!==page[index])) {
+      this.beginHistoryTransaction();
+      for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      this.commitHistoryTransaction();
+    }
+    const clippedTop=Math.max(0,nextTop);
+    const clippedLeft=Math.max(0,nextLeft);
+    const clippedBottom=Math.min(GRID_ROWS-1,nextTop+rows-1);
+    const clippedRight=Math.min(GRID_COLUMNS-1,nextLeft+columns-1);
+    this.state.selection=clippedTop<=clippedBottom && clippedLeft<=clippedRight
+      ? {
+          startRow:clippedTop,
+          startColumn:clippedLeft,
+          endRow:clippedBottom,
+          endColumn:clippedRight
+        }
+      : null;
+    this.render();
+    return true;
+  }
+
+  drawSelectionOverlay() {
+    const bounds=this.getSelectionBounds();
+    if (!bounds) return;
+    const top=Math.max(0,bounds.top);
+    const left=Math.max(0,bounds.left);
+    const bottom=Math.min(GRID_ROWS-1,bounds.bottom);
+    const right=Math.min(GRID_COLUMNS-1,bounds.right);
+    if (top>bottom || left>right) return;
+    const tileSize=GRID_CELL_SIZE*STAGE_SCALE;
+    const x=(GRID_LEFT+left*GRID_CELL_SIZE+240)*STAGE_SCALE-tileSize/2;
+    const y=(180-(GRID_TOP-top*GRID_CELL_SIZE))*STAGE_SCALE-tileSize/2;
+    const width=(right-left+1)*tileSize;
+    const height=(bottom-top+1)*tileSize;
+    const context=this.context;
+    context.save();
+    context.fillStyle="rgba(35,125,255,0.28)";
+    context.strokeStyle="rgba(120,190,255,0.95)";
+    context.lineWidth=2;
+    context.fillRect(x,y,width,height);
+    context.strokeRect(x+1,y+1,Math.max(0,width-2),Math.max(0,height-2));
+    context.restore();
   }
 
   getImagePixels(image) {
@@ -722,6 +922,7 @@ export class MusicMaker {
     context.fillRect(0,0,STAGE_WIDTH,STAGE_HEIGHT);
     if (background) context.drawImage(background,0,0,STAGE_WIDTH,STAGE_HEIGHT);
     this.drawNotes();
+    this.drawSelectionOverlay();
 
     const ordered=[...this.sprites.values()]
       .filter(sprite=>sprite.name!=="note"&&!sprite.suppressed)
@@ -824,6 +1025,14 @@ export class MusicMaker {
       return;
     }
 
+    if (event.shiftKey && cell && !this.state.playingMode) {
+      this.startSelection(cell);
+      this.render();
+      return;
+    }
+
+    if (this.state.selection) this.clearSelection();
+
     if (isModifierClick &&
       (hit?.name==="addpage" || hit?.name==="prev" || hit?.name==="next")) {
       if (hit.name==="addpage") this.duplicateCurrentPage();
@@ -861,6 +1070,12 @@ export class MusicMaker {
     this.updateHover(point);
     const cell=this.getGridCell();
 
+    if (this.state.selectionDragging && this.state.pointerDown) {
+      if (cell) this.updateSelection(cell);
+      this.render();
+      return;
+    }
+
     if (this.state.erasing && !this.state.eraserActivationPending) {
       if (cell) {
         this.state.eraserHasEnteredGrid=true;
@@ -879,8 +1094,10 @@ export class MusicMaker {
 
   onPointerUp(event) {
     if (event) this.updateMouse(this.getStagePoint(event));
+    if (this.state.selectionDragging && event) this.updateSelection(this.getGridCell());
     this.state.mouseDown=false;
     this.state.pointerDown=false;
+    this.state.selectionDragging=false;
     this.finishEraserActivation();
     this.commitHistoryTransaction();
     this.lastErasedIndex=-1;
@@ -895,6 +1112,7 @@ export class MusicMaker {
     this.state.keysDown.clear();
     this.state.mouseDown=false;
     this.state.pointerDown=false;
+    this.state.selectionDragging=false;
     this.state.mouseErasing=false;
     this.state.keyboardErasing=false;
     this.state.eraserActivationPending=false;
@@ -939,6 +1157,50 @@ export class MusicMaker {
       else this.undo();
       return;
     }
+
+    const hasModifier=event.metaKey || event.ctrlKey;
+    if (!this.state.helpOpen && hasModifier && !event.repeat) {
+      if (key==="a") {
+        event.preventDefault();
+        this.selectAll();
+        return;
+      }
+      if (key==="c" && this.state.selection) {
+        event.preventDefault();
+        this.copySelection();
+        return;
+      }
+      if (key==="x" && this.state.selection) {
+        event.preventDefault();
+        this.cutSelection();
+        return;
+      }
+      if (key==="v" && this.selectionClipboard) {
+        event.preventDefault();
+        this.pasteSelection();
+        return;
+      }
+    }
+
+    if (!this.state.helpOpen && this.state.selection &&
+      (key==="delete" || key==="backspace")) {
+      event.preventDefault();
+      if (!event.repeat) this.deleteSelection();
+      return;
+    }
+
+    if (!this.state.helpOpen && this.state.selection &&
+      (key==="left arrow" || key==="right arrow" || key==="up arrow" || key==="down arrow")) {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (key==="left arrow") this.moveSelection(0,-1);
+        else if (key==="right arrow") this.moveSelection(0,1);
+        else if (key==="up arrow") this.moveSelection(-1,0);
+        else if (key==="down arrow") this.moveSelection(1,0);
+      }
+      return;
+    }
+
     if (this.state.keysDown.has(key) || event.repeat) return;
     this.state.keysDown.add(key);
     this.audio.startFromGesture();
@@ -1097,6 +1359,7 @@ export class MusicMaker {
 
   setPage(index) {
     if (!Number.isInteger(index) || index<0 || index>=this.state.pages.length) return;
+    if (this.state.currentPageIndex!==index) this.clearSelection();
     this.state.currentPageIndex=index;
     this.lastPreviewRow=null;
     this.saveLocalSong();
@@ -1134,6 +1397,7 @@ export class MusicMaker {
     this.beginHistoryTransaction();
     const insertIndex=this.state.currentPageIndex+1;
     this.state.pages.splice(insertIndex,0,[...this.getCurrentPage()]);
+    this.clearSelection();
     this.state.currentPageIndex=insertIndex;
     this.commitHistoryTransaction();
     this.render();
@@ -1147,6 +1411,7 @@ export class MusicMaker {
     if (targetIndex===currentIndex) return;
 
     this.beginHistoryTransaction();
+    this.clearSelection();
     [this.state.pages[currentIndex],this.state.pages[targetIndex]]=
       [this.state.pages[targetIndex],this.state.pages[currentIndex]];
     this.state.currentPageIndex=targetIndex;
@@ -1158,6 +1423,7 @@ export class MusicMaker {
     if (this.state.playingMode || this.state.erasing || this.state.pages.length<=1) return;
     this.beginHistoryTransaction();
     this.state.pages.splice(this.state.currentPageIndex,1);
+    this.clearSelection();
     this.state.currentPageIndex=Math.min(this.state.currentPageIndex,this.state.pages.length-1);
     this.commitHistoryTransaction();
     this.render();
@@ -1166,6 +1432,7 @@ export class MusicMaker {
   resetSong() {
     this.beginHistoryTransaction();
     this.state.pages=[createEmptyPage()];
+    this.clearSelection();
     this.state.currentPageIndex=0;
     this.state.name="Untitled";
     this.state.bpm=150;
@@ -1198,6 +1465,7 @@ export class MusicMaker {
     this.state.eraserActivationPending=false;
     this.state.eraserHasEnteredGrid=false;
     this.state.erasing=false;
+    this.clearSelection();
     this.restoreEraserSprite();
     if (mode==="song") this.state.currentPageIndex=0;
     this.state.playingMode=mode;
@@ -1362,6 +1630,7 @@ export class MusicMaker {
     this.beginHistoryTransaction();
     this.stopPlayback();
     this.state.pages=song.pages.map(page=>[...page]);
+    this.clearSelection();
     this.state.currentPageIndex=0;
     this.state.name=song.name;
     this.state.bpm=song.bpm;
@@ -1558,6 +1827,7 @@ export class MusicMaker {
     this.state.eraserHasEnteredGrid=false;
     this.state.erasing=false;
     this.restoreEraserSprite();
+    this.clearSelection();
     this.state.helpOpen=true;
     this.state.helpPage=0;
     this.render();
