@@ -1474,9 +1474,15 @@ export class MusicMaker {
       };
       updateProgress(0);
       const wavBlob=await this.audio.renderSong(song,updateProgress);
+      if (this.hostMode) {
+        const songBlob=new Blob([JSON.stringify(song,null,2)],{type:"application/json"});
+        this.downloadBlob(songBlob,fileName+".8bmm");
+      }
       this.downloadBlob(wavBlob,fileName+".wav");
       this.audio.playEffect("pop.wav",0.5);
-      this.setSpriteMessage("get",`Exported ${fileName}.wav.`,5000);
+      this.setSpriteMessage("get",this.hostMode
+        ? `Exported ${fileName}.wav and ${fileName}.8bmm.`
+        : `Exported ${fileName}.wav.`,5000);
     } catch (error) {
       this.reportError(error,"get");
     } finally {
