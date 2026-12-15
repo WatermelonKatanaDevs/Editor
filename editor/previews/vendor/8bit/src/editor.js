@@ -539,9 +539,10 @@ export class MusicMaker {
     );
   }
 
-  harmonizeSelection() {
-    const bounds=this.getSelectionBounds();
-    if (!bounds || this.state.helpOpen || this.state.playingMode || this.state.erasing) return false;
+  harmonizeSelection({wholeSong=false,waveformFilter=null}={}) {
+    const selectionBounds=wholeSong?null:this.getSelectionBounds();
+    if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
+      this.state.playingMode || this.state.erasing) return false;
 
     const keyAnswer=window.prompt(
       "Harmonize to which key? (For example: C, D#, F, Ab)"
@@ -567,100 +568,116 @@ export class MusicMaker {
       return false;
     }
 
-    const waveformFilter=this.state.selection.waveformFilter??null;
     const activeWaveform=waveformFilter??this.state.waveform;
-    const page=this.getCurrentPage();
-    const nextPage=[...page];
-    const movingNotes=[];
+    const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
+    const nextPages=[];
+    let changed=false;
 
-    for (let row=Math.max(0,bounds.top);row<=Math.min(GRID_ROWS-1,bounds.bottom);row+=1) {
-      for (let column=Math.max(0,bounds.left);column<=Math.min(GRID_COLUMNS-1,bounds.right);column+=1) {
-        const index=row*GRID_COLUMNS+column;
-        const value=page[index];
-        if (!value) continue;
+    for (const page of targetPages) {
+      const nextPage=[...page];
+      const movingNotes=[];
+      const bounds=wholeSong
+        ? {top:0,left:0,bottom:GRID_ROWS-1,right:GRID_COLUMNS-1}
+        : selectionBounds;
 
-        let movingValue=0;
-        let componentOnly=false;
-        let componentWaveform=null;
+      for (let row=Math.max(0,bounds.top);row<=Math.min(GRID_ROWS-1,bounds.bottom);row+=1) {
+        for (let column=Math.max(0,bounds.left);column<=Math.min(GRID_COLUMNS-1,bounds.right);column+=1) {
+          const index=row*GRID_COLUMNS+column;
+          const value=page[index];
+          if (!value) continue;
 
-        if (waveformFilter!==null) {
-          if (!this.isWaveformNote(value,waveformFilter)) continue;
-          componentOnly=true;
-          componentWaveform=waveformFilter;
-          movingValue=this.extractWaveformNote(value,componentWaveform);
-          nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
-        } else if (activeWaveform<=4 && this.isWaveformNote(value,activeWaveform)) {
-          componentOnly=true;
-          componentWaveform=activeWaveform;
-          movingValue=this.extractWaveformNote(value,componentWaveform);
-          nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
-        } else {
-          // Noise is percussion: keep it at its original pitch unless the selection explicitly filters to noise.
-          movingValue=this.removeWaveformFromNote(value,5);
-          if (!movingValue) continue;
-          nextPage[index]=this.extractWaveformNote(value,5);
+          let movingValue=0;
+          let componentOnly=false;
+          let componentWaveform=null;
+
+          if (waveformFilter!==null) {
+            if (!this.isWaveformNote(value,waveformFilter)) continue;
+            componentOnly=true;
+            componentWaveform=waveformFilter;
+            movingValue=this.extractWaveformNote(value,componentWaveform);
+            nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
+          } else if (activeWaveform<=4 && this.isWaveformNote(value,activeWaveform)) {
+            componentOnly=true;
+            componentWaveform=activeWaveform;
+            movingValue=this.extractWaveformNote(value,componentWaveform);
+            nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
+          } else {
+            // Noise is percussion: keep it at its original pitch unless noise is explicitly targeted.
+            movingValue=this.removeWaveformFromNote(value,5);
+            if (!movingValue) continue;
+            nextPage[index]=this.extractWaveformNote(value,5);
+          }
+
+          movingNotes.push({row,column,index,value:movingValue,componentOnly,componentWaveform});
+        }
+      }
+
+      for (const note of movingNotes) {
+        const sourcePitch=HARMONIZE_PITCH_MAX-note.row;
+        const candidatePitches=this.getNearestScalePitches(
+          sourcePitch,
+          keyPitchClass,
+          scaleIntervals
+        ).filter(candidatePitch=>note.componentWaveform!==5 ||
+          candidatePitch<=HARMONIZE_PITCH_MAX-8);
+        const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
+        let targetPitch=null;
+
+        for (const candidatePitch of candidatePitches) {
+          const targetRow=HARMONIZE_PITCH_MAX-candidatePitch;
+          const targetIndex=targetRow*GRID_COLUMNS+note.column;
+          const targetBaseIndex=this.getNoteFlags(nextPage[targetIndex]??0)
+            .slice(0,3).indexOf(true);
+          if (sourceBaseIndex>=0 && targetBaseIndex>=0 && sourceBaseIndex!==targetBaseIndex) {
+            continue;
+          }
+          targetPitch=candidatePitch;
+          break;
         }
 
-        movingNotes.push({row,column,index,value:movingValue,componentOnly,componentWaveform});
-      }
-    }
-
-    for (const note of movingNotes) {
-      const sourcePitch=HARMONIZE_PITCH_MAX-note.row;
-      const candidatePitches=this.getNearestScalePitches(
-        sourcePitch,
-        keyPitchClass,
-        scaleIntervals
-      ).filter(candidatePitch=>note.componentWaveform!==5 || candidatePitch<=HARMONIZE_PITCH_MAX-8);
-      const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
-      let targetPitch=null;
-
-      for (const candidatePitch of candidatePitches) {
-        const targetRow=HARMONIZE_PITCH_MAX-candidatePitch;
-        const targetIndex=targetRow*GRID_COLUMNS+note.column;
-        const targetBaseIndex=this.getNoteFlags(nextPage[targetIndex]??0)
-          .slice(0,3).indexOf(true);
-        if (sourceBaseIndex>=0 && targetBaseIndex>=0 && sourceBaseIndex!==targetBaseIndex) {
+        if (targetPitch===null) {
+          nextPage[note.index]=this.mergeNoteValues(
+            nextPage[note.index],
+            note.value,
+            note.componentOnly?note.componentWaveform:null
+          );
           continue;
         }
-        targetPitch=candidatePitch;
-        break;
-      }
 
-      if (targetPitch===null) {
-        nextPage[note.index]=this.mergeNoteValues(
-          nextPage[note.index],
+        const targetRow=HARMONIZE_PITCH_MAX-targetPitch;
+        const targetIndex=targetRow*GRID_COLUMNS+note.column;
+        nextPage[targetIndex]=this.mergeNoteValues(
+          nextPage[targetIndex]??0,
           note.value,
           note.componentOnly?note.componentWaveform:null
         );
-        continue;
       }
 
-      const targetRow=HARMONIZE_PITCH_MAX-targetPitch;
-      const targetIndex=targetRow*GRID_COLUMNS+note.column;
-      nextPage[targetIndex]=this.mergeNoteValues(
-        nextPage[targetIndex]??0,
-        note.value,
-        note.componentOnly?note.componentWaveform:null
-      );
+      if (nextPage.some((value,index)=>value!==page[index])) changed=true;
+      nextPages.push(nextPage);
     }
 
-    const changed=nextPage.some((value,index)=>value!==page[index]);
     if (changed) {
       this.beginHistoryTransaction();
-      for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      for (let pageIndex=0;pageIndex<targetPages.length;pageIndex+=1) {
+        const page=targetPages[pageIndex];
+        const nextPage=nextPages[pageIndex];
+        for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      }
       this.commitHistoryTransaction();
     }
 
+    const scopeLabel=wholeSong
+      ? waveformFilter!==null?"the selected instrument throughout the song":"the entire song"
+      : "the selection";
     this.setSpriteMessage(
       "sample",
-      `Harmonized selection to ${keyAnswer.trim()} ${scaleAnswer.trim()}.`,
+      `Harmonized ${scopeLabel} to ${keyAnswer.trim()} ${scaleAnswer.trim()}.`,
       3500
     );
     this.render();
     return changed;
   }
-
   clearSelection() {
     this.state.selection=null;
     this.state.selectionDragging=false;
@@ -1553,7 +1570,7 @@ export class MusicMaker {
 
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
-    if (key==="h" && !this.state.helpOpen && this.state.selection) event.preventDefault();
+    if (key==="h" && !this.state.helpOpen) event.preventDefault();
     if (key==="space") event.preventDefault();
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
       event.preventDefault();
@@ -1637,7 +1654,10 @@ export class MusicMaker {
         }
       }
     } else if (key==="h") {
-      if (this.state.selection) this.harmonizeSelection();
+      this.harmonizeSelection({
+        wholeSong:event.shiftKey || !this.state.selection,
+        waveformFilter:event.shiftKey?this.state.waveform:null
+      });
     } else if (key==="l") {
       this.toggleLoop();
     } else if (key==="space") {
