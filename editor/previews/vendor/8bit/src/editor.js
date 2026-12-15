@@ -417,19 +417,25 @@ export class MusicMaker {
     };
   }
 
+  isWaveformNote(noteValue,waveform=this.state.waveform) {
+    return Number.isInteger(waveform) && waveform>=1 && waveform<=5 &&
+      NOTE_INFO[noteValue]?.[waveform-1]==="1";
+  }
+
   clearSelection() {
     this.state.selection=null;
     this.state.selectionDragging=false;
   }
 
-  startSelection(cell) {
+  startSelection(cell,waveformFilter=null) {
     if (this.state.playingMode || !cell) return;
     this.commitHistoryTransaction();
     this.state.selection={
       startRow:cell.row,
       startColumn:cell.column,
       endRow:cell.row,
-      endColumn:cell.column
+      endColumn:cell.column,
+      waveformFilter
     };
     this.state.selectionDragging=true;
     this.lastPreviewRow=null;
@@ -441,13 +447,14 @@ export class MusicMaker {
     this.state.selection.endColumn=cell.column;
   }
 
-  selectAll() {
+  selectAll(waveformFilter=null) {
     if (this.state.helpOpen || this.state.playingMode) return;
     this.state.selection={
       startRow:0,
       startColumn:0,
       endRow:GRID_ROWS-1,
-      endColumn:GRID_COLUMNS-1
+      endColumn:GRID_COLUMNS-1,
+      waveformFilter
     };
     this.state.selectionDragging=false;
     this.render();
@@ -458,16 +465,20 @@ export class MusicMaker {
     if (!bounds) return false;
     const rows=bounds.bottom-bounds.top+1;
     const columns=bounds.right-bounds.left+1;
+    const waveformFilter=this.state.selection.waveformFilter??null;
     const page=this.getCurrentPage();
     const values=Array.from({length:rows},(_,rowOffset)=>
       Array.from({length:columns},(_,columnOffset)=>{
         const row=bounds.top+rowOffset;
         const column=bounds.left+columnOffset;
         if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) return 0;
-        return page[row*GRID_COLUMNS+column]??0;
+        const value=page[row*GRID_COLUMNS+column]??0;
+        return waveformFilter===null || (value!==0 && this.isWaveformNote(value,waveformFilter))
+          ? value
+          : 0;
       })
     );
-    this.selectionClipboard={rows,columns,values};
+    this.selectionClipboard={rows,columns,values,waveformFilter};
     return true;
   }
 
@@ -480,12 +491,16 @@ export class MusicMaker {
   deleteSelection() {
     const bounds=this.getSelectionBounds();
     if (!bounds || this.state.playingMode) return false;
+    const waveformFilter=this.state.selection.waveformFilter??null;
     const page=this.getCurrentPage();
     const cellsToClear=[];
     for (let row=Math.max(0,bounds.top);row<=Math.min(GRID_ROWS-1,bounds.bottom);row+=1) {
       for (let column=Math.max(0,bounds.left);column<=Math.min(GRID_COLUMNS-1,bounds.right);column+=1) {
         const index=row*GRID_COLUMNS+column;
-        if (page[index]!==0) cellsToClear.push(index);
+        const value=page[index];
+        if (value!==0 && (waveformFilter===null || this.isWaveformNote(value,waveformFilter))) {
+          cellsToClear.push(index);
+        }
       }
     }
     if (cellsToClear.length) {
@@ -503,12 +518,17 @@ export class MusicMaker {
     if (!clipboard || !cell || this.state.playingMode || this.state.erasing) return false;
     const page=this.getCurrentPage();
     const nextPage=[...page];
+    const targetFilter=this.state.selection?.waveformFilter??null;
+    const waveformFilters=[clipboard.waveformFilter,targetFilter].filter(value=>value!==null);
+    const filtered=waveformFilters.length>0;
     for (let rowOffset=0;rowOffset<clipboard.rows;rowOffset+=1) {
       for (let columnOffset=0;columnOffset<clipboard.columns;columnOffset+=1) {
         const row=cell.row+rowOffset;
         const column=cell.column+columnOffset;
         if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
-        nextPage[row*GRID_COLUMNS+column]=clipboard.values[rowOffset][columnOffset];
+        const value=clipboard.values[rowOffset][columnOffset];
+        if (filtered && (value===0 || !waveformFilters.every(filter=>this.isWaveformNote(value,filter)))) continue;
+        nextPage[row*GRID_COLUMNS+column]=value;
       }
     }
     if (nextPage.some((value,index)=>value!==page[index])) {
@@ -520,7 +540,8 @@ export class MusicMaker {
       startRow:cell.row,
       startColumn:cell.column,
       endRow:cell.row+clipboard.rows-1,
-      endColumn:cell.column+clipboard.columns-1
+      endColumn:cell.column+clipboard.columns-1,
+      waveformFilter:targetFilter??clipboard.waveformFilter??null
     };
     this.state.selectionDragging=false;
     this.render();
@@ -533,31 +554,73 @@ export class MusicMaker {
     const rows=bounds.bottom-bounds.top+1;
     const columns=bounds.right-bounds.left+1;
     const page=this.getCurrentPage();
-    const selectedValues=Array.from({length:rows},(_,rowOffsetInSelection)=>
-      Array.from({length:columns},(_,columnOffsetInSelection)=>{
-        const row=bounds.top+rowOffsetInSelection;
-        const column=bounds.left+columnOffsetInSelection;
-        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) return 0;
-        return page[row*GRID_COLUMNS+column]??0;
-      })
-    );
+    const waveformFilter=this.state.selection.waveformFilter??null;
     const nextPage=[...page];
-    for (let row=bounds.top;row<=bounds.bottom;row+=1) {
-      for (let column=bounds.left;column<=bounds.right;column+=1) {
-        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
-        nextPage[row*GRID_COLUMNS+column]=0;
-      }
-    }
     const nextTop=bounds.top+rowOffset;
     const nextLeft=bounds.left+columnOffset;
-    for (let rowOffsetInSelection=0;rowOffsetInSelection<rows;rowOffsetInSelection+=1) {
-      for (let columnOffsetInSelection=0;columnOffsetInSelection<columns;columnOffsetInSelection+=1) {
-        const row=nextTop+rowOffsetInSelection;
-        const column=nextLeft+columnOffsetInSelection;
-        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
-        nextPage[row*GRID_COLUMNS+column]=selectedValues[rowOffsetInSelection][columnOffsetInSelection];
+
+    if (waveformFilter===null) {
+      const selectedValues=Array.from({length:rows},(_,rowOffsetInSelection)=>
+        Array.from({length:columns},(_,columnOffsetInSelection)=>{
+          const row=bounds.top+rowOffsetInSelection;
+          const column=bounds.left+columnOffsetInSelection;
+          if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) return 0;
+          return page[row*GRID_COLUMNS+column]??0;
+        })
+      );
+      for (let row=bounds.top;row<=bounds.bottom;row+=1) {
+        for (let column=bounds.left;column<=bounds.right;column+=1) {
+          if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
+          nextPage[row*GRID_COLUMNS+column]=0;
+        }
+      }
+      for (let rowOffsetInSelection=0;rowOffsetInSelection<rows;rowOffsetInSelection+=1) {
+        for (let columnOffsetInSelection=0;columnOffsetInSelection<columns;columnOffsetInSelection+=1) {
+          const row=nextTop+rowOffsetInSelection;
+          const column=nextLeft+columnOffsetInSelection;
+          if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
+          nextPage[row*GRID_COLUMNS+column]=selectedValues[rowOffsetInSelection][columnOffsetInSelection];
+        }
+      }
+    } else {
+      const movingNotes=[];
+      for (let row=bounds.top;row<=bounds.bottom;row+=1) {
+        for (let column=bounds.left;column<=bounds.right;column+=1) {
+          if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
+          const index=row*GRID_COLUMNS+column;
+          const value=page[index];
+          if (value!==0 && this.isWaveformNote(value,waveformFilter)) {
+            movingNotes.push({row,column,value,index});
+            nextPage[index]=0;
+          }
+        }
+      }
+
+      movingNotes.sort((first,second)=>{
+        if (columnOffset!==0) return columnOffset>0
+          ? second.column-first.column
+          : first.column-second.column;
+        return rowOffset>0 ? second.row-first.row : first.row-second.row;
+      });
+
+      const blockedSourceIndices=new Set();
+      for (const note of movingNotes) {
+        const targetRow=note.row+rowOffset;
+        const targetColumn=note.column+columnOffset;
+        if (targetRow<0 || targetRow>=GRID_ROWS || targetColumn<0 || targetColumn>=GRID_COLUMNS) continue;
+
+        const targetIndex=targetRow*GRID_COLUMNS+targetColumn;
+        const targetValue=nextPage[targetIndex];
+        if (blockedSourceIndices.has(targetIndex) ||
+          (targetValue!==0 && !this.isWaveformNote(targetValue,waveformFilter))) {
+          nextPage[note.index]=note.value;
+          blockedSourceIndices.add(note.index);
+          continue;
+        }
+        nextPage[targetIndex]=note.value;
       }
     }
+
     if (nextPage.some((value,index)=>value!==page[index])) {
       this.beginHistoryTransaction();
       for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
@@ -572,7 +635,8 @@ export class MusicMaker {
           startRow:clippedTop,
           startColumn:clippedLeft,
           endRow:clippedBottom,
-          endColumn:clippedRight
+          endColumn:clippedRight,
+          waveformFilter
         }
       : null;
     this.render();
@@ -967,18 +1031,19 @@ export class MusicMaker {
     const hit=this.hitTest(point);
     const isPrimaryButton=event.button===undefined || event.button===0;
     const isModifierClick=event.ctrlKey || event.metaKey;
+    this.updateMouse(point);
+    const cell=this.getGridCell();
     const isModifierClickOnPageControl=isModifierClick &&
       (hit?.name==="addpage" || hit?.name==="prev" || hit?.name==="next");
     const isModifierSecondaryClick=isModifierClickOnPageControl && event.button===2;
-    if (!isPrimaryButton && !isModifierSecondaryClick) return;
+    const isFilteredSelectionSecondaryClick=event.button===2 && event.shiftKey &&
+      isModifierClick && Boolean(cell);
+    if (!isPrimaryButton && !isModifierSecondaryClick && !isFilteredSelectionSecondaryClick) return;
 
     this.audio.startFromGesture();
-    this.updateMouse(point);
     this.updateHover(point);
     this.state.mouseDown=true;
     this.state.pointerDown=true;
-
-    const cell=this.getGridCell();
 
     if (this.state.helpOpen) {
       if (hit?.name==="Sprite2" && this.state.helpPage===2) {
@@ -1026,7 +1091,8 @@ export class MusicMaker {
     }
 
     if (event.shiftKey && cell && !this.state.playingMode) {
-      this.startSelection(cell);
+      const waveformFilter=isModifierClick ? this.state.waveform : null;
+      this.startSelection(cell,waveformFilter);
       this.render();
       return;
     }
@@ -1162,7 +1228,7 @@ export class MusicMaker {
     if (!this.state.helpOpen && hasModifier && !event.repeat) {
       if (key==="a") {
         event.preventDefault();
-        this.selectAll();
+        this.selectAll(event.shiftKey?this.state.waveform:null);
         return;
       }
       if (key==="c" && this.state.selection) {
