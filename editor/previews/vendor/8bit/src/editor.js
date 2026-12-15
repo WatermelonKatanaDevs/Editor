@@ -565,6 +565,170 @@ export class MusicMaker {
     );
   }
 
+  getInvertedPitchCandidates(pitch,tonicPitchClass,waveform=null) {
+    const minimumPitch=HARMONIZE_PITCH_MIN;
+    const maximumPitch=waveform===5?HARMONIZE_PITCH_MAX-8:HARMONIZE_PITCH_MAX;
+    const rangeCenter=(HARMONIZE_PITCH_MIN+HARMONIZE_PITCH_MAX)/2;
+    let tonicPitch=minimumPitch;
+    let tonicDistance=Infinity;
+
+    for (let candidate=minimumPitch;candidate<=HARMONIZE_PITCH_MAX;candidate+=1) {
+      if (((candidate%12)+12)%12!==tonicPitchClass) continue;
+      const distance=Math.abs(candidate-rangeCenter);
+      if (distance<tonicDistance || (distance===tonicDistance && candidate<tonicPitch)) {
+        tonicPitch=candidate;
+        tonicDistance=distance;
+      }
+    }
+
+    const reflectedPitch=2*tonicPitch-pitch;
+    const reflectedPitchClass=((reflectedPitch%12)+12)%12;
+    const candidates=[];
+
+    for (let candidate=minimumPitch;candidate<=maximumPitch;candidate+=1) {
+      if (((candidate%12)+12)%12===reflectedPitchClass) candidates.push(candidate);
+    }
+
+    return candidates.sort((first,second)=>
+      Math.abs(first-reflectedPitch)-Math.abs(second-reflectedPitch) || first-second
+    );
+  }
+
+  invertSelection({wholeSong=false,waveformFilter=null}={}) {
+    const selectionBounds=wholeSong?null:this.getSelectionBounds();
+    if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
+      this.state.playingMode || this.state.erasing) return false;
+
+    const tonicAnswer=window.prompt(
+      "Invert chromatically around which tonic? (For example: C, D#, F, Ab)",
+      "C"
+    );
+    if (tonicAnswer===null) return false;
+    const tonicName=tonicAnswer.trim()||"C";
+    const tonicPitchClass=this.parseHarmonizeKey(tonicName);
+    if (tonicPitchClass===null) {
+      this.audio.playEffect("error.wav",0.5);
+      this.setSpriteMessage("sample","Invalid tonic. Use a note such as C, D#, F, or Ab.",4000);
+      this.render();
+      return false;
+    }
+
+    const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
+    const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
+    const nextPages=[];
+    let changed=false;
+    let collisionColumns=0;
+
+    for (const page of targetPages) {
+      const nextPage=[...page];
+      const bounds=wholeSong
+        ? {top:0,left:0,bottom:GRID_ROWS-1,right:GRID_COLUMNS-1}
+        : selectionBounds;
+
+      for (let column=Math.max(0,bounds.left);column<=Math.min(GRID_COLUMNS-1,bounds.right);column+=1) {
+        const movingNotes=[];
+
+        for (let row=Math.max(0,bounds.top);row<=Math.min(GRID_ROWS-1,bounds.bottom);row+=1) {
+          const index=row*GRID_COLUMNS+column;
+          const value=page[index];
+          if (!value || !NOTE_INFO[value]?.includes("1")) continue;
+
+          let movingValue=0;
+          let componentOnly=false;
+          let componentWaveform=null;
+
+          if (effectiveWaveformFilter!==null) {
+            if (!this.isWaveformNote(value,effectiveWaveformFilter)) continue;
+            componentOnly=true;
+            componentWaveform=effectiveWaveformFilter;
+            movingValue=this.extractWaveformNote(value,componentWaveform);
+            nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
+          } else {
+            // Noise is percussion: leave it in place unless explicitly selected.
+            movingValue=this.removeWaveformFromNote(value,5);
+            if (!movingValue) continue;
+            nextPage[index]=this.extractWaveformNote(value,5);
+          }
+
+          const sourcePitch=HARMONIZE_PITCH_MAX-row;
+          const targetPitches=this.getInvertedPitchCandidates(
+            sourcePitch,
+            tonicPitchClass,
+            componentWaveform
+          );
+          movingNotes.push({
+            row,
+            index,
+            value:movingValue,
+            componentOnly,
+            componentWaveform,
+            targetPitches
+          });
+        }
+
+        let columnConflict=false;
+        for (const note of movingNotes) {
+          const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
+          let placed=false;
+
+          for (const targetPitch of note.targetPitches) {
+            const targetRow=HARMONIZE_PITCH_MAX-targetPitch;
+            const targetIndex=targetRow*GRID_COLUMNS+column;
+            const targetBaseIndex=this.getNoteFlags(nextPage[targetIndex]??0)
+              .slice(0,3).indexOf(true);
+
+            if (sourceBaseIndex>=0 && targetBaseIndex>=0 && sourceBaseIndex!==targetBaseIndex) {
+              continue;
+            }
+
+            nextPage[targetIndex]=this.mergeNoteValues(
+              nextPage[targetIndex]??0,
+              note.value,
+              note.componentOnly?note.componentWaveform:null
+            );
+            placed=true;
+            break;
+          }
+
+          if (!placed) {
+            columnConflict=true;
+            break;
+          }
+        }
+
+        if (columnConflict) {
+          // Keep the original column intact rather than losing notes in a waveform collision.
+          for (let row=0;row<GRID_ROWS;row+=1) {
+            const index=row*GRID_COLUMNS+column;
+            nextPage[index]=page[index];
+          }
+          collisionColumns+=1;
+        }
+      }
+
+      if (nextPage.some((value,index)=>value!==page[index])) changed=true;
+      nextPages.push(nextPage);
+    }
+
+    if (changed) {
+      this.beginHistoryTransaction();
+      for (let pageIndex=0;pageIndex<targetPages.length;pageIndex+=1) {
+        const page=targetPages[pageIndex];
+        const nextPage=nextPages[pageIndex];
+        for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      }
+      this.commitHistoryTransaction();
+    }
+
+    const scopeLabel=wholeSong?"the entire song":"the selection";
+    const statusMessage=collisionColumns
+      ? `Inverted ${scopeLabel} around ${tonicName}; left ${collisionColumns} column(s) unchanged to avoid combining incompatible instruments.`
+      : `Inverted ${scopeLabel} chromatically around ${tonicName}.`;
+    this.setSpriteMessage("sample",statusMessage,4000);
+    this.render();
+    return changed;
+  }
+
   transposeSelection({wholeSong=false,waveformFilter=null}={}) {
     const selectionBounds=wholeSong?null:this.getSelectionBounds();
     if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
@@ -1775,7 +1939,7 @@ export class MusicMaker {
 
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
-    if ((key==="h" || (key==="t" && !event.ctrlKey && !event.metaKey)) && !this.state.helpOpen) event.preventDefault();
+    if ((key==="h" || ((key==="t" || key==="y") && !event.ctrlKey && !event.metaKey)) && !this.state.helpOpen) event.preventDefault();
     if (key==="space") event.preventDefault();
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
       event.preventDefault();
@@ -1865,6 +2029,11 @@ export class MusicMaker {
       });
     } else if (key==="t" && !hasModifier) {
       this.transposeSelection({
+        wholeSong:!event.shiftKey,
+        waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
+      });
+    } else if (key==="y" && !hasModifier) {
+      this.invertSelection({
         wholeSong:!event.shiftKey,
         waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
       });
