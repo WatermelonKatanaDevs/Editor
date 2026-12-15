@@ -1,5 +1,5 @@
 import { BACKGROUND_FILE, SPRITE_DATA, STAGE_HEIGHT, STAGE_WIDTH } from "./assets.js";
-import { createEmptyPage, normalizeSong, noteValueFromFlags, NOTE_INFO } from "./song-format.js";
+import { createEmptyPage, normalizeSong, decodeScratchCode, noteValueFromFlags, NOTE_INFO } from "./song-format.js";
 
 const STAGE_SCALE = 2;
 const GRID_LEFT = -36;
@@ -917,6 +917,14 @@ export class MusicMaker {
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
     if (key==="space") event.preventDefault();
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="c") {
+      event.preventDefault();
+      if (!event.repeat) {
+        this.audio.startFromGesture();
+        this.promptScratchCodeImport();
+      }
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
       event.preventDefault();
       if (!event.repeat) {
@@ -1503,6 +1511,29 @@ export class MusicMaker {
     link.click();
     link.remove();
     window.setTimeout(()=>URL.revokeObjectURL(downloadUrl),60000);
+  }
+
+  promptScratchCodeImport() {
+    if (this.state.playingMode || this.state.erasing || this.exportingSong) return;
+
+    const answer = window.prompt(
+      "Paste the complete contents of Code.txt exported by the original Scratch 8-Bit Music Maker:"
+    );
+    if (answer === null || !answer.trim()) return;
+
+    try {
+      const song = decodeScratchCode(answer);
+      this.applySong(song);
+      this.audio.playEffect("pop.wav", 0.5);
+      this.setSpriteMessage(
+        "import",
+        "Imported Scratch song (" + song.pages.length + " page" +
+          (song.pages.length === 1 ? "" : "s") + ").",
+        4000
+      );
+    } catch (error) {
+      this.reportError(error, "import");
+    }
   }
 
   openSongImport() {
