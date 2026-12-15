@@ -133,7 +133,9 @@
       let mode = 0;
       const sync = options.sync !== false;
 
-      if (typeof FileSystemDirectoryHandle !== 'undefined' && source instanceof FileSystemDirectoryHandle) {
+      const isRemoteDirectoryHandle = source?.__wkRemoteFileSystemHandleKind === 'directory';
+      const isNativeDirectoryHandle = typeof FileSystemDirectoryHandle !== 'undefined' && source instanceof FileSystemDirectoryHandle;
+      if (isNativeDirectoryHandle || isRemoteDirectoryHandle) {
         provider = new DirectoryHandleProvider(source, sync);
         mode = 1;
       } else if (typeof FileSystemFileHandle !== 'undefined' && source instanceof FileSystemFileHandle) {
