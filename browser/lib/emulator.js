@@ -2919,7 +2919,11 @@
         const nativeElementClick = HTMLElement.prototype.click;
         HTMLElement.prototype.click = function() {
           if (this.tagName === 'INPUT' && String(this.getAttribute('type') || '').toLowerCase() === 'file') {
-            if (!this.disabled) void sendAsyncEvent('upload',this).catch(() => {});
+            if (!this.disabled) {
+              void sendAsyncEvent('upload', this, nativeElementClick).catch(error => {
+                console.error('[Browser Emulator] File upload failed:', error);
+              });
+            }
             return;
           }
           if (this.tagName === 'A') {
