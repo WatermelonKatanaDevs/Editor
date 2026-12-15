@@ -2188,6 +2188,7 @@ function createNewTab(initialUrl = getBrowserDefaultTab(), activate = true, rest
   const iframe = document.createElement('iframe');
   iframe.id = `iframe-${tabId}`;
   iframe.className = 'tab-iframe';
+  iframe.tabIndex = 0;
   document.getElementById('viewport-container').appendChild(iframe);
 
   var page = createNewPage(iframe);
@@ -2210,7 +2211,20 @@ function createNewTab(initialUrl = getBrowserDefaultTab(), activate = true, rest
 
   page.tab = newTab;
 
-  iframe.addEventListener('load', () => { updateTabMetadata(newTab); window.dispatchEvent(new CustomEvent('browser-view-refresh')); });
+  iframe.addEventListener('load', () => {
+    try {
+      const doc = iframe.contentDocument;
+      if (doc && !doc.__editorKeyboardFocusBound) {
+        doc.__editorKeyboardFocusBound = true;
+        // Focus before emulated project pointerdown handlers can cancel the default action.
+        doc.addEventListener('pointerdown', () => {
+          try { iframe.contentWindow?.focus(); } catch (_) {}
+        }, true);
+      }
+    } catch (_) {}
+    updateTabMetadata(newTab);
+    window.dispatchEvent(new CustomEvent('browser-view-refresh'));
+  });
   tabs.push(newTab);
   
   if (activate || tabs.length === 1) {
