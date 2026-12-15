@@ -46,7 +46,7 @@ function isolationJson(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      ...isolationCorsHeaders(request),
+      ...isolationCorsHeaders(),
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store"
     }
