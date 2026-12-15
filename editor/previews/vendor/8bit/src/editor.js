@@ -365,6 +365,8 @@ export class MusicMaker {
     this.stopPlayback();
     this.audio.dispose();
     if (this.songFileInput?.parentNode) this.songFileInput.remove();
+    this.scratchCodeDialog?.remove();
+    this.scratchCodeDialog=null;
   }
 
   animate() {
@@ -1515,27 +1517,96 @@ export class MusicMaker {
 
   promptScratchCodeImport() {
     if (this.state.playingMode || this.state.erasing || this.exportingSong) return;
-
-    const answer = window.prompt(
-      "Paste the complete contents of Code.txt exported by the original Scratch 8-Bit Music Maker:"
-    );
-    if (answer === null || !answer.trim()) return;
-
-    try {
-      const song = decodeScratchCode(answer);
-      this.applySong(song);
-      this.audio.playEffect("pop.wav", 0.5);
-      this.setSpriteMessage(
-        "import",
-        "Imported Scratch song (" + song.pages.length + " page" +
-          (song.pages.length === 1 ? "" : "s") + ").",
-        4000
-      );
-    } catch (error) {
-      this.reportError(error, "import");
+    if (this.scratchCodeDialog) {
+      this.scratchCodeDialog.querySelector("textarea")?.focus();
+      return;
     }
-  }
 
+    const overlay = document.createElement("div");
+    overlay.className = "scratch-code-import-dialog";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "Import original Scratch song code");
+    overlay.style.cssText = "position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:20px;background:#000c;font:14px/1.4 system-ui,sans-serif;color:#eee;";
+
+    const panel = document.createElement("div");
+    panel.style.cssText = "display:flex;flex-direction:column;gap:12px;width:min(680px,100%);max-height:90%;padding:18px;border:1px solid #555;border-radius:8px;background:#202020;box-shadow:0 12px 48px #000a;";
+
+    const heading = document.createElement("div");
+    heading.textContent = "Import original Scratch code";
+    heading.style.cssText = "font-size:17px;font-weight:600;";
+
+    const instructions = document.createElement("div");
+    instructions.textContent = "Paste the complete contents of the original Scratch 8-Bit Music Maker's Code list. This replaces the song currently open.";
+    instructions.style.cssText = "color:#ccc;";
+
+    const textarea = document.createElement("textarea");
+    textarea.rows = 10;
+    textarea.spellcheck = false;
+    textarea.autocapitalize = "off";
+    textarea.autocomplete = "off";
+    textarea.wrap = "off";
+    textarea.setAttribute("aria-label", "Original Scratch song code");
+    textarea.placeholder = "Paste the Code list here…";
+    textarea.style.cssText = "box-sizing:border-box;width:100%;min-height:180px;resize:vertical;padding:10px;border:1px solid #666;border-radius:5px;background:#111;color:#eee;font:12px/1.45 ui-monospace,monospace;";
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
+
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.textContent = "Cancel";
+    cancelButton.style.cssText = "padding:8px 14px;border:1px solid #666;border-radius:5px;background:#333;color:#eee;cursor:pointer;";
+
+    const importButton = document.createElement("button");
+    importButton.type = "button";
+    importButton.textContent = "Import song";
+    importButton.style.cssText = "padding:8px 14px;border:1px solid #888;border-radius:5px;background:#eee;color:#111;font-weight:600;cursor:pointer;";
+
+    const closeDialog = () => {
+      overlay.remove();
+      if (this.scratchCodeDialog === overlay) this.scratchCodeDialog = null;
+    };
+
+    const importCode = () => {
+      const code = textarea.value;
+      if (!code.trim()) {
+        textarea.focus();
+        return;
+      }
+
+      closeDialog();
+      try {
+        const song = decodeScratchCode(code);
+        this.applySong(song);
+        this.audio.playEffect("pop.wav", 0.5);
+        const pageLabel = song.pages.length === 1 ? "page" : "pages";
+        this.setSpriteMessage("import", "Imported Scratch song (" + song.pages.length + " " + pageLabel + ").", 4000);
+      } catch (error) {
+        this.reportError(error, "import");
+      }
+    };
+
+    cancelButton.addEventListener("click", closeDialog);
+    importButton.addEventListener("click", importCode);
+    textarea.addEventListener("keydown", event => {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDialog();
+      } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        importCode();
+      }
+    });
+
+    actions.append(cancelButton, importButton);
+    panel.append(heading, instructions, textarea, actions);
+    overlay.appendChild(panel);
+    document.body.appendChild(overlay);
+    this.scratchCodeDialog = overlay;
+    textarea.focus();
+  }
   openSongImport() {
     if (this.state.playingMode || this.state.erasing) return;
     if (!this.songFileInput) {
