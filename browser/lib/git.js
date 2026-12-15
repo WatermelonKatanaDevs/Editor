@@ -662,7 +662,8 @@
 
           const requestHeaders = new Headers(headers);
           const token = window.GitHubService?.getToken?.();
-          if (token) requestHeaders.set('Authorization', 'Basic ' + btoa('x-access-token:' + token));
+          const login = String(window.GitHubService?.getUser?.()?.login || 'x-access-token');
+          if (token) requestHeaders.set('Authorization', 'Basic ' + btoa(login + ':' + token));
 
           const requestBody = await this._collectGitHttpRequestBody(body);
           const requestOptions = {
