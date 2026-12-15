@@ -32,11 +32,11 @@ const ISOLATED_ASSET_ORIGIN = "https://assets.opendaw.studio";
 const ISOLATION_POLICY = "isolate-and-credentialless";
 const ISOLATION_SESSION_TTL = 86400;
 
-function isolationCorsHeaders() {
+function isolationCorsHeaders(request = null) {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "*",
+    "Access-Control-Allow-Headers": request?.headers?.get("Access-Control-Request-Headers") || "*",
     "Access-Control-Expose-Headers": "*",
     "Access-Control-Max-Age": "86400"
   };
@@ -197,7 +197,7 @@ function rewriteIsolatedScript(source, base, sessionId) {
 }
 
 async function handleIsolationSetup(requestUrl, env) {
-  const corsHeaders = isolationCorsHeaders();
+  const corsHeaders = isolationCorsHeaders(request);
   const rawUrl = requestUrl.searchParams.get("url");
   const id = requestUrl.searchParams.get("id");
   if (!rawUrl) return isolationJson({error:"Missing url parameter."}, 400);
@@ -382,7 +382,7 @@ async function handleIsolationAsset(request, requestUrl, env) {
 }
 
 async function handleIsolationRequest(request, requestUrl, env) {
-  if (request.method === "OPTIONS") return new Response(null, {status:204, headers:isolationCorsHeaders()});
+  if (request.method === "OPTIONS") return new Response(null, {status:204, headers:isolationCorsHeaders(request)});
   if (requestUrl.pathname === "/isolate") {
     if (request.method !== "GET") return new Response("Method not allowed.", {status:405, headers:isolationCorsHeaders()});
     return handleIsolationSetup(requestUrl, env);
@@ -407,7 +407,7 @@ export default {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods":
         "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-      "Access-Control-Allow-Headers": "*",
+      "Access-Control-Allow-Headers": request.headers.get("Access-Control-Request-Headers") || "*",
       "Access-Control-Expose-Headers": "*",
       "Access-Control-Max-Age": "86400"
     };
