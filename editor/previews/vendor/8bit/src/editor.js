@@ -1075,7 +1075,6 @@ export class MusicMaker {
     }
 
     const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
-    const activeWaveform=effectiveWaveformFilter??this.state.waveform;
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
@@ -1101,11 +1100,6 @@ export class MusicMaker {
             if (!this.isWaveformNote(value,effectiveWaveformFilter)) continue;
             componentOnly=true;
             componentWaveform=effectiveWaveformFilter;
-            movingValue=this.extractWaveformNote(value,componentWaveform);
-            nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
-          } else if (activeWaveform<=4 && this.isWaveformNote(value,activeWaveform)) {
-            componentOnly=true;
-            componentWaveform=activeWaveform;
             movingValue=this.extractWaveformNote(value,componentWaveform);
             nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
           } else {
