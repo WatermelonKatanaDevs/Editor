@@ -449,9 +449,8 @@ export class MusicMaker {
     if (waveformFilter!==null) {
       if (!sourceFlags[waveformFilter-1]) return targetValue;
       if (waveformFilter<=3) {
-        targetFlags[0]=false;
-        targetFlags[1]=false;
-        targetFlags[2]=false;
+        const targetBaseIndex=targetFlags.slice(0,3).indexOf(true);
+        if (targetBaseIndex>=0 && targetBaseIndex!==waveformFilter-1) return targetValue;
       }
       targetFlags[waveformFilter-1]=true;
     } else {
@@ -633,10 +632,7 @@ export class MusicMaker {
           const row=nextTop+rowOffsetInSelection;
           const column=nextLeft+columnOffsetInSelection;
           if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
-          const sourceValue=selectedValues[rowOffsetInSelection][columnOffsetInSelection];
-          if (!sourceValue) continue;
-          const index=row*GRID_COLUMNS+column;
-          nextPage[index]=this.mergeNoteValues(nextPage[index],sourceValue);
+          nextPage[row*GRID_COLUMNS+column]=selectedValues[rowOffsetInSelection][columnOffsetInSelection];
         }
       }
     } else {
@@ -657,8 +653,18 @@ export class MusicMaker {
         const targetColumn=note.column+columnOffset;
         if (targetRow<0 || targetRow>=GRID_ROWS || targetColumn<0 || targetColumn>=GRID_COLUMNS) continue;
         const targetIndex=targetRow*GRID_COLUMNS+targetColumn;
+        const currentTargetValue=nextPage[targetIndex];
+        const targetBaseIndex=this.getNoteFlags(currentTargetValue).slice(0,3).indexOf(true);
+        if (waveformFilter<=3 && targetBaseIndex>=0 && targetBaseIndex!==waveformFilter-1) {
+          nextPage[note.index]=this.mergeNoteValues(
+            nextPage[note.index],
+            note.movedValue,
+            waveformFilter
+          );
+          continue;
+        }
         nextPage[targetIndex]=this.mergeNoteValues(
-          nextPage[targetIndex],
+          currentTargetValue,
           note.movedValue,
           waveformFilter
         );
