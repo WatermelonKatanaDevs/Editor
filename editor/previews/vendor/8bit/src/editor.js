@@ -612,9 +612,12 @@ export class MusicMaker {
     if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
       this.state.playingMode || this.state.erasing) return false;
 
-    const effectiveWaveformFilter=wholeSong
-      ? waveformFilter
-      : this.state.selection.waveformFilter??null;
+    const effectiveWaveformFilter=waveformFilter??(
+      wholeSong?null:this.state.selection.waveformFilter??null
+    );
+    if (!wholeSong && waveformFilter!==null) {
+      this.state.selection.waveformFilter=waveformFilter;
+    }
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const pageCount=targetPages.length;
     const totalColumns=wholeSong?pageCount*GRID_COLUMNS:GRID_COLUMNS;
@@ -2169,7 +2172,7 @@ export class MusicMaker {
       });
     } else if (key==="r" && !hasModifier) {
       this.reverseSelection({
-        wholeSong:event.shiftKey || !this.state.selection,
+        wholeSong:!this.state.selection,
         waveformFilter:event.shiftKey?this.state.waveform:null
       });
     } else if (key==="l") {
