@@ -87,6 +87,7 @@ async function start() {
     const images=await loadImageAssets();
     const audio=new AudioEngine();
     const musicMaker=new MusicMaker(canvas,context,images,audio);
+    window.WatermelonKatana8BitPreview={stop:()=>musicMaker.stop()};
     initializeInput(musicMaker);
     musicMaker.start();
     musicMaker.announceHostReady();
