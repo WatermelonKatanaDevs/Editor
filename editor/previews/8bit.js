@@ -14,7 +14,7 @@
   }
   function hasAudioData(parsed){return(parsed?.chunks||[]).some(chunk=>chunk.id==='data'&&chunk.data?.length>0);}
   async function create(ctx){
-    const tabId=String(ctx.tab?.id??ctx.file?.id??'').trim();
+    const tabId=String(ctx.tabSessionId??'').trim();
     if(!tabId)throw new Error('The Editor did not provide a stable tab ID for this 8-Bit session.');
     const draftStorageKey=DRAFT_STORAGE_KEY_PREFIX+encodeURIComponent(tabId);
     ctx.onTabDispose?.(()=>{try{window.localStorage.removeItem(draftStorageKey);}catch(error){console.error('Could not clear the disposed 8-Bit tab draft:',error);}});
