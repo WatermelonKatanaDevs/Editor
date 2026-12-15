@@ -539,6 +539,212 @@ export class MusicMaker {
     );
   }
 
+  getTransposedPitchCandidates(pitch,overflowMode,tonicPitchClass=0,waveform=null) {
+    const minimumPitch=HARMONIZE_PITCH_MIN;
+    const maximumPitch=waveform===5?HARMONIZE_PITCH_MAX-8:HARMONIZE_PITCH_MAX;
+    const pitchClass=((pitch%12)+12)%12;
+
+    if (overflowMode==="none") {
+      return pitch>=minimumPitch && pitch<=maximumPitch?[pitch]:[];
+    }
+
+    if (overflowMode==="octave") {
+      const octaveStart=HARMONIZE_PITCH_MIN+tonicPitchClass;
+      const wrappedPitch=octaveStart+((pitch-octaveStart)%12+12)%12;
+      if (wrappedPitch>=minimumPitch && wrappedPitch<=maximumPitch) return [wrappedPitch];
+      // The noise instrument has a shorter playable range, so fall back to full-range octave wrapping.
+      if (waveform!==5) return [];
+    }
+
+    const candidates=[];
+    for (let candidate=minimumPitch;candidate<=maximumPitch;candidate+=1) {
+      if (((candidate%12)+12)%12===pitchClass) candidates.push(candidate);
+    }
+    return candidates.sort((first,second)=>
+      Math.abs(first-pitch)-Math.abs(second-pitch) || first-second
+    );
+  }
+
+  transposeSelection({wholeSong=false,waveformFilter=null}={}) {
+    const selectionBounds=wholeSong?null:this.getSelectionBounds();
+    if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
+      this.state.playingMode || this.state.erasing) return false;
+
+    const amountAnswer=window.prompt(
+      "Transpose by how many semitones? (For example: -2 moves down 2, 3 moves up 3)"
+    );
+    if (amountAnswer===null || amountAnswer.trim()==="") return false;
+    const semitoneOffset=Number(amountAnswer.trim());
+    if (!Number.isSafeInteger(semitoneOffset)) {
+      this.audio.playEffect("error.wav",0.5);
+      this.setSpriteMessage("sample","Enter a whole-number semitone offset.",4000);
+      this.render();
+      return false;
+    }
+    if (semitoneOffset===0) {
+      this.setSpriteMessage("sample","A transposition of 0 semitones makes no change.",3000);
+      this.render();
+      return false;
+    }
+
+    const overflowAnswer=window.prompt(
+      "Overflow protection: enter octave, full, or none. Full wraps by octaves across the playable range; octave folds into one tonic-relative octave; none removes notes that leave the playable range. Cancel or leave blank for none.",
+      "full"
+    );
+    const overflowMode=overflowAnswer===null || overflowAnswer.trim()===""
+      ? "none"
+      : overflowAnswer.trim().toLowerCase();
+    if (!["octave","full","none"].includes(overflowMode)) {
+      this.audio.playEffect("error.wav",0.5);
+      this.setSpriteMessage("sample","Choose octave, full, or none for overflow protection.",4000);
+      this.render();
+      return false;
+    }
+
+    let tonicPitchClass=0;
+    if (overflowMode==="octave") {
+      const tonicAnswer=window.prompt(
+        "Octave-folding tonic? (For example: C, D#, F, Ab)",
+        "C"
+      );
+      if (tonicAnswer===null) return false;
+      tonicPitchClass=this.parseHarmonizeKey(tonicAnswer.trim()||"C");
+      if (tonicPitchClass===null) {
+        this.audio.playEffect("error.wav",0.5);
+        this.setSpriteMessage("sample","Invalid tonic. Use a note such as C, D#, F, or Ab.",4000);
+        this.render();
+        return false;
+      }
+    }
+
+    const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
+    const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
+    const nextPages=[];
+    let changed=false;
+    let collisionColumns=0;
+
+    for (const page of targetPages) {
+      const nextPage=[...page];
+      const bounds=wholeSong
+        ? {top:0,left:0,bottom:GRID_ROWS-1,right:GRID_COLUMNS-1}
+        : selectionBounds;
+
+      for (let column=Math.max(0,bounds.left);column<=Math.min(GRID_COLUMNS-1,bounds.right);column+=1) {
+        const movingNotes=[];
+
+        for (let row=Math.max(0,bounds.top);row<=Math.min(GRID_ROWS-1,bounds.bottom);row+=1) {
+          const index=row*GRID_COLUMNS+column;
+          const value=page[index];
+          if (!value) continue;
+
+          let movingValue=0;
+          let componentOnly=false;
+          let componentWaveform=null;
+
+          if (effectiveWaveformFilter!==null) {
+            if (!this.isWaveformNote(value,effectiveWaveformFilter)) continue;
+            componentOnly=true;
+            componentWaveform=effectiveWaveformFilter;
+            movingValue=this.extractWaveformNote(value,componentWaveform);
+            nextPage[index]=this.removeWaveformFromNote(value,componentWaveform);
+          } else {
+            // Noise is percussion and remains at its original pitch unless explicitly selected.
+            movingValue=this.removeWaveformFromNote(value,5);
+            if (!movingValue) continue;
+            nextPage[index]=this.extractWaveformNote(value,5);
+          }
+
+          const sourcePitch=HARMONIZE_PITCH_MAX-row;
+          const targetPitches=this.getTransposedPitchCandidates(
+            sourcePitch+semitoneOffset,
+            overflowMode,
+            tonicPitchClass,
+            componentWaveform
+          );
+
+          movingNotes.push({
+            row,
+            index,
+            value:movingValue,
+            componentOnly,
+            componentWaveform,
+            targetPitches,
+            remainsInPlace:targetPitches.includes(sourcePitch)
+          });
+        }
+
+        // In octave mode, keep a note already in the tonic-relative octave in place first.
+        movingNotes.sort((first,second)=>
+          Number(second.remainsInPlace)-Number(first.remainsInPlace)
+        );
+
+        let columnConflict=false;
+        for (const note of movingNotes) {
+          // With no protection, an out-of-range note is deliberately removed.
+          if (!note.targetPitches.length) continue;
+
+          const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
+          let placed=false;
+
+          for (const targetPitch of note.targetPitches) {
+            const targetRow=HARMONIZE_PITCH_MAX-targetPitch;
+            const targetIndex=targetRow*GRID_COLUMNS+column;
+            const targetBaseIndex=this.getNoteFlags(nextPage[targetIndex]??0)
+              .slice(0,3).indexOf(true);
+
+            if (sourceBaseIndex>=0 && targetBaseIndex>=0 && sourceBaseIndex!==targetBaseIndex) {
+              continue;
+            }
+
+            nextPage[targetIndex]=this.mergeNoteValues(
+              nextPage[targetIndex]??0,
+              note.value,
+              note.componentOnly?note.componentWaveform:null
+            );
+            placed=true;
+            break;
+          }
+
+          if (!placed) {
+            // Avoid losing notes when incompatible base waveforms would collide.
+            // The complete column is restored below rather than partially overwriting it.
+            columnConflict=true;
+            break;
+          }
+        }
+
+        if (columnConflict) {
+          for (let row=0;row<GRID_ROWS;row+=1) {
+            const index=row*GRID_COLUMNS+column;
+            nextPage[index]=page[index];
+          }
+          collisionColumns+=1;
+        }
+      }
+
+      if (nextPage.some((value,index)=>value!==page[index])) changed=true;
+      nextPages.push(nextPage);
+    }
+
+    if (changed) {
+      this.beginHistoryTransaction();
+      for (let pageIndex=0;pageIndex<targetPages.length;pageIndex+=1) {
+        const page=targetPages[pageIndex];
+        const nextPage=nextPages[pageIndex];
+        for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
+      }
+      this.commitHistoryTransaction();
+    }
+
+    const scopeLabel=wholeSong?"the entire song":"the selection";
+    const statusMessage=collisionColumns
+      ? `Transposed ${scopeLabel} by ${semitoneOffset} semitones; left ${collisionColumns} column(s) unchanged to avoid combining incompatible instruments.`
+      : `Transposed ${scopeLabel} by ${semitoneOffset} semitones.`;
+    this.setSpriteMessage("sample",statusMessage,4000);
+    this.render();
+    return changed;
+  }
+
   harmonizeSelection({wholeSong=false,waveformFilter=null}={}) {
     const selectionBounds=wholeSong?null:this.getSelectionBounds();
     if ((!wholeSong && !selectionBounds) || this.state.helpOpen ||
@@ -1569,7 +1775,7 @@ export class MusicMaker {
 
   onKeyDown(event) {
     const key=this.normalizeKey(event.key);
-    if (key==="h" && !this.state.helpOpen) event.preventDefault();
+    if ((key==="h" || key==="t") && !this.state.helpOpen) event.preventDefault();
     if (key==="space") event.preventDefault();
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key==="s") {
       event.preventDefault();
@@ -1656,6 +1862,11 @@ export class MusicMaker {
       this.harmonizeSelection({
         wholeSong:event.shiftKey || !this.state.selection,
         waveformFilter:event.shiftKey?this.state.waveform:null
+      });
+    } else if (key==="t") {
+      this.transposeSelection({
+        wholeSong:!event.shiftKey,
+        waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
       });
     } else if (key==="l") {
       this.toggleLoop();
