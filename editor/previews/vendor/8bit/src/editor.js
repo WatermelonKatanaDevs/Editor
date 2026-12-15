@@ -765,10 +765,11 @@ export class MusicMaker {
     const point=this.getStagePoint(event);
     const hit=this.hitTest(point);
     const isPrimaryButton=event.button===undefined || event.button===0;
-    const isControlClickOnPageControl=event.ctrlKey &&
+    const isModifierClick=event.ctrlKey || event.metaKey;
+    const isModifierClickOnPageControl=isModifierClick &&
       (hit?.name==="addpage" || hit?.name==="prev" || hit?.name==="next");
-    const isControlSecondaryClick=isControlClickOnPageControl && event.button===2;
-    if (!isPrimaryButton && !isControlSecondaryClick) return;
+    const isModifierSecondaryClick=isModifierClickOnPageControl && event.button===2;
+    if (!isPrimaryButton && !isModifierSecondaryClick) return;
 
     this.audio.startFromGesture();
     this.updateMouse(point);
@@ -824,9 +825,9 @@ export class MusicMaker {
     }
 
     if (hit && hit.layer>NOTE_LAYER) {
-      if (event.ctrlKey && hit.name==="addpage") this.duplicateCurrentPage();
-      else if (event.ctrlKey && hit.name==="prev") this.swapCurrentPage(-1);
-      else if (event.ctrlKey && hit.name==="next") this.swapCurrentPage(1);
+      if (isModifierClick && hit.name==="addpage") this.duplicateCurrentPage();
+      else if (isModifierClick && hit.name==="prev") this.swapCurrentPage(-1);
+      else if (isModifierClick && hit.name==="next") this.swapCurrentPage(1);
       else this.handleSpriteClick(hit.name);
       this.render();
       return;
