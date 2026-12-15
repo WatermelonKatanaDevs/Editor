@@ -303,7 +303,9 @@
 
         if (isModule) {
           element.removeAttribute('type');
-          text = `window.__executeCodeModule(${JSON.stringify(text)}, ${JSON.stringify(ourl)});`;
+          // Module imports are resolved relative to the fetched module URL,
+          // not the origin root or the original relative src attribute.
+          text = `window.__executeCodeModule(${JSON.stringify(text)}, ${JSON.stringify(url)}, undefined, undefined, ${JSON.stringify(url)});`;
         } else {
           // Standard synchronous execution
           text = `window.__executeCode(${JSON.stringify(text)}, ${JSON.stringify(ourl)});`;
@@ -1640,16 +1642,14 @@
             if (!res || !res.ok) throw new Error('Cannot import module: ' + resolvedUrl);
 
             const sourceCode = await res.text();
-            try {
-              await window.__executeCodeModule(
-                sourceCode,
-                resolvedUrl,
-                window.__windowProxy,
-                undefined,
-                resolvedUrl,
-                nextAncestry
-              );
-            } catch (_) {}
+            await window.__executeCodeModule(
+              sourceCode,
+              resolvedUrl,
+              window.__windowProxy,
+              undefined,
+              resolvedUrl,
+              nextAncestry
+            );
 
             return window.__moduleRegistry.get(resolvedUrl) || moduleRecord.exports;
           } catch (error) {
@@ -2400,7 +2400,9 @@
 
             const sourceText = await response.clone().text();
             const executor = isModule ? '__executeCodeModule' : '__executeCode';
-            const wrappedSource = `window.${executor}(${JSON.stringify(sourceText)}, ${JSON.stringify(resolvedUrl)});`;
+            const wrappedSource = isModule
+              ? `window.__executeCodeModule(${JSON.stringify(sourceText)}, ${JSON.stringify(resolvedUrl)}, undefined, undefined, ${JSON.stringify(resolvedUrl)});`
+              : `window.${executor}(${JSON.stringify(sourceText)}, ${JSON.stringify(resolvedUrl)});`;
             const dataUri = await createDataUri(new Response(wrappedSource, {
               headers: { 'Content-Type': 'application/javascript' }
             }));
