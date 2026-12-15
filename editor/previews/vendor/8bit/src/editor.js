@@ -8,6 +8,7 @@ const GRID_CELL_SIZE = 8;
 const GRID_COLUMNS = 32;
 const GRID_ROWS = 24;
 const NOTE_LAYER = 28;
+const HIT_TEST_IGNORED_SPRITES = new Set(["tmp l1","tmp l2","tmp l3"]);
 const PLAYHEAD_START_X = -40;
 const QUARTER_BEAT = 0.25;
 const MAX_HISTORY_ENTRIES = 100;
@@ -442,14 +443,16 @@ export class MusicMaker {
   isSpriteOpaqueAt(sprite,stageX,stageY) {
     const point = this.getLocalPixel(sprite,stageX,stageY);
     if (!point) return false;
-    const pixels = this.getImagePixels(point.image);
-    const offset = (point.pixelY*pixels.width+point.pixelX)*4;
-    return pixels.data[offset+3] > 16;
+    return true;
+    // const pixels = this.getImagePixels(point.image);
+    // const offset = (point.pixelY*pixels.width+point.pixelX)*4;
+    // return pixels.data[offset+3] > 16;
   }
 
   hitTest(point) {
     const ordered = [...this.sprites.values()]
       .filter(sprite => sprite.visible && !sprite.suppressed && sprite.name !== "note")
+      .filter(sprite => !HIT_TEST_IGNORED_SPRITES.has(sprite.name))
       .filter(sprite => sprite.name!=="eraser" || (!this.state.erasing && !this.state.helpOpen))
       .sort((first,second) => second.layer-first.layer);
     for (const sprite of ordered) {
