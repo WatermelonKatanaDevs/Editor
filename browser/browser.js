@@ -1643,6 +1643,10 @@ function isRegisteredPageEmulator(candidate) {
 
 function createNewPage(iframe,parentPage=null) {
   var page = new PageEmulator(iframe,{network:browserNetwork});
+  // File inputs can belong to the top-level page or any emulated child frame.
+  // Register the upload handler on each PageEmulator so deployed apps and
+  // embedded documents use the editor's file picker instead of emitting an
+  // unhandled `upload` event.
   browserDevTools?.runOnPage(page,parentPage);
   page.addEventListener?.('console',function(method,args){ recordAIBrowserOutput(method,args,page.tab?.id || null); });
   page.addEventListener?.('error',function(error,source){ recordAIBrowserOutput('error',[error?.message || String(error || 'Unknown error'),source || ''],page.tab?.id || null); });
