@@ -674,7 +674,14 @@
           if (signal) requestOptions.signal = signal;
           if (requestBody && method !== 'GET' && method !== 'HEAD') requestOptions.body = requestBody;
 
-          const response = await fetch(proxyUrl.href, requestOptions);
+          let response = await fetch(proxyUrl.href, requestOptions);
+          if (response.status === 401 && token) {
+            try { await response.body?.cancel(); } catch (_) {}
+            window.GitHubService?.signOut?.();
+            requestHeaders.delete('Authorization');
+            response = await fetch(proxyUrl.href, requestOptions);
+          }
+
           const responseHeaders = {};
           response.headers.forEach((value, key) => {
             responseHeaders[key.toLowerCase()] = value;
