@@ -36,8 +36,8 @@ const TOOLTIP_TEXT = {
 };
 
 
-const HARMONIZE_PITCH_MIN = 59;
-const HARMONIZE_PITCH_MAX = 82;
+const HARMONIZE_PITCH_MIN = 60; // C4
+const HARMONIZE_PITCH_MAX = 83; // B5
 const HARMONIZE_KEY_PITCH_CLASSES = Object.freeze({
   C:0,
   D:2,
