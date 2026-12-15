@@ -565,9 +565,19 @@ export class MusicMaker {
     );
   }
 
-  getInvertedPitchCandidates(pitch,tonicPitchClass,waveform=null) {
+  getInvertedPitchCandidates(pitch,tonicPitchClass,waveform=null,mode="full") {
     const minimumPitch=HARMONIZE_PITCH_MIN;
     const maximumPitch=waveform===5?HARMONIZE_PITCH_MAX-8:HARMONIZE_PITCH_MAX;
+
+    if (mode==="octave") {
+      const octaveStart=pitch-((pitch-tonicPitchClass)%12+12)%12;
+      const interval=((pitch-tonicPitchClass)%12+12)%12;
+      const reflectedPitch=octaveStart+((12-interval)%12);
+      return reflectedPitch>=minimumPitch && reflectedPitch<=maximumPitch
+        ? [reflectedPitch]
+        : [];
+    }
+
     const rangeCenter=(HARMONIZE_PITCH_MIN+HARMONIZE_PITCH_MAX)/2;
     let tonicPitch=minimumPitch;
     let tonicDistance=Infinity;
@@ -737,6 +747,19 @@ export class MusicMaker {
       return false;
     }
 
+    const modeAnswer=window.prompt(
+      "Inversion mode: enter full or octave. Full allows notes to move between octaves; octave keeps each note in its tonic-relative octave.",
+      "full"
+    );
+    if (modeAnswer===null || modeAnswer.trim()==="") return false;
+    const inversionMode=modeAnswer.trim().toLowerCase();
+    if (inversionMode!=="full" && inversionMode!=="octave") {
+      this.audio.playEffect("error.wav",0.5);
+      this.setSpriteMessage("sample","Enter full or octave for the inversion mode.",4000);
+      this.render();
+      return false;
+    }
+
     const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
@@ -778,7 +801,8 @@ export class MusicMaker {
           const targetPitches=this.getInvertedPitchCandidates(
             sourcePitch,
             tonicPitchClass,
-            componentWaveform
+            componentWaveform,
+            inversionMode
           );
           movingNotes.push({
             row,
@@ -845,9 +869,10 @@ export class MusicMaker {
     }
 
     const scopeLabel=wholeSong?"the entire song":"the selection";
+    const modeLabel=inversionMode==="octave"?"within each octave":"across octaves";
     const statusMessage=collisionColumns
-      ? `Inverted ${scopeLabel} around ${tonicName}; left ${collisionColumns} column(s) unchanged to avoid combining incompatible instruments.`
-      : `Inverted ${scopeLabel} chromatically around ${tonicName}.`;
+      ? `Inverted ${scopeLabel} around ${tonicName} ${modeLabel}; left ${collisionColumns} column(s) unchanged to avoid combining incompatible instruments or leaving the playable range.`
+      : `Inverted ${scopeLabel} chromatically around ${tonicName} ${modeLabel}.`;
     this.setSpriteMessage("sample",statusMessage,4000);
     this.render();
     return changed;
