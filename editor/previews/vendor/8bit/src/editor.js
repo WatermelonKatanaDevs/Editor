@@ -134,7 +134,7 @@ export class MusicMaker {
   }
 
   clearLegacyFileDraft(fileKey) {
-    const normalizedPath=String(fileKey??"").replace(/\\/g,"/").replace(/^\\/+/, "");
+    const normalizedPath=String(fileKey??"");
     if (!normalizedPath) return;
     try {
       window.localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY_PREFIX+encodeURIComponent(normalizedPath));
