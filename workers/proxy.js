@@ -46,7 +46,7 @@ function isolationJson(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      ...isolationCorsHeaders(),
+      ...isolationCorsHeaders(request),
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store"
     }
@@ -236,7 +236,7 @@ async function handleIsolationSetup(requestUrl, env) {
 }
 
 async function handleIsolationAsset(request, requestUrl, env) {
-  const corsHeaders = isolationCorsHeaders();
+  const corsHeaders = isolationCorsHeaders(request);
   if (request.method === "OPTIONS") return new Response(null, {status:204, headers:corsHeaders});
   if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
     return new Response("Method not allowed.", {status:405, headers:corsHeaders});
@@ -384,7 +384,7 @@ async function handleIsolationAsset(request, requestUrl, env) {
 async function handleIsolationRequest(request, requestUrl, env) {
   if (request.method === "OPTIONS") return new Response(null, {status:204, headers:isolationCorsHeaders(request)});
   if (requestUrl.pathname === "/isolate") {
-    if (request.method !== "GET") return new Response("Method not allowed.", {status:405, headers:isolationCorsHeaders()});
+    if (request.method !== "GET") return new Response("Method not allowed.", {status:405, headers:isolationCorsHeaders(request)});
     return handleIsolationSetup(requestUrl, env);
   }
   return handleIsolationAsset(request, requestUrl, env);
