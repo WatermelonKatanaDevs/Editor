@@ -824,11 +824,17 @@ export class MusicMaker {
       return;
     }
 
+    if (isModifierClick &&
+      (hit?.name==="addpage" || hit?.name==="prev" || hit?.name==="next")) {
+      if (hit.name==="addpage") this.duplicateCurrentPage();
+      else if (hit.name==="prev") this.swapCurrentPage(-1);
+      else if (hit.name==="next") this.swapCurrentPage(1);
+      this.render();
+      return;
+    }
+
     if (hit && hit.layer>NOTE_LAYER) {
-      if (isModifierClick && hit.name==="addpage") this.duplicateCurrentPage();
-      else if (isModifierClick && hit.name==="prev") this.swapCurrentPage(-1);
-      else if (isModifierClick && hit.name==="next") this.swapCurrentPage(1);
-      else this.handleSpriteClick(hit.name);
+      this.handleSpriteClick(hit.name);
       this.render();
       return;
     }
