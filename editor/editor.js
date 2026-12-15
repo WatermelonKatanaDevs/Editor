@@ -904,7 +904,7 @@ window.__editorInitPromise = (async function () {
   async function storeLocalFolderHandle(id, handle) {
     if (!id || !handle) return false;
     if (handle.__wkRemoteFileSystemHandleKind === 'directory') {
-      if (!window.EditorHost || !window.WKHostFileSystem) return false;
+      if (!window.EditorHost || !window.wkHostFileSystem) return false;
       return await window.EditorHost.rememberDirectoryHandle(String(id), handle.sessionId);
     }
     const db = await openLocalFolderDb();
@@ -950,9 +950,9 @@ window.__editorInitPromise = (async function () {
   }
   async function loadRecentProject(record) {
     let handle = await getLocalFolderHandle(record.id);
-    if (!handle && window.EditorHost && window.WKHostFileSystem?.createDirectoryHandle) {
+    if (!handle && window.EditorHost && window.wkHostFileSystem?.createDirectoryHandle) {
       const remembered = await window.EditorHost.getRememberedDirectoryHandle(String(record.id));
-      if (remembered) handle = window.WKHostFileSystem.createDirectoryHandle(remembered);
+      if (remembered) handle = window.wkHostFileSystem.createDirectoryHandle(remembered);
     }
     const isNativeDirectoryHandle = !!handle && typeof FileSystemDirectoryHandle !== 'undefined' && handle instanceof FileSystemDirectoryHandle;
     const isRemoteDirectoryHandle = handle?.__wkRemoteFileSystemHandleKind === 'directory';
