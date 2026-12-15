@@ -2923,6 +2923,15 @@
           if (this.tagName === 'A') {
             const href = this.getAttribute('href');
             if (href) {
+              if (this.hasAttribute('download')) {
+                const resolved = new URL(href, CURRENT_PAGE_URL).href;
+                const filename = this.getAttribute('download') || '';
+                void sendAsyncEvent('download', resolved, filename).catch(error => {
+                  console.error('Download via fetch failed:', error);
+                });
+                return;
+              }
+
               if (href.startsWith('javascript:')) {
                 const code = decodeURIComponent(href.slice(11));
                 window.__executeCode(code, '<anonymous>');
@@ -2981,16 +2990,20 @@
               e.preventDefault();
               e.stopPropagation();
               sendEvent('open', resolved, !isCmdOrCtrl && !isMiddleClick);
-            } else if (pageEmulator?.eventInterceptors?.navigate?.length) {
+            } else if (pageEmulator?.eventInterceptors?.navigate?.length ||
+                       pageEmulator?.eventInterceptors?.download?.length) {
               const anchor = e.target.closest('a');
               if (!anchor || !anchor.href) return;
-              if (anchor.getAttribute('download')) return (async function() {
+              if (anchor.hasAttribute('download')) return (async function() {
                 e.preventDefault();
                 e.stopPropagation();
                 try {
                   await sendAsyncEvent('download',resolved,anchor.getAttribute('download') || '');
-                } catch(e) { console.error('Download via fetch failed:', e); };
+                } catch(error) {
+                  console.error('Download via fetch failed:', error);
+                }
               })();
+              if (!pageEmulator?.eventInterceptors?.navigate?.length) return;
               const target = (anchor.getAttribute('target') || '').toLowerCase();
               if (target === '_top') {
                 e.preventDefault();
