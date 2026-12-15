@@ -71,6 +71,23 @@ function isFileNetworkRequest(request) {
   catch (_) { return false; }
 }
 
+function getRequestEndpoints(endpoints, request) {
+  if (isFileNetworkRequest(request)) {
+    return endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint);
+  }
+
+  // The workspace FileEndpoint only understands file:// URLs. Do not let it
+  // intercept HTTPS or emulated loopback requests before their real handlers.
+  const nonFileEndpoints = endpoints.filter(endpoint => endpoint && !endpoint.__editorFileEndpoint);
+  if (isEmulatedLoopbackRequest(request)) {
+    return nonFileEndpoints.filter(endpoint =>
+      !endpoint.__browserDefaultFallback &&
+      !endpoint.__browserProxyEndpoint
+    );
+  }
+  return nonFileEndpoints;
+}
+
 function createSocketAbortError(signal) {
   const reason = signal && signal.reason;
   if (reason instanceof Error) return reason;
@@ -301,17 +318,7 @@ class Network extends EventHandler {
     };
     this.dispatchEvent('requeststart', request, type);
 
-    // Loopback URLs in an emulated page are virtual. Only local endpoints
-    // that explicitly implement a synchronous handler may satisfy them.
-    const endpointList = isFileNetworkRequest(request)
-      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
-      : isEmulatedLoopbackRequest(request)
-        ? this.endpoints.filter(endpoint =>
-            endpoint &&
-            !endpoint.__browserDefaultFallback &&
-            !endpoint.__browserProxyEndpoint
-          )
-        : this.endpoints;
+    const endpointList = getRequestEndpoints(this.endpoints, request);
     const acceptResponse = typeof filter === 'function' ? filter : (response => response.ok);
     let responseError = null;
     let lastResponse = null;
@@ -357,17 +364,9 @@ class Network extends EventHandler {
     request.__original_url = request.url;
     request.request_type = type;
     this.dispatchEvent('requeststart',request,type);
-    // localhost is the emulated page origin, not a real server that the
-    // browser should contact. Only in-process virtual endpoints may handle it.
-    const endpointList = isFileNetworkRequest(request)
-      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
-      : isEmulatedLoopbackRequest(request)
-        ? this.endpoints.filter(endpoint =>
-            endpoint &&
-            !endpoint.__browserDefaultFallback &&
-            !endpoint.__browserProxyEndpoint
-          )
-        : this.endpoints;
+    // Loopback URLs are virtual, while file:// URLs belong exclusively to the
+    // workspace file endpoint. getRequestEndpoints keeps those routes isolated.
+    const endpointList = getRequestEndpoints(this.endpoints, request);
     const response = await this.searchEndpoints(async function(endp) {
       endp.dispatchEvent('handlerequest',request,type);
       var response = await endp.handleRequest(request.clone(), type);
