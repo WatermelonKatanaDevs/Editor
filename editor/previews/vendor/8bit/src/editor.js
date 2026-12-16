@@ -767,6 +767,7 @@ export class MusicMaker {
     }
 
     const effectiveWaveformFilter=wholeSong?waveformFilter:(waveformFilter??this.state.selection.waveformFilter??null);
+    if (!wholeSong && waveformFilter!==null) this.state.selection.waveformFilter=waveformFilter;
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
@@ -921,6 +922,7 @@ export class MusicMaker {
     }
 
     const effectiveWaveformFilter=wholeSong?waveformFilter:(waveformFilter??this.state.selection.waveformFilter??null);
+    if (!wholeSong && waveformFilter!==null) this.state.selection.waveformFilter=waveformFilter;
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
@@ -1078,6 +1080,7 @@ export class MusicMaker {
     }
 
     const effectiveWaveformFilter=wholeSong?waveformFilter:(waveformFilter??this.state.selection.waveformFilter??null);
+    if (!wholeSong && waveformFilter!==null) this.state.selection.waveformFilter=waveformFilter;
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
