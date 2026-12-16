@@ -1375,19 +1375,27 @@ export class MusicMaker {
   moveSelection(rowOffset,columnOffset) {
     const bounds=this.getSelectionBounds();
     if (!bounds || this.state.playingMode || this.state.erasing) return false;
+
     const rows=bounds.bottom-bounds.top+1;
     const columns=bounds.right-bounds.left+1;
-    const page=this.getCurrentPage();
-    const waveformFilter=this.state.selection.waveformFilter??null;
-    const activeWaveform=waveformFilter??this.state.waveform;
-    const nextPage=[...page];
     const nextTop=bounds.top+rowOffset;
     const nextLeft=bounds.left+columnOffset;
+    const nextBottom=bounds.bottom+rowOffset;
+    const nextRight=bounds.right+columnOffset;
+
+    if (nextTop<0 || nextLeft<0 || nextBottom>=GRID_ROWS || nextRight>=GRID_COLUMNS) {
+      this.setSpriteMessage("sample","The selection cannot be moved beyond the grid.",2500);
+      this.render();
+      return false;
+    }
+
+    const page=this.getCurrentPage();
+    const waveformFilter=this.state.selection.waveformFilter??null;
+    const nextPage=[...page];
     const movingNotes=[];
 
     for (let row=bounds.top;row<=bounds.bottom;row+=1) {
       for (let column=bounds.left;column<=bounds.right;column+=1) {
-        if (row<0 || row>=GRID_ROWS || column<0 || column>=GRID_COLUMNS) continue;
         const index=row*GRID_COLUMNS+column;
         const value=page[index];
         if (!value) continue;
@@ -1414,7 +1422,6 @@ export class MusicMaker {
     for (const note of movingNotes) {
       const targetRow=note.row+rowOffset;
       const targetColumn=note.column+columnOffset;
-      if (targetRow<0 || targetRow>=GRID_ROWS || targetColumn<0 || targetColumn>=GRID_COLUMNS) continue;
       const targetIndex=targetRow*GRID_COLUMNS+targetColumn;
       const targetValue=nextPage[targetIndex];
 
@@ -1424,12 +1431,13 @@ export class MusicMaker {
         targetBaseIndex!==sourceBaseIndex;
 
       if (hasBaseWaveformConflict) {
-        nextPage[note.index]=this.mergeNoteValues(
-          nextPage[note.index],
-          note.value,
-          note.componentOnly?note.componentWaveform:null
+        this.setSpriteMessage(
+          "sample",
+          "The selection cannot move there because a destination cell contains an incompatible instrument.",
+          3500
         );
-        continue;
+        this.render();
+        return false;
       }
 
       nextPage[targetIndex]=this.mergeNoteValues(
@@ -1444,19 +1452,14 @@ export class MusicMaker {
       for (let index=0;index<page.length;index+=1) page[index]=nextPage[index];
       this.commitHistoryTransaction();
     }
-    const clippedTop=Math.max(0,nextTop);
-    const clippedLeft=Math.max(0,nextLeft);
-    const clippedBottom=Math.min(GRID_ROWS-1,nextTop+rows-1);
-    const clippedRight=Math.min(GRID_COLUMNS-1,nextLeft+columns-1);
-    this.state.selection=clippedTop<=clippedBottom && clippedLeft<=clippedRight
-      ? {
-          startRow:clippedTop,
-          startColumn:clippedLeft,
-          endRow:clippedBottom,
-          endColumn:clippedRight,
-          waveformFilter
-        }
-      : null;
+
+    this.state.selection={
+      startRow:this.state.selection.startRow+rowOffset,
+      startColumn:this.state.selection.startColumn+columnOffset,
+      endRow:this.state.selection.endRow+rowOffset,
+      endColumn:this.state.selection.endColumn+columnOffset,
+      waveformFilter
+    };
     this.render();
     return true;
   }
