@@ -1376,8 +1376,6 @@ export class MusicMaker {
     const bounds=this.getSelectionBounds();
     if (!bounds || this.state.playingMode || this.state.erasing) return false;
 
-    const rows=bounds.bottom-bounds.top+1;
-    const columns=bounds.right-bounds.left+1;
     const nextTop=bounds.top+rowOffset;
     const nextLeft=bounds.left+columnOffset;
     const nextBottom=bounds.bottom+rowOffset;
