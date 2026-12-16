@@ -210,6 +210,18 @@
           }
         } catch (_) {}
       }
+
+      // Node renders run in dedicated Workers, so updating browser page
+      // globals alone cannot refresh their host context.
+      for (const emulator of window.__nodeEmulatorInstances || []) {
+        try {
+          if (typeof emulator?.setHostContext === 'function' && !emulator.setHostContext(context)) {
+            console.error('[Browser Emulator] Could not update a Node render host context.');
+          }
+        } catch (error) {
+          console.error('[Browser Emulator] Could not update a Node render host context:', error);
+        }
+      }
       return true;
     } catch (_) {
       return false;

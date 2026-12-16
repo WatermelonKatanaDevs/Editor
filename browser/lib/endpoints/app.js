@@ -4747,8 +4747,21 @@
 
   
     let runtime = null;
+    let pendingHostContext = null;
     let nextHostRequestId = 1;
     const hostRequests = new Map();
+
+    function applyWorkerHostContext(context) {
+      if (!context || typeof context !== 'object') return false;
+      const hostURL = String(context.url || '');
+      const hostOrigin = String(context.origin || '');
+      if (!hostURL || !hostOrigin) return false;
+      pendingHostContext = { url: hostURL, origin: hostOrigin };
+      globalThis.__hostURL = hostURL;
+      globalThis.__hostOrigin = hostOrigin;
+      if (runtime) runtime.hostContext = pendingHostContext;
+      return true;
+    }
   
     function safeClone(value, seen = new WeakSet()) {
       if (value == null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
@@ -4944,6 +4957,10 @@
     }
 
     async function startRuntime(config) {
+      const initialHostContext = pendingHostContext || {
+        origin: String(config.hostOrigin || ''),
+        url: String(config.hostURL || '')
+      };
       const fileSystem = new WorkerFileSystemProxy(config.files || [], (path, data) => {
         self.postMessage({ type: 'hostRequest', capability: runtime?.capabilityToken, id: nextHostRequestId++, method: 'fs.write', payload: { path, data } }, [data.buffer]);
       });
@@ -5001,8 +5018,8 @@
       compat.network = network;
       globalThis.__runtimeCompat = compat;
       globalThis.global = globalThis;
-      globalThis.__hostOrigin = String(config.hostOrigin || '');
-      globalThis.__hostURL = String(config.hostURL || '');
+      globalThis.__hostOrigin = initialHostContext.origin;
+      globalThis.__hostURL = initialHostContext.url;
       // The existing fs/npm/module resolver implementations use the global
       // FileSystem binding. In the Worker this must point at the proxied
       // filesystem created above rather than the host-page object.
@@ -5015,6 +5032,7 @@
         nodeEmulator,
         fileSystem,
         capabilityToken: String(config.capabilityToken || ''),
+        hostContext: initialHostContext,
         nextSocketId: 1,
         sockets: new Map()
       };
@@ -5026,14 +5044,17 @@
           
           nodeEmulator,
           rpc: hostRpc,
-          hostOrigin: config.hostOrigin,
-          hostURL: config.hostURL,
+          hostOrigin: initialHostContext.origin,
+          hostURL: initialHostContext.url,
           currentPageUrl: config.currentPageUrl,
           baseOrigin: config.baseOrigin,
           location: compat.__nodeLocation
         });
 
         // nodeExecution installs its runtime APIs directly on `global`.
+        // Re-apply updates that may have arrived while parser/runtime setup
+        // was in progress, so startup cannot overwrite a newer host context.
+        if (pendingHostContext) applyWorkerHostContext(pendingHostContext);
 
         self.postMessage({ type: 'ready' });
       } catch (error) {
@@ -5055,6 +5076,10 @@
           hostRequests.delete(message.id);
           if (message.ok) pending.resolve(message.value);
           else pending.reject(Object.assign(new Error(message.error?.message || 'Host RPC failed'), message.error || {}));
+          return;
+        }
+        if (message.type === 'hostContext') {
+          applyWorkerHostContext(message.context);
           return;
         }
         if (message.type === 'syncFilesystem' && runtime) {
@@ -5092,6 +5117,21 @@
     }
   }
 
+  function normalizeHostContext(context) {
+    try {
+      const parsed = new URL(String(context?.url || '').trim());
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+          String(context?.origin || '').trim() !== parsed.origin) return null;
+      return Object.freeze({ url: parsed.href, origin: parsed.origin });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getEditorHostContext() {
+    return normalizeHostContext(globalThis.__editorHostContext);
+  }
+
   class NodeEmulator extends EventHandler {
     constructor(options = {}) {
       super(options.enabled ?? true);
@@ -5100,6 +5140,11 @@
       this.pathPrefix = String(options.pathPrefix || "/").startsWith("/") ? String(options.pathPrefix || "/") : "/" + String(options.pathPrefix || "/");
       this.pathPrefix = this.pathPrefix === "/" ? "/" : this.pathPrefix.replace(/\/+$/, "");
       this.options = options;
+      this.hostContext = normalizeHostContext(options.hostContext) || getEditorHostContext();
+      try {
+        window.__nodeEmulatorInstances ||= new Set();
+        window.__nodeEmulatorInstances.add(this);
+      } catch (_) {}
       this.source = options.source;
       this.filesystem = options.filesystem;
       this.cwd = normalizeNodePath(options.cwd || '/');
@@ -5152,12 +5197,37 @@
       try { return location.origin; } catch (_) { return ''; }
     }
 
-    _config(snapshot) {
-      const hostOrigin = String(this.options?.hostOrigin || this._hostOrigin());
-      let hostURL = String(this.options?.hostURL || '');
+    _hostValues() {
+      const hostContext = this.hostContext || getEditorHostContext();
+      const hostOrigin = String(this.options?.hostOrigin || hostContext?.origin || this._hostOrigin());
+      let hostURL = String(this.options?.hostURL || hostContext?.url || '');
       if (!hostURL) {
         try { hostURL = String(location.href || ''); } catch (_) {}
       }
+      return { hostOrigin, hostURL };
+    }
+
+    setHostContext(context) {
+      const normalized = normalizeHostContext(context);
+      if (!normalized) return false;
+      this.hostContext = normalized;
+      if (this.worker && !this._destroyed) {
+        const values = this._hostValues();
+        try {
+          this.worker.postMessage({
+            type: 'hostContext',
+            context: { origin: values.hostOrigin, url: values.hostURL }
+          });
+        } catch (error) {
+          this.dispatchEvent('error', error, '[node host context]');
+          return false;
+        }
+      }
+      return true;
+    }
+
+    _config(snapshot) {
+      const { hostOrigin, hostURL } = this._hostValues();
       let currentPageUrl = 'http://127.0.0.1/';
       try { currentPageUrl = new URL(hostOrigin + '/').href.replace(/\/$/, '/') + ''; } catch (_) {}
       let moduleParserUrls = {};
@@ -5466,6 +5536,7 @@
 
     destroy() {
       this._destroyed = true;
+      try { window.__nodeEmulatorInstances?.delete(this); } catch (_) {}
       for (const [, pending] of this._rpcPending) pending.reject(new Error('Node emulator destroyed'));
       this._rpcPending.clear();
       this._socketBridges.clear();
