@@ -39,6 +39,7 @@ async function loadImageAssets() {
 
 function initializeInput(musicMaker) {
   canvas.addEventListener("pointerdown",event=>{
+    canvas.focus({preventScroll:true});
     event.preventDefault();
     musicMaker.onPointerDown(event);
     try {
