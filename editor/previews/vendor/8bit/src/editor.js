@@ -766,7 +766,7 @@ export class MusicMaker {
       return false;
     }
 
-    const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
+    const effectiveWaveformFilter=wholeSong?waveformFilter:(waveformFilter??this.state.selection.waveformFilter??null);
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
@@ -920,7 +920,7 @@ export class MusicMaker {
       return false;
     }
 
-    const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
+    const effectiveWaveformFilter=wholeSong?waveformFilter:(waveformFilter??this.state.selection.waveformFilter??null);
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
@@ -1077,7 +1077,7 @@ export class MusicMaker {
       return false;
     }
 
-    const effectiveWaveformFilter=wholeSong?waveformFilter:this.state.selection.waveformFilter??null;
+    const effectiveWaveformFilter=wholeSong?waveformFilter:(waveformFilter??this.state.selection.waveformFilter??null);
     const targetPages=wholeSong?this.state.pages:[this.getCurrentPage()];
     const nextPages=[];
     let changed=false;
@@ -1894,6 +1894,7 @@ export class MusicMaker {
     const point=this.getStagePoint(event);
     const hit=this.hitTest(point);
     const isPrimaryButton=event.button===undefined || event.button===0;
+    const isShiftSelection=event.shiftKey || event.getModifierState?.("Shift") || this.state.keysDown.has("shift");
     const isModifierClick=event.ctrlKey || event.metaKey;
     this.updateMouse(point);
     const cell=this.getGridCell();
@@ -1954,7 +1955,7 @@ export class MusicMaker {
       return;
     }
 
-    if (event.shiftKey && cell && !this.state.playingMode) {
+    if (isShiftSelection && cell && !this.state.playingMode) {
       const waveformFilter=isModifierClick ? this.state.waveform : null;
       this.startSelection(cell,waveformFilter);
       this.render();
@@ -2157,18 +2158,18 @@ export class MusicMaker {
       }
     } else if (key==="h") {
       this.harmonizeSelection({
-        wholeSong:event.shiftKey || !this.state.selection,
+        wholeSong:!this.state.selection,
         waveformFilter:event.shiftKey?this.state.waveform:null
       });
     } else if (key==="t" && !hasModifier) {
       this.transposeSelection({
-        wholeSong:event.shiftKey || !this.state.selection,
+        wholeSong:!this.state.selection,
         waveformFilter:event.shiftKey?this.state.waveform:null
       });
     } else if (key==="y" && !hasModifier) {
       this.invertSelection({
-        wholeSong:!event.shiftKey,
-        waveformFilter:event.shiftKey?this.state.selection?.waveformFilter??null:null
+        wholeSong:!this.state.selection,
+        waveformFilter:event.shiftKey?this.state.waveform:null
       });
     } else if (key==="r" && !hasModifier) {
       this.reverseSelection({
