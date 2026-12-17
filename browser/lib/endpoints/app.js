@@ -7916,6 +7916,104 @@
       }
     })();
 
+
+    // Match Node's POSIX path edge cases and querystring result semantics.
+    (function finalizePathAndQuerystring() {
+      const path = polyfills.path;
+      const querystring = polyfills.querystring;
+
+      path.basename = function(input, suffix) {
+        if (typeof input !== 'string' || input.length === 0) return '';
+        const normalized = path.normalize(input).replace(/\/+$/g, '');
+        if (!normalized) return '';
+        let base = normalized.slice(normalized.lastIndexOf('/') + 1);
+        if (suffix && typeof suffix === 'string' && base.endsWith(suffix)) base = base.slice(0, -suffix.length);
+        return base;
+      };
+      path.dirname = function(input) {
+        if (typeof input !== 'string' || input.length === 0) return '.';
+        const normalized = path.normalize(input).replace(/\/+$/g, '');
+        if (!normalized) return '/';
+        const index = normalized.lastIndexOf('/');
+        if (index < 0) return '.';
+        if (index === 0) return '/';
+        return normalized.slice(0, index);
+      };
+      path.extname = function(input) {
+        const base = path.basename(input);
+        if (!base || base === '.' || base === '..') return '';
+        const index = base.lastIndexOf('.');
+        return index <= 0 ? '' : base.slice(index);
+      };
+      path.parse = function(input) {
+        const value = String(input || '');
+        const root = value.startsWith('/') ? '/' : '';
+        const base = path.basename(value);
+        const ext = path.extname(base);
+        const name = ext ? base.slice(0, -ext.length) : base;
+        let dir = path.dirname(value);
+        if (dir === '.') dir = '';
+        return { root, dir, base, ext, name };
+      };
+      path.format = function(value = {}) {
+        const dir = value.dir || value.root || '';
+        const base = value.base || ((value.name || '') + (value.ext || ''));
+        if (!dir) return base;
+        if (!base) return dir;
+        return dir === value.root ? dir + base : dir + path.sep + base;
+      };
+      path.toNamespacedPath = value => value;
+      path.posix = path;
+
+      const decodePart = value => {
+        try { return decodeURIComponent(String(value).replace(/\+/g, ' ')); }
+        catch (_) {
+          return String(value).replace(/\+/g, ' ').replace(/%(?![0-9a-fA-F]{2})/g, '%25')
+            .replace(/%[0-9a-fA-F]{2}/g, escapeSequence => {
+              try { return decodeURIComponent(escapeSequence); } catch (_) { return escapeSequence; }
+            });
+        }
+      };
+      querystring.escape = value => encodeURIComponent(String(value));
+      querystring.unescape = decodePart;
+      querystring.parse = function(input, separator = '&', equals = '=', options = {}) {
+        const result = Object.create(null);
+        if (typeof input !== 'string' || !input) return result;
+        const maxKeys = options && Number.isFinite(options.maxKeys) ? options.maxKeys : 1000;
+        const pairs = input.split(separator);
+        const count = maxKeys > 0 ? Math.min(pairs.length, maxKeys) : pairs.length;
+        for (let index = 0; index < count; index++) {
+          const pair = pairs[index];
+          if (!pair) continue;
+          const splitAt = pair.indexOf(equals);
+          const key = decodePart(splitAt < 0 ? pair : pair.slice(0, splitAt));
+          const value = decodePart(splitAt < 0 ? '' : pair.slice(splitAt + equals.length));
+          if (Object.prototype.hasOwnProperty.call(result, key)) {
+            if (!Array.isArray(result[key])) result[key] = [result[key]];
+            result[key].push(value);
+          } else result[key] = value;
+        }
+        return result;
+      };
+      querystring.stringify = function(value, separator = '&', equals = '=', options = {}) {
+        if (value == null || typeof value !== 'object') return '';
+        const encode = options && typeof options.encodeURIComponent === 'function'
+          ? options.encodeURIComponent
+          : querystring.escape;
+        const parts = [];
+        for (const key of Object.keys(value)) {
+          const values = Array.isArray(value[key]) ? value[key] : [value[key]];
+          for (const item of values) {
+            if (item === undefined) continue;
+            parts.push(encode(key) + equals + encode(item == null ? '' : String(item)));
+          }
+        }
+        return parts.join(separator);
+      };
+      querystring.encode = querystring.stringify;
+      querystring.decode = querystring.parse;
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
