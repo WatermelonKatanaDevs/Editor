@@ -9126,6 +9126,22 @@
       for (const candidate of candidates) {
         if (!filesystem.existsSync(candidate)) continue;
 
+        // Package names commonly resolve to directories (for example,
+        // node_modules/express). Do not return a directory as a module file:
+        // continue to package.json/main and index.js resolution below.
+        const isDirectory = typeof filesystem.isDirectorySync === 'function'
+          ? filesystem.isDirectorySync(candidate)
+          : (() => {
+              try {
+                filesystem.readdirSync(candidate);
+                return true;
+              } catch (error) {
+                if (error?.code === 'ENOTDIR' || error?.code === 'ENOENT') return false;
+                throw error;
+              }
+            })();
+        if (isDirectory) continue;
+
         let resolvedPath = candidate;
 
         if (root && candidate.startsWith(root + '/')) {
