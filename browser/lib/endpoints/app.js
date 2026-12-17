@@ -3543,6 +3543,7 @@
         if (state.ending || this.destroyed) { if (callback) this.once('finish', callback); return this; }
         if (chunk !== undefined && chunk !== null) this.write(chunk, encoding);
         state.ending = true;
+        state.corked = 0;
         this.writableEnded = true;
         if (callback) this.once('finish', callback);
         flushWritable(this);
@@ -5190,43 +5191,6 @@
           });
         }
         return result;
-      };
-
-      stream.Writable.prototype.cork = function() {
-        const state = this._writableState || (this._writableState = {});
-        state.corked = (state.corked || 0) + 1;
-        return this;
-      };
-      stream.Writable.prototype.uncork = function() {
-        const state = this._writableState || (this._writableState = {});
-        if (state.corked > 0) state.corked--;
-        if (state.corked === 0 && typeof this.write === 'function') {
-          // A zero-byte write is not valid; resume the queued writer directly.
-          if (typeof this._write === 'function') {
-            const stateRef = state;
-            if (!stateRef.writing && stateRef.buffered?.length) {
-              const item = stateRef.buffered.shift();
-              stateRef.writing = true;
-              const complete = error => {
-                stateRef.writing = false;
-                stateRef.length = Math.max(0, stateRef.length - item.length);
-                if (error) { item.callback?.(error); this.destroy(error); return; }
-                item.callback?.();
-                if (stateRef.needDrain && stateRef.length < stateRef.highWaterMark) {
-                  stateRef.needDrain = false;
-                  this.writableNeedDrain = false;
-                  this.emit('drain');
-                }
-                this.uncork();
-              };
-              try { this._write(item.chunk, item.encoding, complete); }
-              catch (error) { complete(error); }
-            } else if (!stateRef.writing && !stateRef.buffered?.length && stateRef.ending && !stateRef.finished) {
-              this.end();
-            }
-          }
-        }
-        return this;
       };
 
       const url = polyfills.url;
