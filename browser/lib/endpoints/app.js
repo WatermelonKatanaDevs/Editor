@@ -10830,6 +10830,12 @@
                 ? result.paths
                 : (mutation.type === 'move' ? [mutation.source, mutation.destination] : [mutation.path]);
               this.replacePaths(paths, result.authoritative || [], result.hostRevision);
+              if (result.error) {
+                const error = new Error(result.error.message || 'The editor filesystem rejected the mutation.');
+                error.name = result.error.name || 'Error';
+                if (result.error.code) error.code = result.error.code;
+                throw error;
+              }
             } else if (Number.isFinite(Number(result?.hostRevision))) {
               this._hostRevision = Math.max(this._hostRevision, Number(result.hostRevision));
             }
@@ -11607,7 +11613,24 @@
           authoritative: this._snapshotFilesystemPaths(conflictPaths)
         };
       }
-      this.filesystem.applyRemoteChange(mutation, this._capabilityToken);
+      try {
+        this.filesystem.applyRemoteChange(mutation, this._capabilityToken);
+      } catch (error) {
+        const paths = mutation.type === 'move'
+          ? [mutation.source, mutation.destination]
+          : [mutation.path];
+        return {
+          accepted: false,
+          hostRevision: Number(this.filesystem.revision) || 0,
+          paths,
+          authoritative: this._snapshotFilesystemPaths(paths),
+          error: {
+            name: error?.name || 'Error',
+            message: error?.message || String(error),
+            ...(error?.code ? { code: error.code } : {})
+          }
+        };
+      }
       return { accepted: true, hostRevision: Number(this.filesystem.revision) || 0 };
     }
 
