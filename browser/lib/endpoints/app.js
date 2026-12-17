@@ -4457,6 +4457,31 @@
           };
         });
       };
+
+      // Node's callback API is asynchronous. Keep callback execution outside
+      // the filesystem try/catch so exceptions thrown by user callbacks are
+      // not mistaken for filesystem failures or delivered a second time.
+      fs.readdir = function(dirPath, options, callback) {
+        if (typeof options === 'function') {
+          callback = options;
+          options = {};
+        } else if (options == null) {
+          options = {};
+        }
+        if (typeof callback !== 'function') {
+          throw new TypeError('The "callback" argument must be of type function.');
+        }
+        queueMicrotask(() => {
+          let entries;
+          try {
+            entries = fs.readdirSync(dirPath, options);
+          } catch (error) {
+            callback(error);
+            return;
+          }
+          callback(null, entries);
+        });
+      };
       const originalStatSync = fs.statSync.bind(fs);
       fs.statSync = function(filePath) {
         const underlying = getUnderlyingFS();
@@ -10654,11 +10679,19 @@
     class WorkerFileSystemProxy {
       constructor(files = [], onWrite = null) {
         this._files = new Map();
+        this._directories = new Set(['']);
         this._onWrite = typeof onWrite === 'function' ? onWrite : null;
         this.replaceSnapshot(files);
       }
       _normalize(path) {
-        return String(path || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/').replace(/(^|\/)\.\//g, '$1');
+        const parts = String(path ?? '').replace(/\\/g, '/').split('/');
+        const normalized = [];
+        for (const part of parts) {
+          if (!part || part === '.') continue;
+          if (part === '..') normalized.pop();
+          else normalized.push(part);
+        }
+        return normalized.join('/');
       }
       _bytes(value) {
         if (value == null) return new Uint8Array(0);
@@ -10668,21 +10701,72 @@
         if (typeof value === 'string') return new TextEncoder().encode(value);
         return new TextEncoder().encode(String(value));
       }
+      _addParentDirectories(path, directories = this._directories) {
+        let separator = path.lastIndexOf('/');
+        while (separator >= 0) {
+          directories.add(path.slice(0, separator));
+          separator = path.lastIndexOf('/', separator - 1);
+        }
+        directories.add('');
+      }
       replaceSnapshot(files = []) {
-        const next = new Map();
+        const nextFiles = new Map();
+        const nextDirectories = new Set(['']);
         for (const entry of files || []) {
           if (!entry) continue;
           const path = this._normalize(entry.path);
           if (!path) continue;
-          next.set(path, this._bytes(entry.data));
+          nextFiles.set(path, this._bytes(entry.data));
+          this._addParentDirectories(path, nextDirectories);
         }
-        this._files = next;
+        this._files = nextFiles;
+        this._directories = nextDirectories;
       }
       listFilesSync() { return Array.from(this._files.keys()); }
-      existsSync(path) { return this._files.has(this._normalize(path)); }
+      existsSync(path) {
+        const normalized = this._normalize(path);
+        return this._files.has(normalized) || this._directories.has(normalized);
+      }
+      isDirectorySync(path) {
+        return this._directories.has(this._normalize(path));
+      }
+      readdirSync(path) {
+        const normalized = this._normalize(path);
+        if (this._files.has(normalized)) {
+          const error = new Error("ENOTDIR: not a directory, scandir '" + path + "'");
+          error.code = 'ENOTDIR';
+          error.syscall = 'scandir';
+          error.path = path;
+          throw error;
+        }
+        if (!this._directories.has(normalized)) {
+          const error = new Error("ENOENT: no such file or directory, scandir '" + path + "'");
+          error.code = 'ENOENT';
+          error.syscall = 'scandir';
+          error.path = path;
+          throw error;
+        }
+        const prefix = normalized ? normalized + '/' : '';
+        const entries = new Set();
+        for (const filePath of this._files.keys()) {
+          if (!filePath.startsWith(prefix)) continue;
+          const remainder = filePath.slice(prefix.length);
+          if (remainder) entries.add(remainder.split('/')[0]);
+        }
+        return Array.from(entries);
+      }
       readFileSync(path, encoding) {
         const normalized = this._normalize(path);
-        if (!this._files.has(normalized)) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+        if (this._directories.has(normalized) && !this._files.has(normalized)) {
+          const error = new Error("EISDIR: illegal operation on a directory, read '" + path + "'");
+          error.code = 'EISDIR';
+          throw error;
+        }
+        if (!this._files.has(normalized)) {
+          const error = new Error(`ENOENT: no such file or directory, open '${path}'`);
+          error.code = 'ENOENT';
+          throw error;
+        }
         const data = new Uint8Array(this._files.get(normalized));
         if (encoding === 'utf8' || (encoding && encoding.encoding === 'utf8')) return new TextDecoder().decode(data);
         return data;
@@ -10692,12 +10776,10 @@
         if (!normalized) throw new Error('EINVAL: invalid file path');
         const data = this._bytes(content);
         this._files.set(normalized, new Uint8Array(data));
-        if (this._onWrite) {
-          try { this._onWrite(normalized, new Uint8Array(data)); } catch (_) {}
-        }
+        this._addParentDirectories(normalized);
+        if (this._onWrite) this._onWrite(normalized, new Uint8Array(data));
       }
     }
-  
     function createWorkerCompat(config) {
       const w = Object.create(null);
       const copyNames = [
