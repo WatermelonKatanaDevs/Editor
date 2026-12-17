@@ -428,5 +428,4 @@
 
   global.EditorRemoteBridge = Object.freeze({connect, createBridge, acceptParent, protocol:PROTOCOL});
   acceptParent();
-
 })(window);
