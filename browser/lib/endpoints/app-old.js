@@ -7217,6 +7217,7 @@
     // Native-fetch-backed Node HTTP client and final filesystem API corrections.
     (function addHttpClientAndFixFilesystem() {
       const fs = polyfills.fs;
+      const path = polyfills.path;
 
       function resolvePhysicalPath(input) {
         const virtualPath = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
