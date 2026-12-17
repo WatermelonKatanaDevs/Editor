@@ -2363,8 +2363,8 @@
               this.push(data); // Push into the Node stream readable buffer
             };
 
-            this._ws.onclose = (e) => {
-              this.emit('close', !e.wasClean);
+            this._ws.onclose = () => {
+              this._ws = null;
               this.destroy();
             };
 
@@ -2393,11 +2393,10 @@
             // No-op: Data is pushed to the stream buffer reactively from ws.onmessage
           }
 
-          setEncoding(encoding) { return this; }
-          
-          // Add these two stubs to prevent the ws crash
-          cork() { return this; }
-          uncork() { return this; }
+          setEncoding(encoding) { return super.setEncoding(encoding); }
+
+          cork() { return super.cork(); }
+          uncork() { return super.uncork(); }
 
           setTimeout(timeout, callback) {
             if (callback) this.on('timeout', callback);
@@ -2410,13 +2409,19 @@
             return { port: this.localPort, family: this.localFamily, address: this.localAddress };
           }
 
-          destroy(error) {
-            if (this._ws && this._ws.readyState !== window.WebSocket.CLOSED) {
-              this._ws.close();
+          destroy(error, callback) {
+            if (this.destroyed) {
+              if (callback) callback(error);
+              return this;
             }
-            if (error) this.emit('error', error);
-            this.emit('close', !!error);
-            return this;
+            const socket = this._ws;
+            this._ws = null;
+            if (socket && socket.readyState !== window.WebSocket.CLOSED) socket.close();
+            const pendingWrites = this._pendingWrites.splice(0);
+            for (const pending of pendingWrites) {
+              if (pending.callback) pending.callback(error || new Error('Socket closed before the write completed.'));
+            }
+            return super.destroy(error, callback);
           }
         }
 
