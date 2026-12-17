@@ -11016,10 +11016,27 @@
         };
         worker.onerror = event => {
           const error = new Error(event.message || 'Node emulator Worker failed');
-          this.dispatchEvent('error', error, '[node worker]');
-          for (const [, pending] of this._rpcPending) pending.reject(error);
+          error.filename = event.filename || '';
+          error.lineno = event.lineno || 0;
+          error.colno = event.colno || 0;
+
+          // Reject pending RPCs before notifying listeners. An error listener
+          // must not prevent the worker from being shut down or leave RPCs
+          // permanently pending if that listener itself throws.
+          for (const pending of this._rpcPending.values()) {
+            try { pending.reject(error); } catch (pendingError) {
+              console.error('[node worker] Failed to reject pending RPC:', pendingError);
+            }
+          }
           this._rpcPending.clear();
           fail(error);
+
+          try {
+            this.dispatchEvent('error', error, '[node worker]');
+          } catch (listenerError) {
+            console.error('[node worker] Error listener failed while handling worker error:', listenerError);
+            console.error('[node worker] Original worker error:', error);
+          }
         };
         worker.onmessageerror = () => fail(new Error('Node emulator Worker message could not be deserialized'));
         try {
