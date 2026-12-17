@@ -1372,16 +1372,19 @@ export class MusicMaker {
     return true;
   }
 
-  moveSelection(rowOffset,columnOffset) {
+  moveSelection(rowOffset,columnOffset,wrapAround=false) {
     const bounds=this.getSelectionBounds();
     if (!bounds || this.state.playingMode || this.state.erasing) return false;
 
+    const isWholeGridSelection=bounds.top===0 && bounds.left===0 &&
+      bounds.bottom===GRID_ROWS-1 && bounds.right===GRID_COLUMNS-1;
     const nextTop=bounds.top+rowOffset;
     const nextLeft=bounds.left+columnOffset;
     const nextBottom=bounds.bottom+rowOffset;
     const nextRight=bounds.right+columnOffset;
 
-    if (nextTop<0 || nextLeft<0 || nextBottom>=GRID_ROWS || nextRight>=GRID_COLUMNS) {
+    if (!isWholeGridSelection &&
+      (nextTop<0 || nextLeft<0 || nextBottom>=GRID_ROWS || nextRight>=GRID_COLUMNS)) {
       this.setSpriteMessage("sample","The selection cannot be moved beyond the grid.",2500);
       this.render();
       return false;
@@ -1418,11 +1421,20 @@ export class MusicMaker {
     }
 
     for (const note of movingNotes) {
-      const targetRow=note.row+rowOffset;
-      const targetColumn=note.column+columnOffset;
+      let targetRow=note.row+rowOffset;
+      let targetColumn=note.column+columnOffset;
+
+      if (wrapAround) {
+        targetRow=(targetRow+GRID_ROWS)%GRID_ROWS;
+        targetColumn=(targetColumn+GRID_COLUMNS)%GRID_COLUMNS;
+      } else if (targetRow<0 || targetRow>=GRID_ROWS ||
+        targetColumn<0 || targetColumn>=GRID_COLUMNS) {
+        // A whole-grid shift drops notes that leave the playable area.
+        continue;
+      }
+
       const targetIndex=targetRow*GRID_COLUMNS+targetColumn;
       const targetValue=nextPage[targetIndex];
-
       const targetBaseIndex=this.getNoteFlags(targetValue).slice(0,3).indexOf(true);
       const sourceBaseIndex=this.getNoteFlags(note.value).slice(0,3).indexOf(true);
       const hasBaseWaveformConflict=targetBaseIndex>=0 && sourceBaseIndex>=0 &&
@@ -1451,13 +1463,16 @@ export class MusicMaker {
       this.commitHistoryTransaction();
     }
 
-    this.state.selection={
-      startRow:this.state.selection.startRow+rowOffset,
-      startColumn:this.state.selection.startColumn+columnOffset,
-      endRow:this.state.selection.endRow+rowOffset,
-      endColumn:this.state.selection.endColumn+columnOffset,
-      waveformFilter
-    };
+    // Ctrl+A selects the whole grid, so keep that selection stationary while its notes move.
+    if (!isWholeGridSelection) {
+      this.state.selection={
+        startRow:this.state.selection.startRow+rowOffset,
+        startColumn:this.state.selection.startColumn+columnOffset,
+        endRow:this.state.selection.endRow+rowOffset,
+        endColumn:this.state.selection.endColumn+columnOffset,
+        waveformFilter
+      };
+    }
     this.render();
     return true;
   }
@@ -2131,10 +2146,10 @@ export class MusicMaker {
       (key==="left arrow" || key==="right arrow" || key==="up arrow" || key==="down arrow")) {
       event.preventDefault();
       if (!event.repeat) {
-        if (key==="left arrow") this.moveSelection(0,-1);
-        else if (key==="right arrow") this.moveSelection(0,1);
-        else if (key==="up arrow") this.moveSelection(-1,0);
-        else if (key==="down arrow") this.moveSelection(1,0);
+        if (key==="left arrow") this.moveSelection(0,-1,event.shiftKey);
+        else if (key==="right arrow") this.moveSelection(0,1,event.shiftKey);
+        else if (key==="up arrow") this.moveSelection(-1,0,event.shiftKey);
+        else if (key==="down arrow") this.moveSelection(1,0,event.shiftKey);
       }
       return;
     }
