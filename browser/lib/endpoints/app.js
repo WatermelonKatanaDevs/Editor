@@ -2662,30 +2662,43 @@
           constructor(socket, options = {}) {
             super(options);
             this.encrypted = true;
-            this.authorized = true;
-            this.authorizationError = null;
+            this.authorized = false;
+            this.authorizationError = 'ERR_TLS_VALIDATION_UNAVAILABLE';
             if (socket) {
               this.remoteAddress = socket.remoteAddress;
               this.remotePort = socket.remotePort;
             }
           }
 
-          getPeerCertificate(detailed) {
-            return {
-              subject: { CN: 'localhost' },
-              issuer: { CN: 'localhost' },
-              valid_from: 'Jan 1 00:00:00 2026 GMT',
-              valid_to: 'Jan 1 00:00:00 2036 GMT'
-            };
+          getPeerCertificate(detailed) { return {}; }
+
+          getCipher() { return null; }
+
+          getProtocol() { return null; }
+
+          getEphemeralKeyInfo() { return null; }
+
+          getFinished() { return undefined; }
+
+          getPeerFinished() { return undefined; }
+
+          getSharedSigalgs() { return []; }
+
+          getSession() { return null; }
+
+          getTLSTicket() { return null; }
+
+          getX509Certificate() { return undefined; }
+
+          isSessionReused() { return false; }
+
+          exportKeyingMaterial() {
+            const error = new Error('TLS keying material is unavailable in the simulated browser socket.');
+            error.code = 'ERR_TLS_UNAVAILABLE';
+            throw error;
           }
 
-          getCipher() {
-            return { name: 'TLS_AES_256_GCM_SHA384', version: 'TLSv1.3' };
-          }
-
-          negotiatedProtocol() {
-            return 'http/1.1';
-          }
+          negotiatedProtocol() { return null; }
         }
 
         /**
@@ -5465,6 +5478,237 @@
         https.request = http.request;
         https.get = http.get;
       }
+    })();
+
+
+    // Finalize built-in module contracts and mark unsupported host capabilities explicitly.
+    (function finalizeBuiltinModules() {
+      const EventEmitter = polyfills.events;
+      const Readable = polyfills.stream.Readable;
+      const Writable = polyfills.stream.Writable;
+
+      // module.createRequire must use the same resolver and cache as ordinary require().
+      polyfills.module ||= {};
+      polyfills.module.createRequire = filename => createRequireSync(polyfills.path.resolve(filename));
+      polyfills.module.isBuiltin = specifier => !!getBuiltinPolyfill(String(specifier).replace(/^node:/, ''));
+      polyfills.module.builtinModules = Object.keys(polyfills).filter(name => !name.includes('/'));
+      polyfills.module.syncBuiltinESMExports ||= function() {};
+      polyfills.module.Module ||= class Module {
+        constructor(id = '') {
+          this.id = id;
+          this.filename = id;
+          this.exports = {};
+          this.loaded = false;
+          this.children = [];
+          this.parent = null;
+          this.paths = [];
+        }
+        require(specifier) { return createRequireSync(this.filename)(specifier); }
+      };
+
+      // readline promises interfaces need a real async iterator over line events.
+      if (polyfills.readline?.Interface) {
+        polyfills.readline.Interface.prototype[Symbol.asyncIterator] = function() {
+          const input = this;
+          const queue = [];
+          const waiters = [];
+          let closed = input.closed;
+          input.on('line', line => {
+            if (waiters.length) waiters.shift()({ value: line, done: false });
+            else queue.push(line);
+          });
+          input.once('close', () => {
+            closed = true;
+            while (waiters.length) waiters.shift()({ value: undefined, done: true });
+          });
+          return {
+            next() {
+              if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
+              if (closed) return Promise.resolve({ value: undefined, done: true });
+              return new Promise(resolve => waiters.push(resolve));
+            },
+            return() {
+              input.close();
+              return Promise.resolve({ value: undefined, done: true });
+            },
+            [Symbol.asyncIterator]() { return this; }
+          };
+        };
+      }
+      if (polyfills['readline/promises'] && polyfills.readline) {
+        polyfills['readline/promises'].createInterface = options => {
+          const instance = polyfills.readline.createInterface(options);
+          return {
+            question: query => new Promise(resolve => instance.question(query, resolve)),
+            close: () => instance.close(),
+            pause: () => instance.pause(),
+            resume: () => instance.resume(),
+            [Symbol.asyncIterator]: () => instance[Symbol.asyncIterator]()
+          };
+        };
+      }
+
+      // child_process supports the runtime's virtual terminal, not host OS processes.
+      function unsupportedProcessOperation(operation) {
+        const error = new Error(operation + ' cannot launch operating-system processes from the browser runtime.');
+        error.code = 'ERR_CHILD_PROCESS_UNAVAILABLE';
+        return error;
+      }
+      const childProcess = {
+        exec(command, options, callback) {
+          if (typeof options === 'function') { callback = options; options = {}; }
+          const runner = globalThis.terminalCommand;
+          if (typeof runner !== 'function') {
+            const error = unsupportedProcessOperation('child_process.exec()');
+            if (callback) { queueMicrotask(() => callback(error, '', error.message)); return null; }
+            throw error;
+          }
+          const child = new EventEmitter();
+          child.pid = undefined;
+          child.stdout = new Readable();
+          child.stderr = new Readable();
+          child.stdin = null;
+          child.kill = () => false;
+          child.ref = () => child;
+          child.unref = () => child;
+          Promise.resolve().then(() => runner(String(command))).then(
+            result => {
+              const stdout = result == null ? '' : (typeof result === 'string' ? result : JSON.stringify(result));
+              if (stdout) child.stdout.push(Buffer.from(stdout));
+              child.stdout.push(null);
+              child.stderr.push(null);
+              child.exitCode = 0;
+              child.emit('exit', 0, null);
+              child.emit('close', 0, null);
+              callback?.(null, stdout, '');
+            },
+            error => {
+              const stderr = String(error?.message || error);
+              child.stderr.push(Buffer.from(stderr));
+              child.stderr.push(null);
+              child.stdout.push(null);
+              child.exitCode = 1;
+              child.emit('error', error);
+              child.emit('exit', 1, null);
+              child.emit('close', 1, null);
+              callback?.(error, '', stderr);
+            }
+          );
+          return child;
+        },
+        execFile(file, args, options, callback) {
+          if (!Array.isArray(args)) { callback = options || callback; options = args || {}; args = []; }
+          if (typeof options === 'function') { callback = options; options = {}; }
+          const quote = value => '"' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+          return childProcess.exec([file, ...args].map(quote).join(' '), options, callback);
+        },
+        spawn(command, args, options = {}) {
+          if (!Array.isArray(args)) { options = args || {}; args = []; }
+          const child = new EventEmitter();
+          child.pid = undefined;
+          child.killed = false;
+          child.exitCode = null;
+          child.signalCode = null;
+          child.stdin = options.stdio === 'ignore' ? null : new Writable();
+          child.stdout = options.stdio === 'ignore' ? null : new Readable();
+          child.stderr = options.stdio === 'ignore' ? null : new Readable();
+          child.kill = () => { child.killed = true; child.emit('close', null, 'SIGTERM'); return true; };
+          child.ref = () => child;
+          child.unref = () => child;
+          queueMicrotask(() => child.emit('spawn'));
+          Promise.resolve().then(() => {
+            if (child.killed) return;
+            if (typeof globalThis.terminalCommand !== 'function') throw unsupportedProcessOperation('child_process.spawn()');
+            return globalThis.terminalCommand([command, ...args].map(String).join(' '));
+          }).then(
+            result => {
+              if (child.killed) return;
+              if (child.stdout && result != null) child.stdout.push(Buffer.from(typeof result === 'string' ? result : JSON.stringify(result)));
+              child.stdout?.push(null);
+              child.stderr?.push(null);
+              child.exitCode = 0;
+              child.emit('exit', 0, null);
+              child.emit('close', 0, null);
+            },
+            error => {
+              if (child.stderr) child.stderr.push(Buffer.from(String(error?.message || error)));
+              child.stderr?.push(null);
+              child.stdout?.push(null);
+              child.exitCode = 1;
+              child.emit('error', error);
+              child.emit('exit', 1, null);
+              child.emit('close', 1, null);
+            }
+          );
+          return child;
+        },
+        fork() { throw unsupportedProcessOperation('child_process.fork()'); },
+        execSync(command) {
+          if (typeof globalThis.terminalCommand !== 'function') throw unsupportedProcessOperation('child_process.execSync()');
+          throw new Error('child_process.execSync() is unavailable because the virtual terminal is asynchronous.');
+        },
+        spawnSync() {
+          throw new Error('child_process.spawnSync() is unavailable because the virtual terminal is asynchronous.');
+        },
+        constants: { SIGTERM: 15, SIGKILL: 9, SIGINT: 2 }
+      };
+      polyfills.child_process = childProcess;
+
+      // Worker threads do not exist here. Expose safe main-thread metadata and reject creation.
+      polyfills.worker_threads = {
+        isMainThread: true,
+        is内部Thread: false,
+        threadId: 0,
+        parentPort: null,
+        workerData: undefined,
+        SHARE_ENV: Object.freeze({}),
+        Worker: class Worker {
+          constructor() {
+            const error = new Error('worker_threads.Worker is unavailable in the browser runtime.');
+            error.code = 'ERR_WORKER_UNAVAILABLE';
+            throw error;
+          }
+        },
+        MessageChannel: globalThis.MessageChannel,
+        MessagePort: globalThis.MessagePort,
+        receiveMessageOnPort: () => undefined,
+        resourceLimits: {}
+      };
+
+      // DNS and datagram sockets cannot be exposed as native browser capabilities.
+      const dnsError = hostname => {
+        const error = new Error('DNS lookup is not exposed by the browser runtime: ' + hostname);
+        error.code = 'ENOTFOUND';
+        error.hostname = hostname;
+        return error;
+      };
+      polyfills.dns = {
+        lookup(hostname, options, callback) {
+          if (typeof options === 'function') callback = options;
+          queueMicrotask(() => callback?.(dnsError(hostname)));
+        },
+        resolve(hostname, recordType, callback) {
+          if (typeof recordType === 'function') callback = recordType;
+          queueMicrotask(() => callback?.(dnsError(hostname)));
+        },
+        resolve4(hostname, callback) { queueMicrotask(() => callback?.(dnsError(hostname))); },
+        resolve6(hostname, callback) { queueMicrotask(() => callback?.(dnsError(hostname))); },
+        reverse(address, callback) { queueMicrotask(() => callback?.(dnsError(address))); },
+        promises: {
+          lookup: async hostname => { throw dnsError(hostname); },
+          resolve: async hostname => { throw dnsError(hostname); },
+          resolve4: async hostname => { throw dnsError(hostname); },
+          resolve6: async hostname => { throw dnsError(hostname); },
+          reverse: async address => { throw dnsError(address); }
+        }
+      };
+      polyfills.dgram = {
+        createSocket() {
+          const error = new Error('UDP datagram sockets are unavailable in the browser runtime.');
+          error.code = 'ERR_DGRAM_UNAVAILABLE';
+          throw error;
+        }
+      };
     })();
 
     // --- Node Module Resolver System ---
