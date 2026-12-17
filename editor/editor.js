@@ -3199,7 +3199,10 @@ window.__editorInitPromise = (async function () {
       state.lastSavedAt = Number(options.lastSavedAt || recent?.lastSavedAt || 0);
     }
     state.workbench.reset();
-    if (options.isTemplate || options.forceDefaultLayout) {
+    const startupLayout = state.runConfig?.config?.startupLayout;
+    if (startupLayout?.workbench?.root && restoreWorkspaceLayout(startupLayout)) {
+      // An archive can provide its own initial editor arrangement.
+    } else if (options.isTemplate || options.forceDefaultLayout) {
       applyProjectLayout(true);
     } else if (!openFirst) {
       applyProjectLayout(false);
