@@ -11416,7 +11416,7 @@
 
     async _flushWorkerFilesystem() {
       if (this._destroyed) return false;
-      if (!this.worker) await this.contextReady;
+      await this.contextReady;
       if (!this.worker || this._destroyed) return false;
       await this._sendWorkerRpc('flushFilesystem', {});
       return true;
@@ -11894,8 +11894,7 @@
 
     async flushFilesystem() {
       if (!this.filesystem || this._destroyed) return false;
-      await this._flushWorkerFilesystem();
-      await this.filesystem.flushPersistence?.();
+      await this.filesystem.flush();
       return true;
     }
 
