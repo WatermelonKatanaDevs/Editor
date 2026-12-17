@@ -4525,7 +4525,9 @@ window.__editorInitPromise = (async function () {
       window.removeEventListener('wk-local-git-connection-changed', localGitConnectionChanged);
       githubUnsubscribe?.();
       modal.remove();
+      if (state.closeProjectChooser === closeChooser) state.closeProjectChooser = null;
     };
+    state.closeProjectChooser = closeChooser;
     const templatesEl = modal.querySelector('[data-templates]');
     const renderTemplates = async () => {
       try {
@@ -4881,9 +4883,10 @@ window.__editorInitPromise = (async function () {
     openBuiltin,
     showSidebar: name => state.sidebarController?.show?.(name),
     openRemoteProject: options => openRemoteImportModal(options),
-    importZip: async (blob, name = 'CDO Export.zip') => {
+    importZip: async (blob, name = 'Imported Project.zip') => {
       if (!(blob instanceof Blob)) throw new TypeError('A ZIP Blob is required.');
       const fileName = /\\.zip$/i.test(String(name)) ? String(name) : String(name) + '.zip';
+      state.closeProjectChooser?.();
       closeImportModal();
       await openZipFile(new File([blob], fileName, {type:'application/zip'}));
       return true;
