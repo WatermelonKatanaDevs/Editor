@@ -550,7 +550,7 @@
     }
 
     async exportZip(options = {}) {
-      await this._flushHandlers();
+      await this.flush();
       return await this.provider.exportZip(options);
     }
   }
@@ -701,6 +701,9 @@
       if (this.sync) {
         await this.flush();
         return null;
+      }
+      for (const path of this.directories) {
+        if (path) this._queuePersist(() => this._persistDirectory(path));
       }
       for (const [path, binary] of this.cache) this._queuePersist(() => this._persistFile(path, binary));
       await this.flush();
