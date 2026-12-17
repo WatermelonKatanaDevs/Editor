@@ -443,31 +443,36 @@
       return await this.permissionState();
     }
 
+    async _flushHandlers() {
+      for (const handler of [...this.flushHandlers]) await handler();
+    }
+
     async flushPersistence() {
       if (typeof this.provider.flush === 'function') await this.provider.flush();
       return true;
     }
 
     async flush() {
-      for (const handler of [...this.flushHandlers]) await handler();
+      await this._flushHandlers();
       return await this.flushPersistence();
     }
 
     async save() {
       if (!this.canSave()) throw new Error('This workspace does not have a writable File System API source.');
-      await this.flush();
+      await this._flushHandlers();
       return await this.provider.save();
     }
 
     async saveAs(suggestedName = 'workspace.zip') {
       if (typeof showSaveFilePicker !== 'function') throw new Error('The File System Access API is unavailable.');
       if (typeof JSZip === 'undefined') throw new Error('JSZip library required.');
+      await this.flush();
       const handle = await showSaveFilePicker({
         suggestedName,
         types: [{ description: 'ZIP project', accept: { 'application/zip': ['.zip'] } }]
       });
       if (!handle) return false;
-      const blob = await this.exportZip();
+      const blob = await this.provider.exportZip();
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -481,7 +486,7 @@
     }
 
     async exportZip(options = {}) {
-      await this.flush();
+      await this._flushHandlers();
       return await this.provider.exportZip(options);
     }
   }
@@ -629,6 +634,7 @@
       return true;
     }
     async save() {
+      if (this.sync) return await this.flush().then(() => null);
       for (const [path, binary] of this.cache) this._queuePersist(() => this._persistFile(path, binary));
       await this.flush();
       return null;
@@ -754,6 +760,7 @@
     }
     async save() {
       await this.flush();
+      if (this.sync) return null;
       return await this._writeArchive();
     }
     async exportZip(options = {}) {
