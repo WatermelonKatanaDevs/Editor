@@ -634,7 +634,10 @@
       return true;
     }
     async save() {
-      if (this.sync) return await this.flush().then(() => null);
+      if (this.sync) {
+        await this.flush();
+        return null;
+      }
       for (const [path, binary] of this.cache) this._queuePersist(() => this._persistFile(path, binary));
       await this.flush();
       return null;
