@@ -6062,7 +6062,6 @@
           child.stdout.push(null);
           child.stderr.push(null);
           if (callback) callback(error, '', error.message);
-          if (child.listenerCount('error')) child.emit('error', error);
           else {
             try { child.emit('error', error); }
             catch (unhandledError) { globalThis.setTimeout(() => { throw unhandledError; }, 0); }
