@@ -72,7 +72,13 @@
     _notifyChange(change) {
       if (this.remoteChangeDepth) return;
       const event = { ...change, revision: this.revision };
-      for (const listener of [...this.changeListeners]) listener(event);
+      for (const listener of [...this.changeListeners]) {
+        try {
+          listener(event);
+        } catch (error) {
+          queueMicrotask(() => { throw error; });
+        }
+      }
     }
 
     applyRemoteChange(change, origin = null) {
