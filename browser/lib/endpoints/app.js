@@ -4557,6 +4557,285 @@
       };
     })();
 
+
+    // Remaining common Node APIs and explicit compatibility boundaries.
+    (function addCommonNodeModules() {
+      const EventEmitter = polyfills.events;
+      const fs = polyfills.fs;
+
+      // RFC 3492 Punycode encoder/decoder, used for internationalized hostnames.
+      const punycode = polyfills.punycode;
+      if (punycode) {
+        const BASE = 36, TMIN = 1, TMAX = 26, SKEW = 38, DAMP = 700, INITIAL_BIAS = 72, INITIAL_N = 128;
+        const adapt = (deltaValue, pointCount, firstTime) => {
+          let delta = firstTime ? Math.floor(deltaValue / DAMP) : Math.floor(deltaValue / 2);
+          delta += Math.floor(delta / pointCount);
+          let k = 0;
+          while (delta > Math.floor(((BASE - TMIN) * TMAX) / 2)) {
+            delta = Math.floor(delta / (BASE - TMIN));
+            k += BASE;
+          }
+          return k + Math.floor(((BASE - TMIN + 1) * delta) / (delta + SKEW));
+        };
+        const digitToBasic = digit => String.fromCharCode(digit + 22 + 75 * (digit < 26));
+        const basicToDigit = code => {
+          if (code >= 48 && code <= 57) return code - 22;
+          if (code >= 65 && code <= 90) return code - 65;
+          if (code >= 97 && code <= 122) return code - 97;
+          return BASE;
+        };
+        punycode.encode = function(input) {
+          const points = Array.from(String(input), character => character.codePointAt(0));
+          let output = points.filter(point => point < 0x80).map(point => String.fromCharCode(point)).join('');
+          const basicLength = output.length;
+          let handled = basicLength;
+          let n = INITIAL_N;
+          let delta = 0;
+          let bias = INITIAL_BIAS;
+          if (basicLength && handled < points.length) output += '-';
+          while (handled < points.length) {
+            let minimum = Infinity;
+            for (const point of points) if (point >= n && point < minimum) minimum = point;
+            if (!Number.isFinite(minimum)) throw new RangeError('Invalid Punycode input.');
+            delta += (minimum - n) * (handled + 1);
+            n = minimum;
+            for (const point of points) {
+              if (point < n) delta++;
+              if (point !== n) continue;
+              let q = delta;
+              for (let k = BASE; ; k += BASE) {
+                const threshold = k <= bias ? TMIN : (k >= bias + TMAX ? TMAX : k - bias);
+                if (q < threshold) break;
+                const code = threshold + ((q - threshold) % (BASE - threshold));
+                output += digitToBasic(code);
+                q = Math.floor((q - threshold) / (BASE - threshold));
+              }
+              output += digitToBasic(q);
+              bias = adapt(delta, handled + 1, handled === basicLength);
+              delta = 0;
+              handled++;
+            }
+            delta++;
+            n++;
+          }
+          return output;
+        };
+        punycode.decode = function(input) {
+          const value = String(input);
+          const output = [];
+          const delimiter = value.lastIndexOf('-');
+          let index = 0;
+          if (delimiter >= 0) {
+            for (let cursor = 0; cursor < delimiter; cursor++) output.push(value.charCodeAt(cursor));
+            index = delimiter + 1;
+          }
+          let n = INITIAL_N, bias = INITIAL_BIAS, insertion = 0;
+          while (index < value.length) {
+            const oldInsertion = insertion;
+            let weight = 1;
+            for (let k = BASE; ; k += BASE) {
+              if (index >= value.length) throw new RangeError('Invalid Punycode input.');
+              const digit = basicToDigit(value.charCodeAt(index++));
+              if (digit >= BASE) throw new RangeError('Invalid Punycode input.');
+              insertion += digit * weight;
+              const threshold = k <= bias ? TMIN : (k >= bias + TMAX ? TMAX : k - bias);
+              if (digit < threshold) break;
+              weight *= BASE - threshold;
+            }
+            const count = output.length + 1;
+            bias = adapt(insertion - oldInsertion, count, oldInsertion === 0);
+            n += Math.floor(insertion / count);
+            insertion %= count;
+            if (n > 0x10ffff) throw new RangeError('Invalid Punycode code point.');
+            output.splice(insertion, 0, n);
+            insertion++;
+          }
+          return String.fromCodePoint(...output);
+        };
+        punycode.toASCII = function(domain) {
+          return String(domain).split('.').map(label =>
+            /[^\x00-\x7f]/.test(label) ? 'xn--' + punycode.encode(label) : label
+          ).join('.');
+        };
+        punycode.toUnicode = function(domain) {
+          return String(domain).split('.').map(label =>
+            /^xn--/i.test(label) ? punycode.decode(label.slice(4)) : label
+          ).join('.');
+        };
+      }
+
+      // Add the small assert subset to the legacy runtime, which previously had none.
+      if (!polyfills.assert) {
+        const assert = function(value, message) {
+          if (!value) {
+            const error = new Error(message || 'The expression evaluated to a falsy value.');
+            error.name = 'AssertionError';
+            error.code = 'ERR_ASSERTION';
+            error.actual = value;
+            error.expected = true;
+            throw error;
+          }
+        };
+        assert.ok = assert;
+        assert.equal = (actual, expected, message) => { if (actual != expected) throw new Error(message || 'Values are not equal.'); };
+        assert.notEqual = (actual, expected, message) => { if (actual == expected) throw new Error(message || 'Values are equal.'); };
+        assert.strictEqual = (actual, expected, message) => { if (!Object.is(actual, expected)) throw new Error(message || 'Values are not strictly equal.'); };
+        assert.notStrictEqual = (actual, expected, message) => { if (Object.is(actual, expected)) throw new Error(message || 'Values are strictly equal.'); };
+        assert.deepStrictEqual = (actual, expected, message) => {
+          const equal = (left, right, seen = new Map()) => {
+            if (Object.is(left, right)) return true;
+            if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+            if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
+            if (seen.get(left) === right) return true;
+            seen.set(left, right);
+            const leftKeys = Reflect.ownKeys(left), rightKeys = Reflect.ownKeys(right);
+            return leftKeys.length === rightKeys.length && leftKeys.every(key =>
+              rightKeys.includes(key) && equal(left[key], right[key], seen)
+            );
+          };
+          if (!equal(actual, expected)) throw new Error(message || 'Values are not deeply equal.');
+        };
+        assert.throws = (callback, expected, message) => {
+          let thrown;
+          try { callback(); } catch (error) { thrown = error; }
+          if (!thrown) throw new Error(message || 'Missing expected exception.');
+          if (expected instanceof RegExp && !expected.test(thrown.message)) throw thrown;
+          if (typeof expected === 'function' && !(thrown instanceof expected)) throw thrown;
+          return thrown;
+        };
+        assert.rejects = async (value, expected) => {
+          try { await (typeof value === 'function' ? value() : value); }
+          catch (error) {
+            if (expected instanceof RegExp && !expected.test(error.message)) throw error;
+            if (typeof expected === 'function' && !(error instanceof expected)) throw error;
+            return error;
+          }
+          throw new Error('Missing expected rejection.');
+        };
+        assert.ifError = error => { if (error) throw error; };
+        assert.fail = message => { throw new Error(message || 'Failed'); };
+        assert.AssertionError = Error;
+        assert.strict = Object.assign(function(value, message) { if (!value) throw new Error(message || 'Assertion failed.'); }, assert);
+        assert.strict.equal = assert.strict.strictEqual;
+        assert.strict.notEqual = assert.strict.notStrictEqual;
+        polyfills.assert = assert;
+      }
+
+      // Additional OS metadata expected by packages.
+      const os = polyfills.os;
+      if (os) {
+        os.tmpdir ||= () => '/tmp';
+        os.homedir ||= () => '/home/user';
+        os.type ||= () => 'Browser';
+        os.endianness ||= () => {
+          const bytes = new Uint8Array(new Uint16Array([1]).buffer);
+          return bytes[0] === 1 ? 'LE' : 'BE';
+        };
+        os.availableParallelism ||= () => 1;
+        os.machine ||= () => 'x64';
+      }
+
+      // Timers and promise-based stream modules.
+      polyfills['stream/promises'] = polyfills.stream.promises;
+      polyfills['assert/strict'] = polyfills.assert.strict;
+      polyfills['fs/promises'] = fs.promises;
+      polyfills['timers/promises'] ||= {
+        setTimeout: (delay, value, options = {}) => new Promise((resolve, reject) => {
+          const timer = globalThis.setTimeout(() => resolve(value), delay);
+          if (options.signal) {
+            if (options.signal.aborted) {
+              globalThis.clearTimeout(timer);
+              reject(options.signal.reason || new DOMException('Aborted', 'AbortError'));
+            } else options.signal.addEventListener('abort', () => {
+              globalThis.clearTimeout(timer);
+              reject(options.signal.reason || new DOMException('Aborted', 'AbortError'));
+            }, { once: true });
+          }
+        }),
+        setImmediate: value => new Promise(resolve => globalThis.setTimeout(() => resolve(value), 0)),
+        setInterval: (delay, value, options = {}) => ({
+          async *[Symbol.asyncIterator]() {
+            while (!options.signal?.aborted) {
+              await new Promise(resolve => globalThis.setTimeout(resolve, delay));
+              if (options.signal?.aborted) break;
+              yield value;
+            }
+          }
+        })
+      };
+      polyfills['util/types'] = polyfills.util.types || {};
+      polyfills['readline'] = (function() {
+        const readline = {};
+        function Interface(options = {}) {
+          EventEmitter.call(this);
+          this.input = options.input;
+          this.output = options.output;
+          this.terminal = !!options.terminal;
+          this.closed = false;
+          this._lineBuffer = '';
+          this._questionCallbacks = [];
+          this._onData = chunk => {
+            this._lineBuffer += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk, { stream: true });
+            const lines = this._lineBuffer.split(/\r?\n/);
+            this._lineBuffer = lines.pop();
+            for (const line of lines) {
+              this.emit('line', line);
+              const callback = this._questionCallbacks.shift();
+              if (callback) callback(line);
+            }
+          };
+          this._onEnd = () => { if (this._lineBuffer) this.emit('line', this._lineBuffer); this.close(); };
+          this.input?.on?.('data', this._onData);
+          this.input?.once?.('end', this._onEnd);
+        }
+        Object.setPrototypeOf(Interface.prototype, EventEmitter.prototype);
+        Interface.prototype.setPrompt = function(prompt) { this.promptText = String(prompt); };
+        Interface.prototype.prompt = function() { this.output?.write?.(this.promptText || '> '); };
+        Interface.prototype.question = function(query, callback) {
+          this.output?.write?.(String(query));
+          if (typeof callback === 'function') this._questionCallbacks.push(callback);
+        };
+        Interface.prototype.close = function() {
+          if (this.closed) return;
+          this.closed = true;
+          this.input?.removeListener?.('data', this._onData);
+          this.input?.removeListener?.('end', this._onEnd);
+          this.emit('close');
+        };
+        Interface.prototype.pause = function() { this.input?.pause?.(); return this; };
+        Interface.prototype.resume = function() { this.input?.resume?.(); return this; };
+        readline.Interface = Interface;
+        readline.createInterface = options => new Interface(options);
+        return readline;
+      })();
+      polyfills['readline/promises'] = {
+        createInterface: options => {
+          const instance = polyfills.readline.createInterface(options);
+          return {
+            question: query => new Promise(resolve => instance.question(query, resolve)),
+            close: () => instance.close(),
+            pause: () => instance.pause(),
+            resume: () => instance.resume(),
+            [Symbol.asyncIterator]: () => instance[Symbol.asyncIterator]?.()
+          };
+        }
+      };
+
+      // Native browser crypto is secure; never substitute a fake digest.
+      if (polyfills.crypto) {
+        polyfills.crypto.webcrypto = globalThis.crypto;
+        polyfills.crypto.randomUUID ||= () => {
+          if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+          const bytes = new Uint8Array(16);
+          globalThis.crypto.getRandomValues(bytes);
+          bytes[6] = (bytes[6] & 15) | 64;
+          bytes[8] = (bytes[8] & 63) | 128;
+          const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+          return hex.slice(0,8) + '-' + hex.slice(8,12) + '-' + hex.slice(12,16) + '-' + hex.slice(16,20) + '-' + hex.slice(20);
+        };
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
