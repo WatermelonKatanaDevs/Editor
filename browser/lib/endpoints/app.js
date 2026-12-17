@@ -9602,6 +9602,7 @@
 
       const requireSync = createRequireSync(resolvedPath);
       
+      const moduleSource = String(cached.rawSource ?? '') + '\n//# sourceURL=' + String(resolvedPath).replace(/[\r\n]/g, '');
       const factory = new Function(
         'exports',
         'require',
@@ -9610,7 +9611,7 @@
         '__dirname',
         'global',
         'console',
-        cached.rawSource
+        moduleSource
       );
 
 
@@ -9655,6 +9656,12 @@
           exp.default.log = safeConsole.log;
         }
       } catch (err) {
+        if (err && (typeof err === 'object' || typeof err === 'function')) {
+          err.modulePath ||= resolvedPath;
+          if (err.stack && !String(err.stack).includes(resolvedPath)) {
+            err.stack = String(err.stack) + '\n    at module ' + resolvedPath;
+          }
+        }
         // If execution fails, reset loaded state so it doesn't leave a broken partial export cached permanently
         cached.loaded = false;
         moduleCache.delete(resolvedPath);
@@ -11152,10 +11159,13 @@
           if (message.type === 'event' || message.type === 'rpcResult' || message.type === 'initError') this._handleWorkerMessage(message);
         };
         worker.onerror = event => {
-          const error = new Error(event.message || 'Node emulator Worker failed');
-          error.filename = event.filename || '';
-          error.lineno = event.lineno || 0;
-          error.colno = event.colno || 0;
+          const error = event.error instanceof Error
+            ? event.error
+            : new Error(event.message || 'Node emulator Worker failed');
+          if (event.message && error.message !== event.message && !error.message) error.message = event.message;
+          error.filename ||= event.filename || '';
+          error.lineno ||= event.lineno || 0;
+          error.colno ||= event.colno || 0;
 
           // Reject pending RPCs before notifying listeners. An error listener
           // must not prevent the worker from being shut down or leave RPCs
