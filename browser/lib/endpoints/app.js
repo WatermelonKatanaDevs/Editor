@@ -4484,36 +4484,159 @@
       };
       fs.readdirSync = function(dirPath = '.', options = {}) {
         if (typeof options === 'string') options = { encoding: options };
-        const underlying = underlyingFS();
+        const underlying = getUnderlyingFS();
         const physical = resolvePhysicalPath(dirPath);
-        const entries = underlying.readdirSync?.(physical);
-        if (!entries) {
-          const error = createFSError(
-            underlying.existsSync(physical) ? 'ENOTDIR' : 'ENOENT',
-            'scandir',
-            dirPath
-          );
+        const names = underlying.readdirSync?.(physical);
+        if (!names) {
+          const error = new Error("ENOENT: no such directory, scandir '" + dirPath + "'");
+          error.code = 'ENOENT';
+          error.syscall = 'scandir';
+          error.path = dirPath;
           throw error;
         }
-        const names = entries.slice().sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-        if (!options.withFileTypes) return names;
-        return names.map(name => {
-          const childPath = polyfills.path.join(String(dirPath), name);
-          const childDirectory = !!underlying.isDirectorySync?.(resolvePhysicalPath(childPath));
+        const values = names.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        if (!options.withFileTypes) return values;
+        return values.map(name => {
+          const fullPath = path.join(String(dirPath), name);
+          const directory = underlying.isDirectorySync?.(resolvePhysicalPath(fullPath)) || false;
           return {
-            name,
-            parentPath: String(dirPath),
-            path: String(dirPath),
-            isFile: () => !childDirectory,
-            isDirectory: () => childDirectory,
-            isBlockDevice: () => false,
-            isCharacterDevice: () => false,
-            isSymbolicLink: () => false,
-            isFIFO: () => false,
-            isSocket: () => false
+            name, parentPath: String(dirPath), path: String(dirPath),
+            isFile: () => !directory, isDirectory: () => directory,
+            isBlockDevice: () => false, isCharacterDevice: () => false,
+            isSymbolicLink: () => false, isFIFO: () => false, isSocket: () => false
           };
         });
       };
+
+      // Node's callback API is asynchronous. Keep callback execution outside
+      // the filesystem try/catch so exceptions thrown by user callbacks are
+      // not mistaken for filesystem failures or delivered a second time.
+      fs.readdir = function(dirPath, options, callback) {
+        if (typeof options === 'function') {
+          callback = options;
+          options = {};
+        } else if (options == null) {
+          options = {};
+        }
+        if (typeof callback !== 'function') {
+          throw new TypeError('The "callback" argument must be of type function.');
+        }
+        queueMicrotask(() => {
+          let entries;
+          try {
+            entries = fs.readdirSync(dirPath, options);
+          } catch (error) {
+            callback(error);
+            return;
+          }
+          callback(null, entries);
+        });
+      };
+      const originalStatSync = fs.statSync.bind(fs);
+      fs.statSync = function(filePath) {
+        const underlying = getUnderlyingFS();
+        const physical = resolvePhysicalPath(filePath);
+        if (underlying.isDirectorySync?.(physical)) {
+          const now = new Date();
+          return {
+            dev: 0, ino: 0, mode: 16877, nlink: 1, uid: 0, gid: 0, rdev: 0,
+            size: 0, blksize: 4096, blocks: 0, atime: now, mtime: now, ctime: now, birthtime: now,
+            isFile: () => false, isDirectory: () => true, isBlockDevice: () => false,
+            isCharacterDevice: () => false, isSymbolicLink: () => false, isFIFO: () => false, isSocket: () => false
+          };
+        }
+        const stats = originalStatSync(filePath);
+        stats.dev ??= 0; stats.nlink ??= 1; stats.blksize ??= 4096; stats.blocks ??= Math.ceil(stats.size / 512);
+        stats.atime ??= stats.mtime; stats.atimeMs ??= stats.atime?.getTime?.() || 0;
+        stats.mtimeMs ??= stats.mtime?.getTime?.() || 0; stats.ctimeMs ??= stats.ctime?.getTime?.() || 0;
+        stats.birthtimeMs ??= stats.birthtime?.getTime?.() || 0;
+        stats.isBlockDevice ||= () => false;
+        stats.isCharacterDevice ||= () => false;
+        stats.isSymbolicLink ||= () => false;
+        stats.isFIFO ||= () => false;
+        stats.isSocket ||= () => false;
+        return stats;
+      };
+      fs.lstatSync = fs.statSync;
+      fs.rmdirSync = function(dirPath, options = {}) {
+        const underlying = getUnderlyingFS();
+        const physical = resolvePhysicalPath(dirPath);
+        if (!underlying.isDirectorySync?.(physical)) {
+          const error = new Error("ENOENT: no such directory, rmdir '" + dirPath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        const entries = underlying.readdirSync?.(physical) || [];
+        if (entries.length && !options.recursive) {
+          const error = new Error("ENOTEMPTY: directory not empty, rmdir '" + dirPath + "'");
+          error.code = 'ENOTEMPTY';
+          throw error;
+        }
+        if (typeof underlying.deleteDirectorySync !== 'function') throw new Error('Directory deletion is unavailable.');
+        underlying.deleteDirectorySync(physical);
+      };
+      fs.rmSync = function(targetPath, options = {}) {
+        if (!fs.existsSync(targetPath)) {
+          if (options.force) return;
+          const error = new Error("ENOENT: no such file or directory, rm '" + targetPath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        if (fs.statSync(targetPath).isDirectory()) {
+          if (!options.recursive) {
+            const error = new Error("ERR_FS_EISDIR: Path is a directory; use recursive: true to remove it.");
+            error.code = 'ERR_FS_EISDIR';
+            throw error;
+          }
+          return fs.rmdirSync(targetPath, { recursive: true });
+        }
+        return fs.unlinkSync(targetPath);
+      };
+      fs.mkdirSync = function(dirPath, options = {}) {
+        const underlying = getUnderlyingFS();
+        if (fs.existsSync(dirPath)) {
+          if (options.recursive) return undefined;
+          const error = new Error("EEXIST: file already exists, mkdir '" + dirPath + "'");
+          error.code = 'EEXIST';
+          throw error;
+        }
+        if (typeof underlying.mkdirSync !== 'function') throw new Error('Directory creation is unavailable.');
+        if (!options.recursive) {
+          const parent = path.dirname(path.resolve(dirPath));
+          if (parent !== '/' && !underlying.isDirectorySync?.(resolvePhysicalPath(parent))) {
+            const error = new Error("ENOENT: no such directory, mkdir '" + dirPath + "'");
+            error.code = 'ENOENT';
+            throw error;
+          }
+        }
+        underlying.mkdirSync(resolvePhysicalPath(dirPath));
+        return undefined;
+      };
+
+      fs.mkdirSync = function(dirPath, options = {}) {
+        const underlying = underlyingFS();
+        const physical = resolvePhysicalPath(dirPath);
+        if (underlying.existsSync(physical) || underlying.isDirectorySync?.(physical)) {
+          if (options.recursive && underlying.isDirectorySync?.(physical)) return undefined;
+          throw createFSError('EEXIST', 'mkdir', dirPath);
+        }
+        const parent = polyfills.path.dirname(physical);
+        if (!options.recursive && parent && parent !== '.' && !underlying.isDirectorySync?.(parent)) {
+          throw createFSError('ENOENT', 'mkdir', dirPath);
+        }
+        if (typeof underlying.mkdirSync !== 'function') throw new Error('Directory creation is unavailable.');
+        underlying.mkdirSync(physical);
+        return undefined;
+      };
+      fs.unlinkSync = function(filePath) {
+        const underlying = underlyingFS();
+        const physical = resolvePhysicalPath(filePath);
+        if (underlying.isDirectorySync?.(physical)) throw createFSError('EISDIR', 'unlink', filePath);
+        if (!underlying.existsSync(physical)) throw createFSError('ENOENT', 'unlink', filePath);
+        if (typeof underlying.deleteFileSync !== 'function') throw new Error('File deletion is unavailable.');
+        if (!underlying.deleteFileSync(physical)) throw createFSError('ENOENT', 'unlink', filePath);
+      };
+
       fs.createReadStream = function(filePath, options = {}) {
         const output = new fs.ReadStream(filePath, options);
         output.path = filePath;
@@ -5631,29 +5754,8 @@
         if (typeof options === 'string') options = { encoding: options };
         const underlying = underlyingFS();
         const physical = resolvePhysicalPath(dirPath);
-        let entries = typeof underlying.readdirSync === 'function'
-          ? underlying.readdirSync(physical)
-          : null;
-
-        // The workspace VFS exposes listFilesSync(), not necessarily
-        // readdirSync(). Derive immediate children from its file index so
-        // normal directory reads work with both filesystem implementations.
-        if (entries == null && typeof underlying.listFilesSync === 'function') {
-          const prefix = physical ? (physical.endsWith('/') ? physical : physical + '/') : '';
-          const childNames = new Set();
-          for (const filePath of underlying.listFilesSync()) {
-            if (!filePath.startsWith(prefix)) continue;
-            const remainder = filePath.slice(prefix.length);
-            if (!remainder) continue;
-            childNames.add(remainder.split('/')[0]);
-          }
-          entries = Array.from(childNames);
-        }
-
-        if (entries == null && underlying.isDirectorySync?.(physical)) {
-          entries = [];
-        }
-        if (entries == null) {
+        const entries = underlying.readdirSync?.(physical);
+        if (!entries) {
           const error = createFSError(
             underlying.existsSync(physical) ? 'ENOTDIR' : 'ENOENT',
             'scandir',
