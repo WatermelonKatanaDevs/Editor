@@ -8803,6 +8803,7 @@
 
       const requireSync = createRequireSync(resolvedPath);
       
+      const moduleSource = String(cached.rawSource ?? '') + '\n//# sourceURL=' + String(resolvedPath).replace(/[\r\n]/g, '');
       const factory = new Function(
         'exports',
         'require',
@@ -8812,7 +8813,7 @@
         'process',
         'global',
         'console',
-        cached.rawSource
+        moduleSource
       );
 
       const simulatedProcess = {
@@ -8890,6 +8891,12 @@
           exp.default.log = safeConsole.log;
         }
       } catch (err) {
+        if (err && (typeof err === 'object' || typeof err === 'function')) {
+          err.modulePath ||= resolvedPath;
+          if (err.stack && !String(err.stack).includes(resolvedPath)) {
+            err.stack = String(err.stack) + '\n    at module ' + resolvedPath;
+          }
+        }
         // If execution fails, reset loaded state so it doesn't leave a broken partial export cached permanently
         cached.loaded = false;
         moduleCache.delete(resolvedPath);
