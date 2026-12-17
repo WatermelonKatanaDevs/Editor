@@ -4817,6 +4817,159 @@
       }
     })();
 
+
+    // Finish Node Buffer typed-array conversion and integer read/write methods.
+    (function completeBufferNumerics() {
+      const BufferClass = polyfills.buffer.Buffer;
+      const originalFrom = BufferClass.from.bind(BufferClass);
+
+      BufferClass.from = function(value, encodingOrOffset, length) {
+        if (ArrayBuffer.isView(value)) {
+          if (value instanceof DataView) return originalFrom(new Uint8Array(0));
+          return originalFrom(Uint8Array.from(value));
+        }
+        return originalFrom(value, encodingOrOffset, length);
+      };
+
+      function checkRange(buffer, offset, byteLength) {
+        if (!Number.isInteger(offset) || offset < 0 || offset + byteLength > buffer.length) {
+          throw new RangeError('The value of "offset" is out of range. It must be >= 0 and <= ' + Math.max(0, buffer.length - byteLength) + '. Received ' + offset);
+        }
+      }
+      function checkByteLength(byteLength, maximum = 6) {
+        if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > maximum) {
+          throw new RangeError('The "byteLength" argument must be between 1 and ' + maximum + '. Received ' + byteLength);
+        }
+      }
+      function checkUnsigned(value, byteLength) {
+        const number = Number(value);
+        const maximum = 2 ** (byteLength * 8) - 1;
+        if (!Number.isInteger(number) || number < 0 || number > maximum) {
+          throw new RangeError('The value of "value" is out of range. It must be >= 0 and <= ' + maximum + '. Received ' + value);
+        }
+        return number;
+      }
+      function checkSigned(value, byteLength) {
+        const number = Number(value);
+        const limit = 2 ** (byteLength * 8 - 1);
+        if (!Number.isInteger(number) || number < -limit || number >= limit) {
+          throw new RangeError('The value of "value" is out of range. It must be >= ' + (-limit) + ' and < ' + limit + '. Received ' + value);
+        }
+        return number;
+      }
+
+      BufferClass.prototype.readUIntLE = function(offset, byteLength) {
+        checkByteLength(byteLength);
+        checkRange(this, offset, byteLength);
+        let value = 0;
+        for (let index = byteLength - 1; index >= 0; index--) value = value * 256 + this[offset + index];
+        return value;
+      };
+      BufferClass.prototype.readUIntBE = function(offset, byteLength) {
+        checkByteLength(byteLength);
+        checkRange(this, offset, byteLength);
+        let value = 0;
+        for (let index = 0; index < byteLength; index++) value = value * 256 + this[offset + index];
+        return value;
+      };
+      BufferClass.prototype.readIntLE = function(offset, byteLength) {
+        const value = this.readUIntLE(offset, byteLength);
+        const limit = 2 ** (byteLength * 8 - 1);
+        return value >= limit ? value - 2 ** (byteLength * 8) : value;
+      };
+      BufferClass.prototype.readIntBE = function(offset, byteLength) {
+        const value = this.readUIntBE(offset, byteLength);
+        const limit = 2 ** (byteLength * 8 - 1);
+        return value >= limit ? value - 2 ** (byteLength * 8) : value;
+      };
+      BufferClass.prototype.writeUIntLE = function(value, offset, byteLength) {
+        checkByteLength(byteLength);
+        checkRange(this, offset, byteLength);
+        let number = checkUnsigned(value, byteLength);
+        for (let index = 0; index < byteLength; index++) {
+          this[offset + index] = number & 255;
+          number = Math.floor(number / 256);
+        }
+        return offset + byteLength;
+      };
+      BufferClass.prototype.writeUIntBE = function(value, offset, byteLength) {
+        checkByteLength(byteLength);
+        checkRange(this, offset, byteLength);
+        let number = checkUnsigned(value, byteLength);
+        for (let index = byteLength - 1; index >= 0; index--) {
+          this[offset + index] = number & 255;
+          number = Math.floor(number / 256);
+        }
+        return offset + byteLength;
+      };
+      BufferClass.prototype.writeIntLE = function(value, offset, byteLength) {
+        checkByteLength(byteLength);
+        const number = checkSigned(value, byteLength);
+        return this.writeUIntLE(number < 0 ? number + 2 ** (byteLength * 8) : number, offset, byteLength);
+      };
+      BufferClass.prototype.writeIntBE = function(value, offset, byteLength) {
+        checkByteLength(byteLength);
+        const number = checkSigned(value, byteLength);
+        return this.writeUIntBE(number < 0 ? number + 2 ** (byteLength * 8) : number, offset, byteLength);
+      };
+
+      if (typeof BigInt === 'function') {
+        const readBig = (buffer, offset, littleEndian, signed) => {
+          checkRange(buffer, offset, 8);
+          let value = 0n;
+          if (littleEndian) {
+            for (let index = 7; index >= 0; index--) value = (value << 8n) | BigInt(buffer[offset + index]);
+          } else {
+            for (let index = 0; index < 8; index++) value = (value << 8n) | BigInt(buffer[offset + index]);
+          }
+          if (signed && (value & (1n << 63n))) value -= 1n << 64n;
+          return value;
+        };
+        const writeBig = (buffer, value, offset, littleEndian, signed) => {
+          checkRange(buffer, offset, 8);
+          const number = BigInt(value);
+          const minimum = signed ? -(1n << 63n) : 0n;
+          const maximum = signed ? (1n << 63n) - 1n : (1n << 64n) - 1n;
+          if (number < minimum || number > maximum) throw new RangeError('The value of "value" is out of range.');
+          let bits = number < 0 ? (1n << 64n) + number : number;
+          if (littleEndian) {
+            for (let index = 0; index < 8; index++) {
+              buffer[offset + index] = Number(bits & 255n);
+              bits >>= 8n;
+            }
+          } else {
+            for (let index = 7; index >= 0; index--) {
+              buffer[offset + index] = Number(bits & 255n);
+              bits >>= 8n;
+            }
+          }
+          return offset + 8;
+        };
+        BufferClass.prototype.readBigUInt64LE = function(offset = 0) { return readBig(this, offset, true, false); };
+        BufferClass.prototype.readBigUInt64BE = function(offset = 0) { return readBig(this, offset, false, false); };
+        BufferClass.prototype.readBigInt64LE = function(offset = 0) { return readBig(this, offset, true, true); };
+        BufferClass.prototype.readBigInt64BE = function(offset = 0) { return readBig(this, offset, false, true); };
+        BufferClass.prototype.writeBigUInt64LE = function(value, offset = 0) { return writeBig(this, value, offset, true, false); };
+        BufferClass.prototype.writeBigUInt64BE = function(value, offset = 0) { return writeBig(this, value, offset, false, false); };
+        BufferClass.prototype.writeBigInt64LE = function(value, offset = 0) { return writeBig(this, value, offset, true, true); };
+        BufferClass.prototype.writeBigInt64BE = function(value, offset = 0) { return writeBig(this, value, offset, false, true); };
+        BufferClass.prototype.readBigUint64LE = BufferClass.prototype.readBigUInt64LE;
+        BufferClass.prototype.readBigUint64BE = BufferClass.prototype.readBigUInt64BE;
+        BufferClass.prototype.writeBigUint64LE = BufferClass.prototype.writeBigUInt64LE;
+        BufferClass.prototype.writeBigUint64BE = BufferClass.prototype.writeBigUInt64BE;
+      }
+
+      BufferClass.prototype.readUint8 = BufferClass.prototype.readUInt8;
+      BufferClass.prototype.writeUint8 = BufferClass.prototype.writeUInt8;
+      for (const size of [16,32]) {
+        for (const endian of ['LE','BE']) {
+          const suffix = String(size) + endian;
+          BufferClass.prototype['readUint' + suffix] = BufferClass.prototype['readUInt' + suffix];
+          BufferClass.prototype['writeUint' + suffix] = BufferClass.prototype['writeUInt' + suffix];
+        }
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
