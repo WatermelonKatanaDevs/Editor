@@ -4884,6 +4884,7 @@ window.__editorInitPromise = (async function () {
     importZip: async (blob, name = 'CDO Export.zip') => {
       if (!(blob instanceof Blob)) throw new TypeError('A ZIP Blob is required.');
       const fileName = /\\.zip$/i.test(String(name)) ? String(name) : String(name) + '.zip';
+      closeImportModal();
       await openZipFile(new File([blob], fileName, {type:'application/zip'}));
       return true;
     },
