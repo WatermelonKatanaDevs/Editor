@@ -8161,6 +8161,271 @@
       polyfills['path/win32'] = win32;
     })();
 
+
+    // Complete browser-appropriate os and perf_hooks APIs, and validate HTTP headers.
+    (function finalizeOsPerformanceAndHttp() {
+      const os = polyfills.os;
+      os.tmpdir ||= () => '/tmp';
+      os.homedir ||= () => '/home/user';
+      os.type ||= () => 'Browser';
+      os.endianness ||= () => {
+        const bytes = new Uint8Array(new Uint16Array([1]).buffer);
+        return bytes[0] === 1 ? 'LE' : 'BE';
+      };
+      os.availableParallelism ||= () => Math.max(1, Number(globalThis.navigator?.hardwareConcurrency) || 1);
+      os.machine ||= () => 'x64';
+      os.devNull = '/dev/null';
+      os.userInfo ||= () => ({
+        uid: 0,
+        gid: 0,
+        username: 'browser',
+        homedir: os.homedir(),
+        shell: null
+      });
+      os.constants ||= {};
+      os.constants.signals ||= {
+        SIGINT: 2, SIGTERM: 15, SIGKILL: 9, SIGQUIT: 3, SIGABRT: 6,
+        SIGHUP: 1, SIGPIPE: 13, SIGALRM: 14, SIGCHLD: 17
+      };
+      os.constants.errno ||= {
+        EACCES: 13, EADDRINUSE: 98, ECONNREFUSED: 111, EEXIST: 17,
+        EINVAL: 22, EISDIR: 21, ENOENT: 2, ENOTDIR: 20, EPERM: 1,
+        EPIPE: 32, ETIMEDOUT: 110
+      };
+
+      const nativePerformance = globalThis.performance || null;
+      const observers = new Set();
+      const now = () => nativePerformance?.now?.() ?? Date.now();
+      function publishEntry(entry) {
+        for (const observer of observers) {
+          if (!observer._entryTypes.has(entry.entryType)) continue;
+          observer._records.push(entry);
+          if (observer._scheduled) continue;
+          observer._scheduled = true;
+          queueMicrotask(() => {
+            observer._scheduled = false;
+            if (!observer._records.length || !observer._callback) return;
+            const records = observer.takeRecords();
+            observer._callback({
+              getEntries: () => records,
+              getEntriesByType: type => records.filter(item => item.entryType === type),
+              getEntriesByName: name => records.filter(item => item.name === name)
+            }, observer);
+          });
+        }
+      }
+
+      class Histogram {
+        constructor(options = {}) {
+          this._values = [];
+          this._maxSamples = Math.max(1, Number(options.maxSamples) || 10000);
+          this.reset();
+        }
+        record(value) {
+          const sample = Math.max(0, Number(value) || 0);
+          this._values.push(sample);
+          if (this._values.length > this._maxSamples) this._values.shift();
+          this.min = Math.min(this.min, sample);
+          this.max = Math.max(this.max, sample);
+          this.count++;
+          this.sum += sample;
+          this.mean = this.sum / this.count;
+        }
+        recordDelta() { this.record(0); }
+        reset() {
+          this._values = [];
+          this.min = Infinity;
+          this.max = 0;
+          this.mean = 0;
+          this.stddev = 0;
+          this.count = 0;
+          this.sum = 0;
+        }
+        percentile(percentile) {
+          if (!this._values.length) return 0;
+          const sorted = this._values.slice().sort((a, b) => a - b);
+          const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(Number(percentile) / 100 * sorted.length) - 1));
+          return sorted[index];
+        }
+        percentileBigInt(percentile) { return BigInt(Math.max(0, Math.floor(this.percentile(percentile)))); }
+        get percentiles() {
+          const result = new Map();
+          for (let value = 0; value <= 100; value++) result.set(value, this.percentile(value));
+          return result;
+        }
+        get percentileBigIntMap() {
+          const result = new Map();
+          for (let value = 0; value <= 100; value++) result.set(value, this.percentileBigInt(value));
+          return result;
+        }
+      }
+
+      class PerformanceObserver {
+        constructor(callback) {
+          if (typeof callback !== 'function') throw new TypeError('PerformanceObserver callback must be a function.');
+          this._callback = callback;
+          this._entryTypes = new Set();
+          this._records = [];
+          this._scheduled = false;
+        }
+        observe(options = {}) {
+          if (Array.isArray(options.entryTypes)) this._entryTypes = new Set(options.entryTypes);
+          else if (options.type) this._entryTypes = new Set([options.type]);
+          else throw new TypeError('PerformanceObserver.observe() requires type or entryTypes.');
+          observers.add(this);
+        }
+        disconnect() {
+          observers.delete(this);
+          this._records.length = 0;
+          this._entryTypes.clear();
+        }
+        takeRecords() {
+          const records = this._records.slice();
+          this._records.length = 0;
+          return records;
+        }
+      }
+      PerformanceObserver.supportedEntryTypes = ['function', 'measure', 'mark'];
+
+      const performanceApi = Object.create(null);
+      performanceApi.now = now;
+      performanceApi.timeOrigin = nativePerformance?.timeOrigin ?? Date.now() - now();
+      for (const method of ['mark','measure','clearMarks','clearMeasures','getEntries','getEntriesByType','getEntriesByName','toJSON']) {
+        if (typeof nativePerformance?.[method] === 'function') {
+          performanceApi[method] = nativePerformance[method].bind(nativePerformance);
+        }
+      }
+      performanceApi.timerify = function(fn, options = {}) {
+        if (typeof fn !== 'function') throw new TypeError('The "fn" argument must be of type function.');
+        const histogram = options.histogram;
+        function record(startTime, error) {
+          const duration = Math.max(0, now() - startTime);
+          histogram?.record?.(duration * 1e6);
+          publishEntry({
+            name: fn.name || '<anonymous>',
+            entryType: 'function',
+            startTime,
+            duration,
+            detail: error ? { error } : null,
+            toJSON() {
+              return {
+                name: this.name, entryType: this.entryType,
+                startTime: this.startTime, duration: this.duration, detail: this.detail
+              };
+            }
+          });
+        }
+        return function(...args) {
+          const startTime = now();
+          let result;
+          try { result = Reflect.apply(fn, this, args); }
+          catch (error) { record(startTime, error); throw error; }
+          if (result && typeof result.then === 'function') {
+            return Promise.resolve(result).then(
+              value => { record(startTime); return value; },
+              error => { record(startTime, error); throw error; }
+            );
+          }
+          record(startTime);
+          return result;
+        };
+      };
+      performanceApi.eventLoopUtilization = function(previous = {}) {
+        const active = now();
+        const idle = 0;
+        const total = active + idle;
+        if (previous && (previous.active || previous.idle)) {
+          const activeDelta = Math.max(0, active - (Number(previous.active) || 0));
+          const idleDelta = Math.max(0, idle - (Number(previous.idle) || 0));
+          return {
+            idle: idleDelta,
+            active: activeDelta,
+            utilization: activeDelta + idleDelta ? activeDelta / (activeDelta + idleDelta) : 0
+          };
+        }
+        return { idle, active, utilization: total ? active / total : 0 };
+      };
+
+      polyfills.perf_hooks = {
+        performance: performanceApi,
+        PerformanceObserver,
+        PerformanceEntry: globalThis.PerformanceEntry,
+        PerformanceMark: globalThis.PerformanceMark,
+        PerformanceMeasure: globalThis.PerformanceMeasure,
+        monitorEventLoopDelay() {
+          const error = new Error('monitorEventLoopDelay() is unavailable in the browser runtime.');
+          error.code = 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM';
+          throw error;
+        },
+        createHistogram: options => new Histogram(options),
+        constants: {
+          NODE_PERFORMANCE_GC_MAJOR: 4,
+          NODE_PERFORMANCE_GC_MINOR: 1,
+          NODE_PERFORMANCE_GC_INCREMENTAL: 8,
+          NODE_PERFORMANCE_GC_WEAKCB: 16,
+          NODE_PERFORMANCE_GC_FLAGS_NO: 0,
+          NODE_PERFORMANCE_GC_FLAGS_CONSTRUCT_RETAINED: 2,
+          NODE_PERFORMANCE_GC_FLAGS_FORCED: 4,
+          NODE_PERFORMANCE_GC_FLAGS_SYNCHRONOUS_PHANTOM_PROCESSING: 8,
+          NODE_PERFORMANCE_GC_FLAGS_ALL_AVAILABLE_GARBAGE: 16,
+          NODE_PERFORMANCE_GC_FLAGS_ALL_EXTERNAL_MEMORY: 32,
+          NODE_PERFORMANCE_GC_FLAGS_SCHEDULE_IDLE: 64
+        }
+      };
+
+      const http = polyfills.http;
+      if (http) {
+        const TOKEN = new RegExp("^[!#$%&'*+\\\\-.^_\\\\x60|~0-9A-Za-z]+$");
+        http.maxHeaderSize ||= 16384;
+        http.validateHeaderName ||= function(name) {
+          if (typeof name !== 'string' || !TOKEN.test(name)) {
+            const error = new TypeError('Header name must be a valid HTTP token ["' + name + '"]');
+            error.code = 'ERR_INVALID_HTTP_TOKEN';
+            error.field = name;
+            throw error;
+          }
+        };
+        http.validateHeaderValue ||= function(name, value) {
+          if (value === undefined) {
+            const error = new TypeError('The "' + name + '" header content must not be undefined');
+            error.code = 'ERR_HTTP_INVALID_HEADER_VALUE';
+            error.field = name;
+            throw error;
+          }
+          const values = Array.isArray(value) ? value : [value];
+          for (const item of values) {
+            const textValue = String(item);
+            if (/[\u0000-\u0008\u000A-\u001F\u007F]/.test(textValue)) {
+              const error = new TypeError('Invalid value "' + textValue + '" for header "' + name + '"');
+              error.code = 'ERR_INVALID_CHAR';
+              error.field = name;
+              throw error;
+            }
+          }
+        };
+        const response = http.ServerResponse?.prototype;
+        if (response) {
+          const setHeader = response.setHeader;
+          response.setHeader = function(name, value) {
+            http.validateHeaderName(name);
+            http.validateHeaderValue(name, value);
+            return setHeader.call(this, name, value);
+          };
+          const writeHead = response.writeHead;
+          response.writeHead = function(statusCode, statusMessage, headers) {
+            const supplied = typeof statusMessage === 'object' ? statusMessage : headers;
+            if (supplied) {
+              for (const [name, value] of Object.entries(supplied)) {
+                http.validateHeaderName(name);
+                http.validateHeaderValue(name, value);
+              }
+            }
+            return writeHead.call(this, statusCode, statusMessage, headers);
+          };
+        }
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
