@@ -4857,6 +4857,15 @@
     // Path edge cases, complete file-handle helpers, watch APIs and utility aliases.
     (function finishNodeCompatibility() {
       const path = polyfills.path;
+
+      function resolvePhysicalPath(input) {
+        const virtualPath = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
+        const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' :
+          (globalThis.nodeEmulator?.rootfolder || '')).replace(/^\/+|\/+$/g, '');
+        return root && virtualPath !== root && !virtualPath.startsWith(root + '/') ?
+          root + '/' + virtualPath : virtualPath;
+      }
+
       const fs = polyfills.fs;
       const BufferClass = polyfills.buffer.Buffer;
       const util = polyfills.util;
@@ -5249,6 +5258,15 @@
     // Native-fetch-backed Node HTTP client and final filesystem API corrections.
     (function addHttpClientAndFixFilesystem() {
       const fs = polyfills.fs;
+
+      function resolvePhysicalPath(input) {
+        const virtualPath = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
+        const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' :
+          (globalThis.nodeEmulator?.rootfolder || '')).replace(/^\/+|\/+$/g, '');
+        return root && virtualPath !== root && !virtualPath.startsWith(root + '/') ?
+          root + '/' + virtualPath : virtualPath;
+      }
+
       const http = polyfills.http;
       const https = polyfills.https;
       const BufferClass = polyfills.buffer.Buffer;
