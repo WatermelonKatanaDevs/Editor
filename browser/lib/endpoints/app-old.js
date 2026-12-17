@@ -3758,6 +3758,145 @@
       };
     })();
 
+
+    // Common util helpers expected by Node packages and HTTP status metadata.
+    (function completeUtilAndHttpMetadata() {
+      const util = polyfills.util;
+      const http = polyfills.http;
+
+      util.formatWithOptions = function(options, ...args) {
+        if (!args.length) return '';
+        const inspectValue = value => util.inspect(value, options || {});
+        if (typeof args[0] !== 'string') return args.map(inspectValue).join(' ');
+        let index = 1;
+        const format = args[0].replace(/%[sdifjoOc%]/g, token => {
+          if (token === '%%') return '%';
+          if (index >= args.length) return token;
+          const value = args[index++];
+          switch (token) {
+            case '%s': return typeof value === 'string' ? value : String(value);
+            case '%d': return Number(value).toString();
+            case '%i': return String(parseInt(value, 10));
+            case '%f': return String(parseFloat(value));
+            case '%j':
+              try { return JSON.stringify(value); }
+              catch (_) { return '[Circular]'; }
+            case '%o':
+            case '%O': return inspectValue(value);
+            case '%c': return '';
+            default: return token;
+          }
+        });
+        return [format, ...args.slice(index).map(inspectValue)].join(' ');
+      };
+      util.format = (...args) => util.formatWithOptions({}, ...args);
+      util.stripVTControlCharacters = value =>
+        String(value).replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1B\][^\x07]*(?:\x07|\x1B\\)/g, '');
+      util.toUSVString = value => {
+        const input = String(value);
+        if (typeof input.toWellFormed === 'function') return input.toWellFormed();
+        return input.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+      };
+      util.isDeepStrictEqual = function(left, right) {
+        const compared = new Map();
+        function equal(a, b) {
+          if (Object.is(a, b)) return true;
+          if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+          if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+          if (compared.get(a) === b) return true;
+          compared.set(a, b);
+          if (a instanceof Date) return a.getTime() === b.getTime();
+          if (a instanceof RegExp) return a.source === b.source && a.flags === b.flags;
+          if (a instanceof ArrayBuffer) return equal(new Uint8Array(a), new Uint8Array(b));
+          if (ArrayBuffer.isView(a)) {
+            if (a.byteLength !== b.byteLength) return false;
+            const aa = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+            const bb = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+            return aa.every((value, index) => value === bb[index]);
+          }
+          if (a instanceof Map) {
+            if (!(b instanceof Map) || a.size !== b.size) return false;
+            for (const [key, value] of a) {
+              let matched = false;
+              for (const [otherKey, otherValue] of b) {
+                if (equal(key, otherKey) && equal(value, otherValue)) { matched = true; break; }
+              }
+              if (!matched) return false;
+            }
+            return true;
+          }
+          if (a instanceof Set) {
+            if (!(b instanceof Set) || a.size !== b.size) return false;
+            for (const value of a) {
+              let matched = false;
+              for (const otherValue of b) if (equal(value, otherValue)) { matched = true; break; }
+              if (!matched) return false;
+            }
+            return true;
+          }
+          if (a instanceof Error) {
+            if (!(b instanceof Error) || a.name !== b.name || a.message !== b.message) return false;
+          }
+          const keysA = Reflect.ownKeys(a);
+          const keysB = Reflect.ownKeys(b);
+          return keysA.length === keysB.length &&
+            keysA.every(key => keysB.includes(key) && equal(a[key], b[key]));
+        }
+        return equal(left, right);
+      };
+
+      util.types ||= {};
+      Object.assign(util.types, {
+        isArgumentsObject: value => Object.prototype.toString.call(value) === '[object Arguments]',
+        isArrayBuffer: value => value instanceof ArrayBuffer,
+        isAnyArrayBuffer: value => value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer),
+        isBigInt64Array: value => value instanceof BigInt64Array,
+        isBigUint64Array: value => value instanceof BigUint64Array,
+        isBooleanObject: value => value instanceof Boolean,
+        isBoxedPrimitive: value => value instanceof Boolean || value instanceof Number || value instanceof String || (typeof BigInt === 'function' && Object.prototype.toString.call(value) === '[object BigInt]') || Object.prototype.toString.call(value) === '[object Symbol]',
+        isDataView: value => value instanceof DataView,
+        isFloat32Array: value => value instanceof Float32Array,
+        isFloat64Array: value => value instanceof Float64Array,
+        isInt8Array: value => value instanceof Int8Array,
+        isInt16Array: value => value instanceof Int16Array,
+        isInt32Array: value => value instanceof Int32Array,
+        isMapIterator: value => Object.prototype.toString.call(value) === '[object Map Iterator]',
+        isSetIterator: value => Object.prototype.toString.call(value) === '[object Set Iterator]',
+        isNumberObject: value => value instanceof Number,
+        isStringObject: value => value instanceof String,
+        isSymbolObject: value => Object.prototype.toString.call(value) === '[object Symbol]',
+        isWeakMap: value => value instanceof WeakMap,
+        isWeakSet: value => value instanceof WeakSet,
+        isMap: value => value instanceof Map,
+        isSet: value => value instanceof Set,
+        isDate: value => value instanceof Date,
+        isRegExp: value => value instanceof RegExp,
+        isNativeError: value => value instanceof Error,
+        isPromise: value => !!value && typeof value.then === 'function',
+        isTypedArray: value => ArrayBuffer.isView(value) && !(value instanceof DataView),
+        isUint8Array: value => value instanceof Uint8Array,
+        isProxy: () => false
+      });
+
+      Object.assign(http.STATUS_CODES, {
+        100:'Continue',101:'Switching Protocols',102:'Processing',103:'Early Hints',
+        200:'OK',201:'Created',202:'Accepted',203:'Non-Authoritative Information',204:'No Content',205:'Reset Content',206:'Partial Content',207:'Multi-Status',208:'Already Reported',226:'IM Used',
+        300:'Multiple Choices',301:'Moved Permanently',302:'Found',303:'See Other',304:'Not Modified',305:'Use Proxy',307:'Temporary Redirect',308:'Permanent Redirect',
+        400:'Bad Request',401:'Unauthorized',402:'Payment Required',403:'Forbidden',404:'Not Found',405:'Method Not Allowed',406:'Not Acceptable',407:'Proxy Authentication Required',408:'Request Timeout',409:'Conflict',410:'Gone',411:'Length Required',412:'Precondition Failed',413:'Payload Too Large',414:'URI Too Long',415:'Unsupported Media Type',416:'Range Not Satisfiable',417:'Expectation Failed',418:"I'm a Teapot",421:'Misdirected Request',422:'Unprocessable Entity',423:'Locked',424:'Failed Dependency',425:'Too Early',426:'Upgrade Required',428:'Precondition Required',429:'Too Many Requests',431:'Request Header Fields Too Large',451:'Unavailable For Legal Reasons',
+        500:'Internal Server Error',501:'Not Implemented',502:'Bad Gateway',503:'Service Unavailable',504:'Gateway Timeout',505:'HTTP Version Not Supported',506:'Variant Also Negotiates',507:'Insufficient Storage',508:'Loop Detected',509:'Bandwidth Limit Exceeded',510:'Not Extended',511:'Network Authentication Required'
+      });
+      const Server = http.Server;
+      if (Server?.prototype) {
+        Server.prototype.setTimeout = function(milliseconds, callback) {
+          this.timeout = Math.max(0, Number(milliseconds) || 0);
+          if (callback) this.on('timeout', callback);
+          return this;
+        };
+        Server.prototype.closeAllConnections = function() { this.close(); };
+        Server.prototype.closeIdleConnections = function() {};
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
