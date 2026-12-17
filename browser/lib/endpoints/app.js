@@ -10865,8 +10865,10 @@
         this._hostRevision = Math.max(this._hostRevision, Number(hostRevision) || 0);
       }
       applyHostMutation(mutation, hostRevision) {
+        const revision = Number(hostRevision) || 0;
+        if (revision && revision <= this._hostRevision) return false;
         this._applyMutation(mutation, false);
-        this._hostRevision = Math.max(this._hostRevision, Number(hostRevision) || 0);
+        this._hostRevision = Math.max(this._hostRevision, revision);
         return true;
       }
       replacePaths(paths = [], entries = [], hostRevision = this._hostRevision) {
