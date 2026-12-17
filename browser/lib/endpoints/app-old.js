@@ -8592,6 +8592,22 @@
       for (const candidate of candidates) {
         if (!filesystem.existsSync(candidate)) continue;
 
+        // A package name can point to a directory (for example,
+        // node_modules/express), not a readable module file. Let package.json
+        // and index.js resolution below select the actual entry point.
+        const isDirectory = typeof filesystem.isDirectorySync === 'function'
+          ? filesystem.isDirectorySync(candidate)
+          : (() => {
+              try {
+                filesystem.readdirSync(candidate);
+                return true;
+              } catch (error) {
+                if (error?.code === 'ENOTDIR' || error?.code === 'ENOENT') return false;
+                throw error;
+              }
+            })();
+        if (isDirectory) continue;
+
         let resolvedPath = candidate;
 
         if (root && candidate.startsWith(root + '/')) {
