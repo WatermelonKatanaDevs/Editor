@@ -240,21 +240,45 @@
 
     writeFileSync(path, content) {
       path = this._normalize(path);
-      if (!path) throw new Error('EINVAL: invalid file path');
-      const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-      this._addParentDirectories(parent);
-      this._addDirectoryChild(parent, parent ? path.slice(parent.length + 1) : path);
+      if (!path) throw Object.assign(new Error('EINVAL: invalid file path'), { code: 'EINVAL' });
+      let parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+      while (parent) {
+        if (this.provider.cache.has(parent)) {
+          throw Object.assign(new Error(`ENOTDIR: not a directory, open '${parent}'`), { code: 'ENOTDIR', path: parent });
+        }
+        parent = parent.includes('/') ? parent.slice(0, parent.lastIndexOf('/')) : '';
+      }
+      if (this.directories.has(path)) {
+        throw Object.assign(new Error(`EISDIR: illegal operation on a directory, open '${path}'`), { code: 'EISDIR', path });
+      }
+      const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+      this._addParentDirectories(parentPath);
+      this._addDirectoryChild(parentPath, parentPath ? path.slice(parentPath.length + 1) : path);
       let binary = content;
       if (typeof content === 'string') binary = new TextEncoder().encode(content);
       this.provider.write(path, binary, content);
       this._touchModifiedTime(path);
       this.revision++;
-      this._notifyChange({ type: 'write', path, data: binary instanceof Uint8Array ? new Uint8Array(binary) : new Uint8Array(binary) });
+      const data = binary instanceof Uint8Array
+        ? new Uint8Array(binary)
+        : new Uint8Array(binary);
+      this._notifyChange({ type: 'write', path, data });
     }
 
     mkdirSync(path) {
       path = this._normalize(path);
-      if (!path || this.directories.has(path)) return;
+      if (!path) return false;
+      if (this.provider.cache.has(path)) {
+        throw Object.assign(new Error(`EEXIST: file already exists, mkdir '${path}'`), { code: 'EEXIST', path });
+      }
+      if (this.directories.has(path)) return false;
+      let parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+      while (parent) {
+        if (this.provider.cache.has(parent)) {
+          throw Object.assign(new Error(`ENOTDIR: not a directory, mkdir '${parent}'`), { code: 'ENOTDIR', path: parent });
+        }
+        parent = parent.includes('/') ? parent.slice(0, parent.lastIndexOf('/')) : '';
+      }
       this._addParentDirectories(path);
       this.provider.mkdir?.(path);
       this.revision++;
@@ -264,6 +288,9 @@
 
     deleteFileSync(path) {
       path = this._normalize(path);
+      if (this.directories.has(path)) {
+        throw Object.assign(new Error(`EISDIR: illegal operation on a directory, unlink '${path}'`), { code: 'EISDIR', path });
+      }
       const deleted = this.provider.delete(path);
       if (deleted) {
         this.modifiedAt.delete(path);
@@ -281,9 +308,20 @@
       destination = this._normalize(destination);
       if (!source || !destination || source === destination) return false;
       if (destination.startsWith(source + '/')) throw new Error('Cannot move a path into itself.');
-      if (this.existsSync(destination) || this.isDirectorySync(destination)) throw new Error(`Destination already exists: ${destination}`);
+      if (this.existsSync(destination)) throw Object.assign(new Error(`Destination already exists: ${destination}`), { code: 'EEXIST', path: destination });
+      let destinationParent = destination.includes('/') ? destination.slice(0, destination.lastIndexOf('/')) : '';
+      while (destinationParent) {
+        if (this.provider.cache.has(destinationParent)) {
+          throw Object.assign(new Error(`ENOTDIR: not a directory, rename '${destinationParent}'`), { code: 'ENOTDIR', path: destinationParent });
+        }
+        destinationParent = destinationParent.includes('/') ? destinationParent.slice(0, destinationParent.lastIndexOf('/')) : '';
+      }
       const sourceIsDir = this.isDirectorySync(source);
-      if (!sourceIsDir && !this.existsSync(source)) return false;
+      if (sourceIsDir && this.provider.cache.has(source)) {
+        throw Object.assign(new Error(`EEXIST: both a file and directory exist at '${source}'`), { code: 'EEXIST', path: source });
+      }
+      if (!sourceIsDir && !this.provider.cache.has(source)) return false;
+      let movedFileData = null;
 
       this.remoteChangeDepth++;
       this.provider.beginBatch?.();
@@ -314,6 +352,7 @@
           this.revision++;
         } else {
           const data = this.readFileSync(source, 'binary');
+          movedFileData = new Uint8Array(data);
           const parent = destination.includes('/') ? destination.slice(0, destination.lastIndexOf('/')) : '';
           this._addParentDirectories(parent);
           this.writeFileSync(destination, data);
@@ -323,13 +362,23 @@
         this.remoteChangeDepth--;
         this.provider.endBatch?.();
       }
-      this._notifyChange({ type: 'move', source, destination });
+      this._notifyChange({
+        type: 'move',
+        source,
+        destination,
+        isDirectory: sourceIsDir,
+        ...(movedFileData ? { data: movedFileData } : {})
+      });
       return true;
     }
 
     deleteDirectorySync(path) {
       path = this._normalize(path);
       if (!path) return false;
+      if (this.provider.cache.has(path)) {
+        throw Object.assign(new Error(`ENOTDIR: not a directory, rmdir '${path}'`), { code: 'ENOTDIR', path });
+      }
+      if (!this.directories.has(path)) return false;
       let changed = false;
       const prefix = path + '/';
       this.provider.beginBatch?.();
@@ -363,7 +412,8 @@
     }
 
     existsSync(path) {
-      return this.provider.cache.has(this._normalize(path));
+      path = this._normalize(path);
+      return this.provider.cache.has(path) || this.directories.has(path);
     }
 
     isDirectorySync(path) {
