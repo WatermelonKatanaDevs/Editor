@@ -3293,7 +3293,12 @@
       ];
 
       for (const candidate of candidates) {
-        if (!filesystem.existsSync(candidate)) continue;
+        // existsSync() also returns true for virtual directories. A package
+        // request such as "express" therefore matched node_modules/express
+        // itself and was later passed to readFileSync(), producing EISDIR.
+        // Only resolve actual files here; directory package.json/index.js
+        // handling is performed by the package and directory fallbacks below.
+        if (!filesystem.existsSync(candidate) || filesystem.isDirectorySync(candidate)) continue;
 
         let resolvedPath = candidate;
 
