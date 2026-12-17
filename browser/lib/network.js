@@ -66,11 +66,6 @@ function isEmulatedLoopbackRequest(request) {
   }
 }
 
-function isFileNetworkRequest(request) {
-  try { return new URL(request.url).protocol === 'file:'; }
-  catch (_) { return false; }
-}
-
 function createSocketAbortError(signal) {
   const reason = signal && signal.reason;
   if (reason instanceof Error) return reason;
@@ -301,17 +296,9 @@ class Network extends EventHandler {
     };
     this.dispatchEvent('requeststart', request, type);
 
-    // Loopback URLs in an emulated page are virtual. Only local endpoints
-    // that explicitly implement a synchronous handler may satisfy them.
-    const endpointList = isFileNetworkRequest(request)
-      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
-      : isEmulatedLoopbackRequest(request)
-        ? this.endpoints.filter(endpoint =>
-            endpoint &&
-            !endpoint.__browserDefaultFallback &&
-            !endpoint.__browserProxyEndpoint
-          )
-        : this.endpoints;
+    // Endpoints decide whether they can handle a request. Keep routing generic
+    // so adding a new endpoint never requires protocol-specific changes here.
+    const endpointList = this.endpoints;
     const acceptResponse = typeof filter === 'function' ? filter : (response => response.ok);
     let responseError = null;
     let lastResponse = null;
@@ -363,17 +350,9 @@ class Network extends EventHandler {
     request.__original_url = request.url;
     request.request_type = type;
     this.dispatchEvent('requeststart',request,type);
-    // localhost is the emulated page origin, not a real server that the
-    // browser should contact. Only in-process virtual endpoints may handle it.
-    const endpointList = isFileNetworkRequest(request)
-      ? this.endpoints.filter(endpoint => endpoint && endpoint.__editorFileEndpoint)
-      : isEmulatedLoopbackRequest(request)
-        ? this.endpoints.filter(endpoint =>
-            endpoint &&
-            !endpoint.__browserDefaultFallback &&
-            !endpoint.__browserProxyEndpoint
-          )
-        : this.endpoints;
+    // Endpoints decide whether they can handle a request. Keep routing generic
+    // so adding a new endpoint never requires protocol-specific changes here.
+    const endpointList = this.endpoints;
     const response = await this.searchEndpoints(async function(endp) {
       endp.dispatchEvent('handlerequest',request,type);
       var response = await endp.handleRequest(request.clone(), type);
@@ -539,12 +518,16 @@ class NetworkEndpoint extends EventHandler {
     this.defaultError = defaultError;
   }
   async handleRequest(request,type) {
+    // The native browser endpoint cannot serve virtual workspace or loopback
+    // origins. Those requests belong to the corresponding in-process endpoint.
+    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
     return await originalFetch(request);
   }
   handleSyncRequest(request) {
     // Specialized endpoints must explicitly implement sync behavior. Only the
     // plain default endpoint should fall through to a direct native request.
     if (this.constructor !== NetworkEndpoint) return null;
+    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
     return performSynchronousNetworkRequest(request, request.url);
   }
   async handleSocket(url,protocols) {
@@ -560,6 +543,9 @@ class ProxyNetworkEndpoint extends NetworkEndpoint {
     this.__browserProxyEndpoint = true;
   }
   async handleRequest(request,type) {
+    // A proxy endpoint handles external requests, not virtual workspace or
+    // emulated loopback origins.
+    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
     const targetProxyUrl = buildProxyRequestURL(this.proxy, request.url, this.obscureURL);
     try {
       const proxyRequest = new Request(targetProxyUrl, request);
@@ -572,6 +558,7 @@ class ProxyNetworkEndpoint extends NetworkEndpoint {
     }
   }
   handleSyncRequest(request) {
+    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
     const targetProxyUrl = buildProxyRequestURL(this.proxy, request.url, this.obscureURL);
     return performSynchronousNetworkRequest(request, targetProxyUrl);
   }
