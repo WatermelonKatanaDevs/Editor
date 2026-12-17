@@ -2753,6 +2753,82 @@
       polyfills.module.builtinModules = Object.keys(polyfills).filter(name => !name.includes('/'));
     })();
 
+
+      // Fill out common stream convenience methods and remaining browser-supported zlib formats.
+      polyfills.stream.Readable.from = function(iterable, options = {}) {
+        if (!iterable || (!iterable[Symbol.iterator] && !iterable[Symbol.asyncIterator])) {
+          throw new TypeError('Readable.from() expects an iterable.');
+        }
+        const readable = new polyfills.stream.Readable({ objectMode: true, ...options });
+        const iterator = iterable[Symbol.asyncIterator]?.() || iterable[Symbol.iterator]();
+        let pulling = false;
+        readable._read = async function() {
+          if (pulling) return;
+          pulling = true;
+          try {
+            const item = await iterator.next();
+            if (item.done) readable.push(null);
+            else readable.push(item.value);
+          } catch (error) { readable.destroy(error); }
+          finally { pulling = false; }
+        };
+        return readable;
+      };
+      polyfills.stream.Readable.prototype.wrap = function(oldStream) {
+        this._wrappedStream = oldStream;
+        oldStream.on('data', chunk => {
+          if (!this.push(chunk)) oldStream.pause?.();
+        });
+        oldStream.once('end', () => this.push(null));
+        oldStream.on('error', error => this.destroy(error));
+        oldStream.on('close', () => this.emit('close'));
+        oldStream.on('pause', () => this.emit('pause'));
+        oldStream.on('resume', () => this.emit('resume'));
+        this._read = () => oldStream.resume?.();
+        return this;
+      };
+
+      const zlib = polyfills.zlib;
+      if (zlib && typeof globalThis.CompressionStream === 'function' &&
+          typeof globalThis.DecompressionStream === 'function') {
+        async function runZlibTransform(input, format, compress) {
+          const Constructor = compress ? globalThis.CompressionStream : globalThis.DecompressionStream;
+          const transform = new Constructor(format);
+          const writer = transform.writable.getWriter();
+          await writer.write(polyfills.buffer.Buffer.from(input));
+          await writer.close();
+          return polyfills.buffer.Buffer.from(await new Response(transform.readable).arrayBuffer());
+        }
+        for (const [name, format, compress] of [
+          ['deflateRaw','deflate-raw',true], ['inflateRaw','deflate-raw',false]
+        ]) {
+          zlib[name] = function(input, options, callback) {
+            if (typeof options === 'function') { callback = options; options = {}; }
+            const promise = runZlibTransform(input, format, compress);
+            if (callback) { promise.then(value => callback(null, value), error => callback(error)); return; }
+            return promise;
+          };
+          zlib[name + 'Sync'] = function() {
+            const error = new Error(name + 'Sync() is unavailable in the browser runtime.');
+            error.code = 'ERR_ZLIB_SYNC_UNAVAILABLE';
+            throw error;
+          };
+        }
+        zlib.unzip = function(input, options, callback) {
+          if (typeof options === 'function') { callback = options; options = {}; }
+          const bytes = polyfills.buffer.Buffer.from(input);
+          const format = bytes[0] === 0x1f && bytes[1] === 0x8b ? 'gzip' : 'deflate';
+          const promise = runZlibTransform(bytes, format, false);
+          if (callback) { promise.then(value => callback(null, value), error => callback(error)); return; }
+          return promise;
+        };
+        zlib.unzipSync = function() {
+          const error = new Error('unzipSync() is unavailable in the browser runtime.');
+          error.code = 'ERR_ZLIB_SYNC_UNAVAILABLE';
+          throw error;
+        };
+      }
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
