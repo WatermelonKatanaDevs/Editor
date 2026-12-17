@@ -12041,8 +12041,11 @@
 
     async close() {
       if (this._destroyed) return true;
-      await this.flushFilesystem();
-      this.destroy();
+      try {
+        await this.flushFilesystem();
+      } finally {
+        this.destroy();
+      }
       return true;
     }
 
