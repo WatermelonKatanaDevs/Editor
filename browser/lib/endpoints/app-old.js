@@ -5417,63 +5417,172 @@
         destination.once?.('close', () => source.unpipe?.(destination));
         return destination;
       };
-      stream.pipeline = function(...args) {
-        const callback = typeof args[args.length - 1] === 'function' ? args.pop() : null;
-        if (args.length < 2) throw new TypeError('pipeline requires at least two streams.');
-        const last = args[args.length - 1];
-        if (!callback) {
-          return new Promise((resolve, reject) => {
-            let settled = false;
-            const onError = error => {
-              if (settled) return;
-              settled = true;
-              for (const item of args) item.destroy?.(error);
-              reject(error);
-            };
-            for (const item of args) item.once('error', onError);
-            last.once(last.writable ? 'finish' : 'end', () => {
-              if (settled) return;
-              settled = true;
-              resolve(last);
-            });
-            queueMicrotask(() => { for (let index = 0; index < args.length - 1; index++) args[index].pipe(args[index + 1]); });
-          });
+
+      stream.pipeline = function(...input) {
+        let callback = null;
+        if (typeof input[input.length - 1] === 'function') callback = input.pop();
+        let options = {};
+        if (input.length && input[input.length - 1] &&
+            typeof input[input.length - 1] === 'object' &&
+            typeof input[input.length - 1].on !== 'function' &&
+            typeof input[input.length - 1].pipe !== 'function') {
+          options = input.pop();
         }
+        const streams = input;
+        if (streams.length < 2 || streams.some(item => !item || typeof item.on !== 'function')) {
+          throw new TypeError('pipeline requires at least two streams.');
+        }
+
+        const last = streams[streams.length - 1];
         let settled = false;
+        let abortHandler = null;
+        const removers = [];
+        const cleanup = () => {
+          for (const remove of removers.splice(0)) remove();
+          if (abortHandler && options.signal) options.signal.removeEventListener('abort', abortHandler);
+          abortHandler = null;
+        };
+        const promise = new Promise((resolve, reject) => {
+          const destroyAll = error => {
+            for (const item of streams) {
+              if (typeof item.destroy === 'function' && !item.destroyed) {
+                try { item.destroy(error); }
+                catch (destroyError) {
+                  if (!error) error = destroyError;
+                }
+              }
+            }
+          };
+          const complete = error => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (error) {
+              destroyAll(error);
+              reject(error);
+            } else resolve(last);
+          };
+          const onError = error => complete(error);
+          const onClose = index => {
+            const item = streams[index];
+            const needsReadable = index < streams.length - 1;
+            const needsWritable = index > 0;
+            const prematureReadable = needsReadable && item.readable !== false && !item.readableEnded;
+            const prematureWritable = needsWritable && item.writable !== false && !item.writableFinished;
+            if (prematureReadable || prematureWritable) {
+              const error = new Error('Premature close');
+              error.code = 'ERR_STREAM_PREMATURE_CLOSE';
+              complete(error);
+            }
+          };
+          streams.forEach((item, index) => {
+            item.once('error', onError);
+            removers.push(() => item.removeListener('error', onError));
+            const closeHandler = () => onClose(index);
+            item.once('close', closeHandler);
+            removers.push(() => item.removeListener('close', closeHandler));
+          });
+          const terminalEvent = last.writable ? 'finish' : 'end';
+          const onTerminal = () => complete();
+          last.once(terminalEvent, onTerminal);
+          removers.push(() => last.removeListener(terminalEvent, onTerminal));
+
+          if (options.signal) {
+            abortHandler = () => complete(options.signal.reason || new DOMException('The operation was aborted.', 'AbortError'));
+            if (options.signal.aborted) {
+              abortHandler();
+              return;
+            }
+            options.signal.addEventListener('abort', abortHandler, { once: true });
+          }
+
+          for (let index = 0; index < streams.length - 1; index++) {
+            streams[index].pipe(streams[index + 1], { end: options.end !== false });
+          }
+        });
+
+        if (callback) {
+          promise.then(() => callback(null), callback);
+          return last;
+        }
+        return promise;
+      };
+
+      stream.finished = function(target, options, callback) {
+        if (typeof options === 'function') {
+          callback = options;
+          options = {};
+        } else if (options == null) options = {};
+        if (!target || typeof target.once !== 'function') throw new TypeError('finished expects a stream.');
+
+        let settled = false;
+        const removers = [];
+        const cleanup = () => {
+          for (const remove of removers.splice(0)) remove();
+          options.signal?.removeEventListener('abort', onAbort);
+        };
         const complete = error => {
           if (settled) return;
           settled = true;
-          callback(error || null);
+          cleanup();
+          callback?.(error || null);
+          if (!callback) {
+            if (error) rejectPromise(error);
+            else resolvePromise();
+          }
         };
-        for (const item of args) item.once('error', complete);
-        last.once(last.writable ? 'finish' : 'end', () => complete());
-        for (let index = 0; index < args.length - 1; index++) args[index].pipe(args[index + 1]);
-        return last;
-      };
-      stream.finished = function(target, callback) {
-        let settled = false;
-        const done = error => { if (settled) return; settled = true; callback?.(error || null); };
-        target.once('error', done);
-        target.once('end', () => { if (!target.writable || target.writableFinished) done(); });
-        target.once('finish', () => { if (!target.readable || target.readableEnded) done(); });
-        target.once('close', () => {
-          if ((target.readable && !target.readableEnded) || (target.writable && !target.writableFinished)) {
+        const onError = error => complete(error);
+        const onEnd = () => {
+          if (options.readable === false || target.writable === false || target.writableFinished) complete();
+        };
+        const onFinish = () => {
+          if (options.writable === false || target.readable === false || target.readableEnded) complete();
+        };
+        const onClose = () => {
+          const needsReadable = options.readable !== false && target.readable !== false;
+          const needsWritable = options.writable !== false && target.writable !== false;
+          if ((needsReadable && !target.readableEnded) || (needsWritable && !target.writableFinished)) {
             const error = new Error('Premature close');
             error.code = 'ERR_STREAM_PREMATURE_CLOSE';
-            done(error);
-          } else done();
-        });
-        return () => {
-          target.removeListener('error', done);
-          target.removeListener('end', done);
-          target.removeListener('finish', done);
-          target.removeListener('close', done);
+            complete(error);
+          } else complete();
         };
+        const onAbort = () => complete(options.signal?.reason || new DOMException('The operation was aborted.', 'AbortError'));
+
+        let resolvePromise;
+        let rejectPromise;
+        const result = callback ? null : new Promise((resolve, reject) => {
+          resolvePromise = resolve;
+          rejectPromise = reject;
+        });
+
+        target.once('error', onError);
+        removers.push(() => target.removeListener('error', onError));
+        if (options.readable !== false) {
+          target.once('end', onEnd);
+          removers.push(() => target.removeListener('end', onEnd));
+        }
+        if (options.writable !== false) {
+          target.once('finish', onFinish);
+          removers.push(() => target.removeListener('finish', onFinish));
+        }
+        target.once('close', onClose);
+        removers.push(() => target.removeListener('close', onClose));
+        if (options.signal) {
+          if (options.signal.aborted) onAbort();
+          else options.signal.addEventListener('abort', onAbort, { once: true });
+        }
+
+        const readableDone = options.readable === false || target.readable === false || target.readableEnded;
+        const writableDone = options.writable === false || target.writable === false || target.writableFinished;
+        if (readableDone && writableDone) complete();
+        return callback ? cleanup : result;
       };
       stream.promises = {
         pipeline: (...args) => stream.pipeline(...args),
-        finished: target => new Promise((resolve, reject) => stream.finished(target, error => error ? reject(error) : resolve()))
+        finished: (target, options) => stream.finished(target, options)
       };
+
       Readable.prototype.readable = true;
       Writable.prototype.writable = true;
     })();
