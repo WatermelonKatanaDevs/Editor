@@ -4598,7 +4598,9 @@ var DevToolsInternal = {
 
   function toggle(){ DevToolsInternal.ui.toggle(); }
   function toggleDock(){
-    setDockOrientation(dockOrientation==='right'?'bottom':'right');
+    var panel=getUIElement('devtools-panel');
+    var closing=!!panel&&!panel.classList.contains('hidden');
+    if(closing) setDockOrientation(dockOrientation==='right'?'bottom':'right');
     toggle();
   }
   function open(){
