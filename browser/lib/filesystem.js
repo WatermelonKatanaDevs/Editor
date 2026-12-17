@@ -265,18 +265,15 @@
       if (this.directories.has(path)) {
         throw Object.assign(new Error(`EISDIR: illegal operation on a directory, open '${path}'`), { code: 'EISDIR', path });
       }
-      const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-      this._addParentDirectories(parentPath);
-      this._addDirectoryChild(parentPath, parentPath ? path.slice(parentPath.length + 1) : path);
       let binary = content;
       if (typeof content === 'string') binary = new TextEncoder().encode(content);
       this.provider.write(path, binary, content);
+      const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+      this._addParentDirectories(parentPath);
+      this._addDirectoryChild(parentPath, parentPath ? path.slice(parentPath.length + 1) : path);
       this._touchModifiedTime(path);
       this.revision++;
-      const data = binary instanceof Uint8Array
-        ? new Uint8Array(binary)
-        : new Uint8Array(binary);
-      this._notifyChange({ type: 'write', path, data });
+      this._notifyChange({ type: 'write', path, data: new Uint8Array(binary) });
     }
 
     mkdirSync(path) {
@@ -293,8 +290,8 @@
         }
         parent = parent.includes('/') ? parent.slice(0, parent.lastIndexOf('/')) : '';
       }
-      this._addParentDirectories(path);
       this.provider.mkdir?.(path);
+      this._addParentDirectories(path);
       this.revision++;
       this._notifyChange({ type: 'mkdir', path });
       return true;
@@ -831,8 +828,8 @@
     }
     mkdir(path) {
       if (!path) return;
-      this.directories.add(path);
       this.zip.folder(path);
+      this.directories.add(path);
       if (this.sync) this._queuePersist();
     }
     removeDirectory(path) {
@@ -919,7 +916,7 @@
       let curr = '';
       for (let i = 0; i < parts.length - 1; i++) { curr = curr ? curr + '/' + parts[i] : parts[i]; this.directories.add(curr); this.zip.folder(this.physicalPath(curr)); }
     }
-    mkdir(path) { this.directories.add(path); this.zip.folder(this.physicalPath(path)); }
+    mkdir(path) { this.zip.folder(this.physicalPath(path)); this.directories.add(path); }
     removeDirectory(path) {
       for (const dir of [...this.directories]) if (dir === path || dir.startsWith(path + '/')) this.directories.delete(dir);
       this.zip.remove(this.physicalPath(path));
