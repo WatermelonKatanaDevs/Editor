@@ -6180,7 +6180,7 @@
       if (fs.realpathSync) fs.realpathSync.native = fs.realpathSync;
 
       // diagnostics_channel is available in both runtime generations.
-      if (!polyfills.diagnostics_channel) {
+      {
         const channelCache = new Map();
         class Channel {
           constructor(name) { this.name = name; this._subscribers = new Set(); }
