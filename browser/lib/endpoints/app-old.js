@@ -4749,6 +4749,58 @@
       };
     })();
 
+
+    // Apply Node HTTP header validation to outgoing ClientRequest instances too.
+    (function validateOutgoingHttpHeaders() {
+      const http = polyfills.http;
+      const https = polyfills.https;
+      if (!http?.request || !http.validateHeaderName || !http.validateHeaderValue) return;
+      const marker = Symbol.for('watermelonkatanadevs.httpHeaderValidation');
+      function patchRequest(request) {
+        if (!request || typeof request.setHeader !== 'function') return request;
+        const prototype = Object.getPrototypeOf(request);
+        if (prototype && !prototype[marker]) {
+          const originalSetHeader = prototype.setHeader;
+          prototype.setHeader = function(name, value) {
+            http.validateHeaderName(name);
+            http.validateHeaderValue(name, value);
+            return originalSetHeader.call(this, name, value);
+          };
+          prototype.appendHeader ||= function(name, value) {
+            http.validateHeaderName(name);
+            http.validateHeaderValue(name, value);
+            const existing = this.getHeader(name);
+            return this.setHeader(name, existing === undefined
+              ? value
+              : (Array.isArray(existing) ? existing.concat(value) : [existing].concat(value)));
+          };
+          prototype.getHeaderNames ||= function() {
+            return Object.keys(this.getHeaders?.() || {});
+          };
+          prototype.hasHeader ||= function(name) {
+            return this.getHeader(name) !== undefined;
+          };
+          prototype[marker] = true;
+        }
+        return request;
+      }
+      const originalRequest = http.request;
+      http.request = function(...args) {
+        return patchRequest(originalRequest.apply(this, args));
+      };
+      if (typeof http.get === 'function') {
+        http.get = function(...args) {
+          const request = http.request(...args);
+          request.end();
+          return request;
+        };
+      }
+      if (https) {
+        https.request = http.request;
+        https.get = http.get;
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
