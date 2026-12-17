@@ -4418,9 +4418,9 @@
           if (!Number.isFinite(sample) || sample < 0) throw new RangeError('Histogram values must be finite non-negative numbers.');
           this._values.push(sample);
           if (this._values.length > this._maxSamples) this._values.shift();
-          this.count++;
-          this.min = Math.min(this.min, sample);
+          this.min = this.count ? Math.min(this.min, sample) : sample;
           this.max = Math.max(this.max, sample);
+          this.count++;
           this.sum += sample;
           const delta = sample - this.mean;
           this.mean += delta / this.count;
