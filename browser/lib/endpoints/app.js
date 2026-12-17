@@ -5556,25 +5556,57 @@
         const bytes = BufferClass.from(raw);
         return encoding ? bytes.toString(encoding) : bytes;
       };
+      // Keep callback invocation outside filesystem-operation try/catch blocks.
+      // A callback exception belongs to the caller and must never be reinterpreted
+      // as an I/O failure or cause the callback to run a second time.
       fs.readFile = function(filePath, options, callback) {
         if (typeof options === 'function') { callback = options; options = undefined; }
-        queueMicrotask(() => { try { callback?.(null, fs.readFileSync(filePath, options)); } catch (error) { callback?.(error); } });
+        if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+        queueMicrotask(() => {
+          let result;
+          try { result = fs.readFileSync(filePath, options); }
+          catch (error) { callback(error); return; }
+          callback(null, result);
+        });
       };
       fs.writeFile = function(filePath, data, options, callback) {
         if (typeof options === 'function') { callback = options; options = {}; }
-        queueMicrotask(() => { try { fs.writeFileSync(filePath, data, options); callback?.(null); } catch (error) { callback?.(error); } });
+        if (callback != null && typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+        queueMicrotask(() => {
+          try { fs.writeFileSync(filePath, data, options); }
+          catch (error) { callback?.(error); return; }
+          callback?.(null);
+        });
       };
       fs.stat = function(filePath, options, callback) {
         if (typeof options === 'function') { callback = options; options = undefined; }
-        queueMicrotask(() => { try { callback?.(null, fs.statSync(filePath)); } catch (error) { callback?.(error); } });
+        if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+        queueMicrotask(() => {
+          let result;
+          try { result = fs.statSync(filePath); }
+          catch (error) { callback(error); return; }
+          callback(null, result);
+        });
       };
       fs.lstat = function(filePath, options, callback) {
         if (typeof options === 'function') { callback = options; options = undefined; }
-        queueMicrotask(() => { try { callback?.(null, fs.lstatSync(filePath)); } catch (error) { callback?.(error); } });
+        if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+        queueMicrotask(() => {
+          let result;
+          try { result = fs.lstatSync(filePath); }
+          catch (error) { callback(error); return; }
+          callback(null, result);
+        });
       };
       fs.readdir = function(dirPath, options, callback) {
         if (typeof options === 'function') { callback = options; options = undefined; }
-        queueMicrotask(() => { try { callback?.(null, fs.readdirSync(dirPath, options)); } catch (error) { callback?.(error); } });
+        if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+        queueMicrotask(() => {
+          let entries;
+          try { entries = fs.readdirSync(dirPath, options); }
+          catch (error) { callback(error); return; }
+          callback(null, entries);
+        });
       };
       const originalOpen = fs.openSync;
       fs.openSync = function(filePath, flags = 'r') {
