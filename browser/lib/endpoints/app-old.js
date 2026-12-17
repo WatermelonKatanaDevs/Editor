@@ -4319,8 +4319,7 @@
       win32.parse = function(value) {
         const input = normalizeSeparators(value);
         const rootInfo = parseRoot(input);
-        const uncRootOnly = rootInfo.device.startsWith('\\\\') &&
-          input.replace(/\\+$/, '').toLowerCase() === rootInfo.device.toLowerCase();
+        const uncRootOnly = rootInfo.device.startsWith('\\\\') && input.toLowerCase() === rootInfo.device.toLowerCase();
         const root = uncRootOnly ? rootInfo.device : rootInfo.root;
         const dir = dirname(input);
         const base = uncRootOnly ? '' : basename(input);
