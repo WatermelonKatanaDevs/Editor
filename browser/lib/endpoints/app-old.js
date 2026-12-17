@@ -4265,7 +4265,11 @@
         const input = normalizeSeparators(value).replace(/\\+$/, '');
         const root = parseRoot(input);
         if (!input || input === root.root) return '';
+        if (root.device && input.toLowerCase() === root.device.toLowerCase() && root.device.startsWith('\\\\')) return '';
         let result = input.slice(input.lastIndexOf('\\') + 1);
+        if (root.device && !root.absolute && result.toLowerCase().startsWith(root.device.toLowerCase())) {
+          result = result.slice(root.device.length);
+        }
         if (suffix && result.endsWith(suffix)) result = result.slice(0, -suffix.length);
         return result;
       }
@@ -4273,12 +4277,15 @@
         const input = normalizeSeparators(value).replace(/\\+$/, '');
         const root = parseRoot(input);
         if (!input || input === root.root) return root.root || '.';
+        if (root.device && input.toLowerCase() === root.device.toLowerCase()) return root.device;
         const index = input.lastIndexOf('\\');
         if (index < 0) return root.device ? root.device : '.';
         if (index === 0) return '\\';
         if (root.device && root.absolute && index <= root.device.length) return root.root;
         if (root.device && !root.absolute && index < root.device.length) return root.device;
-        return input.slice(0, index) || root.root || '.';
+        const parent = input.slice(0, index);
+        if (root.device && root.device.startsWith('\\\\') && parent.toLowerCase() === root.device.toLowerCase()) return root.root;
+        return parent || root.root || '.';
       }
       function extname(value) {
         const base = basename(value);
@@ -4310,9 +4317,11 @@
       win32.parse = function(value) {
         const input = normalizeSeparators(value);
         const rootInfo = parseRoot(input);
-        const root = rootInfo.root;
+        const uncRootOnly = rootInfo.device.startsWith('\\\\') &&
+          input.replace(/\\+$/, '').toLowerCase() === rootInfo.device.toLowerCase();
+        const root = uncRootOnly ? rootInfo.device : rootInfo.root;
         const dir = dirname(input);
-        const base = basename(input);
+        const base = uncRootOnly ? '' : basename(input);
         const ext = extname(base);
         return {
           root,
