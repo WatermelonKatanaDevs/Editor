@@ -528,6 +528,7 @@
         function Readable(options) {
           Stream.call(this);
           options = options || {};
+          this._readableOptions = options;
           this.readable = options.readable !== false;
           this.readableEnded = false;
           this.destroyed = false;
@@ -661,6 +662,7 @@
         function Writable(options) {
           Stream.call(this);
           options = options || {};
+          this._writableOptions = options;
           this.writable = options.writable !== false;
           this.writableEnded = false;
           this.writableFinished = false;
@@ -3596,6 +3598,391 @@
           write(buffer) { return this.decoder.decode(buffer, { stream: true }); }
           end(buffer) { return (buffer ? this.write(buffer) : '') + this.decoder.decode(); }
         }
+      };
+    })();
+
+
+    // Filesystem, utility, crypto and built-in module compatibility additions.
+    (function completeRuntimePolyfills() {
+      const fs = polyfills.fs;
+      const path = polyfills.path;
+      const BufferClass = polyfills.buffer.Buffer;
+      const stream = polyfills.stream;
+
+      const getUnderlyingFS = () => {
+        const instance = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+        if (!instance) throw new Error('The workspace filesystem is not initialized.');
+        return instance;
+      };
+      const resolvePhysicalPath = input => {
+        const virtual = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
+        const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' : (globalThis.nodeEmulator?.rootfolder || '')).replace(/^\/+|\/+$/g, '');
+        return root && virtual !== root && !virtual.startsWith(root + '/') ? root + '/' + virtual : virtual;
+      };
+      const originalExistsSync = fs.existsSync.bind(fs);
+      fs.existsSync = function(filePath) {
+        try {
+          const underlying = getUnderlyingFS();
+          const physical = resolvePhysicalPath(filePath);
+          if (underlying.existsSync(physical) || underlying.isDirectorySync?.(physical)) return true;
+          return originalExistsSync(filePath);
+        } catch (_) { return false; }
+      };
+      fs.readdirSync = function(dirPath = '.', options = {}) {
+        if (typeof options === 'string') options = { encoding: options };
+        const underlying = getUnderlyingFS();
+        const physical = resolvePhysicalPath(dirPath);
+        const names = underlying.readdirSync?.(physical);
+        if (!names) {
+          const error = new Error("ENOENT: no such directory, scandir '" + dirPath + "'");
+          error.code = 'ENOENT';
+          error.syscall = 'scandir';
+          error.path = dirPath;
+          throw error;
+        }
+        const values = names.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        if (!options.withFileTypes) return values;
+        return values.map(name => {
+          const fullPath = path.join(String(dirPath), name);
+          const directory = underlying.isDirectorySync?.(resolvePhysicalPath(fullPath)) || false;
+          return {
+            name, parentPath: String(dirPath), path: String(dirPath),
+            isFile: () => !directory, isDirectory: () => directory,
+            isBlockDevice: () => false, isCharacterDevice: () => false,
+            isSymbolicLink: () => false, isFIFO: () => false, isSocket: () => false
+          };
+        });
+      };
+      const originalStatSync = fs.statSync.bind(fs);
+      fs.statSync = function(filePath) {
+        const underlying = getUnderlyingFS();
+        const physical = resolvePhysicalPath(filePath);
+        if (underlying.isDirectorySync?.(physical)) {
+          const now = new Date();
+          return {
+            dev: 0, ino: 0, mode: 16877, nlink: 1, uid: 0, gid: 0, rdev: 0,
+            size: 0, blksize: 4096, blocks: 0, atime: now, mtime: now, ctime: now, birthtime: now,
+            isFile: () => false, isDirectory: () => true, isBlockDevice: () => false,
+            isCharacterDevice: () => false, isSymbolicLink: () => false, isFIFO: () => false, isSocket: () => false
+          };
+        }
+        const stats = originalStatSync(filePath);
+        stats.dev ??= 0; stats.nlink ??= 1; stats.blksize ??= 4096; stats.blocks ??= Math.ceil(stats.size / 512);
+        stats.atime ??= stats.mtime; stats.atimeMs ??= stats.atime?.getTime?.() || 0;
+        stats.mtimeMs ??= stats.mtime?.getTime?.() || 0; stats.ctimeMs ??= stats.ctime?.getTime?.() || 0;
+        stats.birthtimeMs ??= stats.birthtime?.getTime?.() || 0;
+        stats.isBlockDevice ||= () => false;
+        stats.isCharacterDevice ||= () => false;
+        stats.isSymbolicLink ||= () => false;
+        stats.isFIFO ||= () => false;
+        stats.isSocket ||= () => false;
+        return stats;
+      };
+      fs.lstatSync = fs.statSync;
+      fs.rmdirSync = function(dirPath, options = {}) {
+        const underlying = getUnderlyingFS();
+        const physical = resolvePhysicalPath(dirPath);
+        if (!underlying.isDirectorySync?.(physical)) {
+          const error = new Error("ENOENT: no such directory, rmdir '" + dirPath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        const entries = underlying.readdirSync?.(physical) || [];
+        if (entries.length && !options.recursive) {
+          const error = new Error("ENOTEMPTY: directory not empty, rmdir '" + dirPath + "'");
+          error.code = 'ENOTEMPTY';
+          throw error;
+        }
+        if (typeof underlying.deleteDirectorySync !== 'function') throw new Error('Directory deletion is unavailable.');
+        underlying.deleteDirectorySync(physical);
+      };
+      fs.rmSync = function(targetPath, options = {}) {
+        if (!fs.existsSync(targetPath)) {
+          if (options.force) return;
+          const error = new Error("ENOENT: no such file or directory, rm '" + targetPath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        if (fs.statSync(targetPath).isDirectory()) {
+          if (!options.recursive) {
+            const error = new Error("ERR_FS_EISDIR: Path is a directory; use recursive: true to remove it.");
+            error.code = 'ERR_FS_EISDIR';
+            throw error;
+          }
+          return fs.rmdirSync(targetPath, { recursive: true });
+        }
+        return fs.unlinkSync(targetPath);
+      };
+      fs.mkdirSync = function(dirPath, options = {}) {
+        const underlying = getUnderlyingFS();
+        if (fs.existsSync(dirPath)) {
+          if (options.recursive) return undefined;
+          const error = new Error("EEXIST: file already exists, mkdir '" + dirPath + "'");
+          error.code = 'EEXIST';
+          throw error;
+        }
+        if (typeof underlying.mkdirSync !== 'function') throw new Error('Directory creation is unavailable.');
+        if (!options.recursive) {
+          const parent = path.dirname(path.resolve(dirPath));
+          if (parent !== '/' && !underlying.isDirectorySync?.(resolvePhysicalPath(parent))) {
+            const error = new Error("ENOENT: no such directory, mkdir '" + dirPath + "'");
+            error.code = 'ENOENT';
+            throw error;
+          }
+        }
+        underlying.mkdirSync(resolvePhysicalPath(dirPath));
+        return undefined;
+      };
+      fs.createReadStream = function(filePath, options = {}) {
+        const output = new fs.ReadStream(filePath, options);
+        output.path = filePath;
+        output.bytesRead = 0;
+        output.closed = false;
+        output._read = function() {
+          if (output._readingFile || output.destroyed) return;
+          output._readingFile = true;
+          try {
+            if (!output._fileBytes) {
+              if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+                const error = new Error("ENOENT: no such file, open '" + filePath + "'");
+                error.code = 'ENOENT';
+                throw error;
+              }
+              output._fileBytes = BufferClass.from(fs.readFileSync(filePath));
+              output._fileOffset = Math.max(0, Number(options.start) || 0);
+              output._fileEnd = options.end == null ? output._fileBytes.length - 1 : Math.min(output._fileBytes.length - 1, Number(options.end));
+              queueMicrotask(() => { output.emit('open', null); output.emit('ready'); });
+            }
+            const chunkSize = Math.max(1, Number(options.highWaterMark) || 65536);
+            if (output._fileOffset > output._fileEnd) {
+              output.push(null);
+              output.closed = true;
+              queueMicrotask(() => output.emit('close'));
+              return;
+            }
+            const end = Math.min(output._fileEnd + 1, output._fileOffset + chunkSize);
+            let chunk = output._fileBytes.subarray(output._fileOffset, end);
+            output._fileOffset = end;
+            output.bytesRead += chunk.length;
+            if (options.encoding) chunk = chunk.toString(options.encoding);
+            output.push(chunk);
+          } catch (error) {
+            output.destroy(error);
+          } finally {
+            output._readingFile = false;
+          }
+        };
+        return output;
+      };
+      fs.openSync = function(filePath, flags = 'r') {
+        if (!fs.existsSync(filePath) && flags === 'r') {
+          const error = new Error("ENOENT: no such file, open '" + filePath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        const descriptors = fs._descriptors || (fs._descriptors = new Map());
+        const fd = (fs._nextFd = (fs._nextFd || 100) + 1);
+        descriptors.set(fd, { path: filePath, flags: String(flags), position: 0 });
+        return fd;
+      };
+      fs.closeSync = function(fd) {
+        if (!fs._descriptors?.delete(fd)) {
+          const error = new Error('EBADF: bad file descriptor, close');
+          error.code = 'EBADF';
+          throw error;
+        }
+      };
+      fs.readSync = function(fd, buffer, offset = 0, length = buffer.length - offset, position = null) {
+        const descriptor = fs._descriptors?.get(fd);
+        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, read'); error.code = 'EBADF'; throw error; }
+        const data = BufferClass.from(fs.readFileSync(descriptor.path));
+        const start = position == null ? descriptor.position : position;
+        const count = Math.max(0, Math.min(length, data.length - start));
+        buffer.set(data.subarray(start, start + count), offset);
+        if (position == null) descriptor.position += count;
+        return count;
+      };
+      fs.writeSync = function(fd, data, offset, length, position) {
+        const descriptor = fs._descriptors?.get(fd);
+        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, write'); error.code = 'EBADF'; throw error; }
+        const bytes = typeof data === 'string' ? BufferClass.from(data, typeof offset === 'string' ? offset : 'utf8') : BufferClass.from(data);
+        const source = typeof data === 'string' ? bytes : bytes.subarray(offset || 0, (offset || 0) + (length ?? bytes.length));
+        const current = fs.existsSync(descriptor.path) ? BufferClass.from(fs.readFileSync(descriptor.path)) : BufferClass.alloc(0);
+        const start = position == null ? descriptor.position : position;
+        const output = BufferClass.alloc(Math.max(current.length, start + source.length));
+        output.set(current);
+        output.set(source, start);
+        fs.writeFileSync(descriptor.path, output);
+        if (position == null) descriptor.position += source.length;
+        return source.length;
+      };
+
+      // Make callback-based APIs asynchronous and provide matching promise methods.
+      fs.promises = {
+        ...fs.promises,
+        appendFile: async (filePath, data, options) => fs.appendFileSync(filePath, data, options),
+        mkdir: async (dirPath, options) => fs.mkdirSync(dirPath, options),
+        unlink: async filePath => fs.unlinkSync(filePath),
+        rmdir: async (dirPath, options) => fs.rmdirSync(dirPath, options),
+        rm: async (targetPath, options) => fs.rmSync(targetPath, options),
+        rename: async (oldPath, newPath) => fs.renameSync(oldPath, newPath),
+        copyFile: async (sourcePath, destinationPath, flags) => fs.copyFileSync(sourcePath, destinationPath, flags),
+        access: async (filePath, mode) => fs.accessSync(filePath, mode),
+        realpath: async filePath => fs.realpathSync(filePath),
+        mkdtemp: async prefix => {
+          const name = String(prefix) + Math.random().toString(36).slice(2, 10);
+          fs.mkdirSync(name, { recursive: true });
+          return name;
+        }
+      };
+      fs.constants ||= { F_OK:0, R_OK:4, W_OK:2, X_OK:1, COPYFILE_EXCL:1, COPYFILE_FICLONE:2, COPYFILE_FICLONE_FORCE:4 };
+      fs.mkdtempSync ||= prefix => {
+        const name = String(prefix) + Math.random().toString(36).slice(2, 10);
+        fs.mkdirSync(name, { recursive: true });
+        return name;
+      };
+
+      // Improve util.inspect without serializing away Maps, Sets, Errors or cycles.
+      const util = polyfills.util;
+      util.inspect = function(value, options = {}) {
+        const seen = new WeakSet();
+        const depthLimit = Number.isFinite(options.depth) ? options.depth : 4;
+        const quote = input => JSON.stringify(input);
+        function format(input, depth) {
+          if (typeof input === 'string') return quote(input);
+          if (typeof input === 'bigint') return input.toString() + 'n';
+          if (typeof input === 'function') return '[Function' + (input.name ? ': ' + input.name : '') + ']';
+          if (typeof input === 'symbol') return input.toString();
+          if (input === undefined) return 'undefined';
+          if (input === null || typeof input !== 'object') return String(input);
+          if (seen.has(input)) return '[Circular]';
+          if (depth > depthLimit) return Array.isArray(input) ? '[Array]' : '[Object]';
+          seen.add(input);
+          if (input instanceof Error) return input.name + ': ' + input.message;
+          if (input instanceof Date) return input.toISOString();
+          if (input instanceof RegExp) return input.toString();
+          if (BufferClass.isBuffer(input)) return '<Buffer ' + input.toString('hex').replace(/(..)/g, '$1 ').trim() + '>';
+          if (input instanceof Map) return 'Map(' + input.size + ') { ' + Array.from(input, ([key, item]) => format(key, depth + 1) + ' => ' + format(item, depth + 1)).join(', ') + ' }';
+          if (input instanceof Set) return 'Set(' + input.size + ') { ' + Array.from(input, item => format(item, depth + 1)).join(', ') + ' }';
+          const entries = Reflect.ownKeys(input).filter(key => Object.prototype.propertyIsEnumerable.call(input, key)).map(key => {
+            const label = typeof key === 'symbol' ? '[' + key.toString() + ']' : (/^[A-Za-z_$][\w$]*$/.test(key) ? key : quote(key));
+            return label + ': ' + format(input[key], depth + 1);
+          });
+          return Array.isArray(input) ? '[ ' + entries.join(', ') + ' ]' : '{ ' + entries.join(', ') + ' }';
+        }
+        return format(value, 0);
+      };
+      util.callbackify ||= function(fn) {
+        return function(...args) {
+          const callback = args.pop();
+          if (typeof callback !== 'function') throw new TypeError('The last argument must be a callback.');
+          let result;
+          try { result = fn.apply(this, args); } catch (error) { queueMicrotask(() => callback(error)); return; }
+          Promise.resolve(result).then(value => callback(null, value), error => callback(error));
+        };
+      };
+      util.promisify.custom ||= Symbol.for('nodejs.util.promisify.custom');
+
+      // Correctly reject algorithms the browser layer cannot synchronously emulate.
+      const cryptoModule = polyfills.crypto;
+      if (cryptoModule) {
+        cryptoModule.randomBytes = function(size, callback) {
+          const output = BufferClass.alloc(size);
+          if (!globalThis.crypto?.getRandomValues) throw new Error('Secure random generation is unavailable.');
+          for (let offset = 0; offset < output.length; offset += 65536) {
+            globalThis.crypto.getRandomValues(output.subarray(offset, Math.min(offset + 65536, output.length)));
+          }
+          if (callback) { queueMicrotask(() => callback(null, output)); return; }
+          return output;
+        };
+        cryptoModule.randomFillSync = function(buffer, offset = 0, size = buffer.length - offset) {
+          if (!globalThis.crypto?.getRandomValues) throw new Error('Secure random generation is unavailable.');
+          globalThis.crypto.getRandomValues(buffer.subarray(offset, offset + size));
+          return buffer;
+        };
+        cryptoModule.createHash = cryptoModule.createHmac = function() {
+          const error = new Error('Synchronous Node hash and HMAC APIs are not implemented. Use crypto.subtle.digest() for asynchronous hashing.');
+          error.code = 'ERR_CRYPTO_UNSUPPORTED_OPERATION';
+          throw error;
+        };
+      }
+      const zlib = polyfills.zlib;
+      if (zlib) {
+        async function transformCompression(input, format, mode) {
+          const Constructor = mode === 'compress' ? globalThis.CompressionStream : globalThis.DecompressionStream;
+          if (typeof Constructor !== 'function') throw new Error('Browser compression streams are unavailable.');
+          const transformer = new Constructor(format);
+          const writer = transformer.writable.getWriter();
+          await writer.write(BufferClass.from(input));
+          await writer.close();
+          return BufferClass.from(await new Response(transformer.readable).arrayBuffer());
+        }
+        for (const [name, format, mode] of [
+          ['gzip','gzip','compress'], ['gunzip','gzip','decompress'],
+          ['deflate','deflate','compress'], ['inflate','deflate','decompress']
+        ]) {
+          zlib[name] = function(input, options, callback) {
+            if (typeof options === 'function') { callback = options; options = {}; }
+            const promise = transformCompression(input, format, mode);
+            if (callback) { promise.then(value => callback(null, value), error => callback(error)); return; }
+            return promise;
+          };
+          zlib[name + 'Sync'] = function() {
+            const error = new Error(name + 'Sync() is unavailable in this browser runtime; use the asynchronous API.');
+            error.code = 'ERR_ZLIB_SYNC_UNAVAILABLE';
+            throw error;
+          };
+        }
+        for (const name of ['Gzip','Gunzip','Deflate','Inflate','DeflateRaw','InflateRaw','Unzip']) {
+          const Constructor = function() {
+            const error = new Error(name + ' stream compression is not implemented in this runtime.');
+            error.code = 'ERR_ZLIB_STREAM_UNAVAILABLE';
+            throw error;
+          };
+          zlib[name] = Constructor;
+          zlib['create' + name] = () => new Constructor();
+        }
+      }
+
+      polyfills['fs/promises'] = fs.promises;
+      polyfills['stream/promises'] = stream.promises;
+      polyfills['assert/strict'] = polyfills.assert?.strict;
+      polyfills['util/types'] = util.types || {};
+      polyfills['timers/promises'] = {
+        setTimeout: (delay, value, options = {}) => new Promise((resolve, reject) => {
+          const id = globalThis.setTimeout(() => resolve(value), delay);
+          if (options.signal) {
+            if (options.signal.aborted) { clearTimeout(id); reject(options.signal.reason || new DOMException('Aborted', 'AbortError')); }
+            else options.signal.addEventListener('abort', () => {
+              clearTimeout(id);
+              reject(options.signal.reason || new DOMException('Aborted', 'AbortError'));
+            }, { once: true });
+          }
+        }),
+        setImmediate: value => new Promise(resolve => globalThis.setTimeout(() => resolve(value), 0)),
+        setInterval: (delay, value, options = {}) => ({
+          async *[Symbol.asyncIterator]() {
+            while (!options.signal?.aborted) {
+              await new Promise(resolve => globalThis.setTimeout(resolve, delay));
+              if (options.signal?.aborted) break;
+              yield value;
+            }
+          }
+        })
+      };
+      polyfills.string_decoder ||= {
+        StringDecoder: class StringDecoder {
+          constructor(encoding = 'utf-8') { this.decoder = new TextDecoder(encoding); }
+          write(buffer) { return this.decoder.decode(buffer, { stream: true }); }
+          end(buffer) { return (buffer ? this.write(buffer) : '') + this.decoder.decode(); }
+        }
+      };
+      polyfills.module ||= {
+        createRequire: filename => createRequireSync(path.resolve(filename))
+      };
+      polyfills.perf_hooks ||= {
+        performance: globalThis.performance,
+        PerformanceObserver: globalThis.PerformanceObserver
       };
     })();
 
