@@ -5991,7 +5991,18 @@
       const originalSubarray = Uint8Array.prototype.subarray;
 
       BufferClass.prototype.subarray = function(start, end) {
-        return BufferClass(originalSubarray.call(this, start, end));
+        const byteLength = this.length;
+        let from = start == null ? 0 : Math.trunc(Number(start) || 0);
+        let to = end == null ? byteLength : Math.trunc(Number(end) || 0);
+        from = from < 0 ? Math.max(byteLength + from, 0) : Math.min(from, byteLength);
+        to = to < 0 ? Math.max(byteLength + to, 0) : Math.min(to, byteLength);
+        const view = new Uint8Array(
+          this.buffer,
+          this.byteOffset + from,
+          Math.max(0, to - from)
+        );
+        Object.setPrototypeOf(view, BufferClass.prototype);
+        return view;
       };
       BufferClass.prototype.slice = BufferClass.prototype.subarray;
       BufferClass.prototype.inspect ||= function() {
