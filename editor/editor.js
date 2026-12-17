@@ -4881,6 +4881,12 @@ window.__editorInitPromise = (async function () {
     openBuiltin,
     showSidebar: name => state.sidebarController?.show?.(name),
     openRemoteProject: options => openRemoteImportModal(options),
+    importZip: async (blob, name = 'CDO Export.zip') => {
+      if (!(blob instanceof Blob)) throw new TypeError('A ZIP Blob is required.');
+      const fileName = /\\.zip$/i.test(String(name)) ? String(name) : String(name) + '.zip';
+      await openZipFile(new File([blob], fileName, {type:'application/zip'}));
+      return true;
+    },
     getWorkspaceInfo: () => ({
       loading: !!state.loading,
       projectId: state.projectId || null,
