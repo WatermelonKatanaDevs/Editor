@@ -5189,6 +5189,125 @@
       };
       polyfills.child_process = childProcess;
 
+      // Reuse the runtime Buffer explicitly; workers do not necessarily expose window.Buffer globally.
+      const RuntimeBuffer = polyfills.buffer.Buffer;
+      const originalSpawn = childProcess.spawn;
+      childProcess.exec = function(command, options, callback) {
+        if (typeof options === 'function') { callback = options; options = {}; }
+        const runner = globalThis.terminalCommand;
+        if (typeof runner !== 'function') {
+          const error = unsupportedProcessOperation('child_process.exec()');
+          if (callback) { queueMicrotask(() => callback(error, '', error.message)); return null; }
+          throw error;
+        }
+        const child = new EventEmitter();
+        child.pid = undefined;
+        child.stdout = new Readable();
+        child.stderr = new Readable();
+        child.stdin = null;
+        child.kill = () => false;
+        child.ref = () => child;
+        child.unref = () => child;
+        Promise.resolve().then(() => runner(String(command))).then(result => {
+          const stdout = result == null ? '' : (typeof result === 'string' ? result : String(result));
+          child.stdout.push(RuntimeBuffer.from(stdout));
+          child.stdout.push(null);
+          child.stderr.push(null);
+          child.exitCode = 0;
+          child.signalCode = null;
+          child.emit('exit', 0, null);
+          child.emit('close', 0, null);
+          callback?.(null, stdout, '');
+        }, error => {
+          const stderr = String(error?.message || error);
+          child.stderr.push(RuntimeBuffer.from(stderr));
+          child.stderr.push(null);
+          child.stdout.push(null);
+          child.exitCode = 1;
+          child.signalCode = null;
+          if (callback) callback(error, '', stderr);
+          else child.emit('error', error);
+          child.emit('exit', 1, null);
+          child.emit('close', 1, null);
+        });
+        return child;
+      };
+      childProcess.spawn = function(command, args, options = {}) {
+        if (!Array.isArray(args)) { options = args || {}; args = []; }
+        const runner = globalThis.terminalCommand;
+        const child = new EventEmitter();
+        child.pid = undefined;
+        child.killed = false;
+        child.exitCode = null;
+        child.signalCode = null;
+        child.stdin = options.stdio === 'ignore' ? null : new Writable();
+        child.stdout = options.stdio === 'ignore' ? null : new Readable();
+        child.stderr = options.stdio === 'ignore' ? null : new Readable();
+        child.kill = signal => {
+          if (child.killed || child.exitCode !== null) return false;
+          child.killed = true;
+          child.signalCode = signal || 'SIGTERM';
+          child.exitCode = null;
+          child.stdout?.push(null);
+          child.stderr?.push(null);
+          child.emit('exit', null, child.signalCode);
+          child.emit('close', null, child.signalCode);
+          return true;
+        };
+        child.ref = () => child;
+        child.unref = () => child;
+        queueMicrotask(() => child.emit('spawn'));
+        if (typeof runner !== 'function') {
+          queueMicrotask(() => {
+            const error = unsupportedProcessOperation('child_process.spawn()');
+            child.exitCode = 1;
+            child.stderr?.push(RuntimeBuffer.from(error.message));
+            child.stderr?.push(null);
+            child.stdout?.push(null);
+            if (child.listenerCount?.('error')) child.emit('error', error);
+            child.emit('exit', 1, null);
+            child.emit('close', 1, null);
+          });
+          return child;
+        }
+        Promise.resolve().then(() => runner([command, ...args].map(String).join(' '))).then(result => {
+          if (child.killed) return;
+          const stdout = result == null ? '' : (typeof result === 'string' ? result : String(result));
+          child.stdout?.push(RuntimeBuffer.from(stdout));
+          child.stdout?.push(null);
+          child.stderr?.push(null);
+          child.exitCode = 0;
+          child.emit('exit', 0, null);
+          child.emit('close', 0, null);
+        }, error => {
+          if (child.killed) return;
+          const stderr = String(error?.message || error);
+          child.stderr?.push(RuntimeBuffer.from(stderr));
+          child.stderr?.push(null);
+          child.stdout?.push(null);
+          child.exitCode = 1;
+          if (child.listenerCount?.('error')) child.emit('error', error);
+          child.emit('exit', 1, null);
+          child.emit('close', 1, null);
+        });
+        return child;
+      };
+      childProcess.execFile = function(file, args, options, callback) {
+        if (!Array.isArray(args)) { callback = options || callback; options = args || {}; args = []; }
+        if (typeof options === 'function') { callback = options; options = {}; }
+        const quote = value => '"' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+        return childProcess.exec([file, ...args].map(quote).join(' '), options, callback);
+      };
+      childProcess.fork = function() { throw unsupportedProcessOperation('child_process.fork()'); };
+      childProcess.execSync = function() {
+        throw new Error('child_process.execSync() is unavailable because the virtual terminal is asynchronous.');
+      };
+      childProcess.spawnSync = function() {
+        throw new Error('child_process.spawnSync() is unavailable because the virtual terminal is asynchronous.');
+      };
+      childProcess.constants = { SIGTERM: 15, SIGKILL: 9, SIGINT: 2 };
+
+
       // Worker threads do not exist here. Expose safe main-thread metadata and reject creation.
       polyfills.worker_threads = {
         isMainThread: true,
