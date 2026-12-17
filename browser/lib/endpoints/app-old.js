@@ -5560,6 +5560,61 @@
       polyfills.constants ||= {};
       Object.assign(polyfills.constants, fs.constants || {});
 
+
+      if (polyfills.url) {
+        const parseQuery = query => {
+          const result = Object.create(null);
+          for (const pair of String(query || '').split('&')) {
+            if (!pair) continue;
+            const separator = pair.indexOf('=');
+            const key = decodeURIComponent((separator < 0 ? pair : pair.slice(0, separator)).replace(/\+/g, ' '));
+            const value = decodeURIComponent((separator < 0 ? '' : pair.slice(separator + 1)).replace(/\+/g, ' '));
+            if (Object.prototype.hasOwnProperty.call(result, key)) {
+              if (!Array.isArray(result[key])) result[key] = [result[key]];
+              result[key].push(value);
+            } else result[key] = value;
+          }
+          return result;
+        };
+        polyfills.url.parse = function(urlString, parseQueryString = false, slashesDenoteHost = false) {
+          const raw = String(urlString);
+          const protocolMatch = raw.match(/^([a-z][a-z0-9+.-]*:)/i);
+          const protocol = protocolMatch ? protocolMatch[1].toLowerCase() : null;
+          const rest = protocol ? raw.slice(protocolMatch[0].length) : raw;
+          const hasSlashes = rest.startsWith('//');
+          const parseAuthority = hasSlashes && (!!protocol || !!slashesDenoteHost);
+          if (!parseAuthority) {
+            const hashIndex = raw.indexOf('#');
+            const hash = hashIndex >= 0 ? raw.slice(hashIndex) : null;
+            const withoutHash = hashIndex >= 0 ? raw.slice(0, hashIndex) : raw;
+            const queryIndex = withoutHash.indexOf('?');
+            const pathname = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+            const search = queryIndex >= 0 ? withoutHash.slice(queryIndex) : null;
+            return {
+              href: raw, protocol, slashes: hasSlashes ? true : null,
+              auth: null, host: null, hostname: null, port: null,
+              pathname: pathname || null, search,
+              query: parseQueryString ? parseQuery(search ? search.slice(1) : '') : (search ? search.slice(1) : null),
+              path: pathname ? pathname + (search || '') : (search || null),
+              hash
+            };
+          }
+          const parsed = new URL(raw, protocol ? undefined : 'http://localhost');
+          const search = parsed.search || null;
+          const auth = parsed.username ? decodeURIComponent(parsed.username) +
+            (parsed.password ? ':' + decodeURIComponent(parsed.password) : '') : null;
+          return {
+            href: raw, protocol, slashes: true, auth,
+            host: parsed.host || null, hostname: parsed.hostname || null,
+            port: parsed.port || null, pathname: parsed.pathname || null,
+            search,
+            query: parseQueryString ? parseQuery(search ? search.slice(1) : '') : (search ? search.slice(1) : null),
+            path: (parsed.pathname || '') + (search || ''),
+            hash: parsed.hash || null
+          };
+        };
+      }
+
       // Recursive copy uses only operations exposed by the virtual filesystem.
       fs.cpSync = function(sourcePath, destinationPath, options = {}) {
         if (typeof options === 'number') options = {};
