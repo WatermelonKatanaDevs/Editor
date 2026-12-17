@@ -5588,10 +5588,13 @@
               child.stderr.push(null);
               child.stdout.push(null);
               child.exitCode = 1;
-              child.emit('error', error);
+              if (callback) {
+                callback(error, '', stderr);
+              } else {
+                child.emit('error', error);
+              }
               child.emit('exit', 1, null);
               child.emit('close', 1, null);
-              callback?.(error, '', stderr);
             }
           );
           return child;
@@ -5657,7 +5660,7 @@
       // Worker threads do not exist here. Expose safe main-thread metadata and reject creation.
       polyfills.worker_threads = {
         isMainThread: true,
-        is内部Thread: false,
+        isInternalThread: false,
         threadId: 0,
         parentPort: null,
         workerData: undefined,
@@ -5678,7 +5681,7 @@
       // DNS and datagram sockets cannot be exposed as native browser capabilities.
       const dnsError = hostname => {
         const error = new Error('DNS lookup is not exposed by the browser runtime: ' + hostname);
-        error.code = 'ENOTFOUND';
+        error.code = 'ERR_DNS_UNAVAILABLE';
         error.hostname = hostname;
         return error;
       };
@@ -5709,6 +5712,85 @@
           throw error;
         }
       };
+    })();
+
+
+    // Additional built-in compatibility aliases.
+    (function addModernBuiltinAliases() {
+      const events = polyfills.events;
+      const EventEmitter = events;
+      events.once ||= function(emitter, eventName, options = {}) {
+        return new Promise((resolve, reject) => {
+          const cleanup = () => {
+            emitter.removeListener(eventName, onEvent);
+            emitter.removeListener('error', onError);
+            options.signal?.removeEventListener('abort', onAbort);
+          };
+          const onEvent = (...args) => { cleanup(); resolve(args); };
+          const onError = error => { cleanup(); reject(error); };
+          const onAbort = () => {
+            cleanup();
+            const error = options.signal.reason || new DOMException('The operation was aborted.', 'AbortError');
+            reject(error);
+          };
+          emitter.once(eventName, onEvent);
+          if (eventName !== 'error') emitter.once('error', onError);
+          if (options.signal) {
+            if (options.signal.aborted) onAbort();
+            else options.signal.addEventListener('abort', onAbort, { once: true });
+          }
+        });
+      };
+      events.on ||= function(emitter, eventName, options = {}) {
+        return {
+          async *[Symbol.asyncIterator]() {
+            const queue = [];
+            const waiters = [];
+            let finished = false;
+            const onEvent = (...args) => {
+              if (waiters.length) waiters.shift()({ value: args, done: false });
+              else queue.push(args);
+            };
+            const onError = error => {
+              finished = true;
+              while (waiters.length) waiters.shift()({ error, done: true });
+            };
+            const cleanup = () => {
+              emitter.removeListener(eventName, onEvent);
+              emitter.removeListener('error', onError);
+              options.signal?.removeEventListener('abort', onAbort);
+            };
+            const onAbort = () => { onError(options.signal.reason || new DOMException('Aborted', 'AbortError')); cleanup(); };
+            emitter.on(eventName, onEvent);
+            if (eventName !== 'error') emitter.on('error', onError);
+            options.signal?.addEventListener('abort', onAbort, { once: true });
+            try {
+              while (!finished) {
+                if (queue.length) { yield queue.shift(); continue; }
+                const next = await new Promise(resolve => waiters.push(resolve));
+                if (next.error) throw next.error;
+                if (!next.done) yield next.value;
+              }
+            } finally { cleanup(); }
+          }
+        };
+      };
+      events.errorMonitor ||= Symbol('events.errorMonitor');
+      events.captureRejectionSymbol ||= Symbol.for('nodejs.rejection');
+      events.defaultMaxListeners = 10;
+
+      // Web-standard stream constructors are available natively in current browsers.
+      polyfills['stream/web'] ||= {
+        ReadableStream: globalThis.ReadableStream,
+        WritableStream: globalThis.WritableStream,
+        TransformStream: globalThis.TransformStream,
+        ByteLengthQueuingStrategy: globalThis.ByteLengthQueuingStrategy,
+        CountQueuingStrategy: globalThis.CountQueuingStrategy,
+        ReadableStreamDefaultReader: globalThis.ReadableStreamDefaultReader,
+        WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
+      };
+      polyfills['dns/promises'] = polyfills.dns.promises;
+      polyfills.module.builtinModules = Object.keys(polyfills).filter(name => !name.includes('/'));
     })();
 
     // --- Node Module Resolver System ---
