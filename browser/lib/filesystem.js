@@ -352,7 +352,13 @@
             const target = destination + file.slice(source.length);
             this.writeFileSync(target, this.readFileSync(file, 'binary'));
           }
-          for (const file of files) this.deleteFileSync(file);
+          for (const file of files) {
+            this.provider.cache.delete(file);
+            this.modifiedAt.delete(file);
+            const parent = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
+            const name = parent ? file.slice(parent.length + 1) : file;
+            this.children.get(parent)?.delete(name);
+          }
           for (const directory of dirs.sort((a, b) => b.length - a.length)) {
             this.directories.delete(directory);
             this.children.delete(directory);
@@ -399,7 +405,7 @@
       try {
       for (const file of [...this.provider.cache.keys()]) {
         if (file === path || file.startsWith(prefix)) {
-          this.provider.delete(file);
+          this.provider.cache.delete(file);
           this.modifiedAt.delete(file);
           changed = true;
         }
