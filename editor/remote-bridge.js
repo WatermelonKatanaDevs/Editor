@@ -443,6 +443,7 @@
 
     try {
       if (!(event.data.blob instanceof Blob)) throw new TypeError('The CDO import message did not contain a ZIP Blob.');
+      if (global.__editorStartPromise) await global.__editorStartPromise;
       if (typeof global.EditorApp?.importZip !== 'function') throw new Error('The Editor ZIP import API is unavailable.');
       await global.EditorApp.importZip(event.data.blob, event.data.fileName || 'CDO Export.zip');
       reply(true);
