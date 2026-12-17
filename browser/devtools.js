@@ -4597,11 +4597,8 @@ var DevToolsInternal = {
   }
 
   function toggle(){ DevToolsInternal.ui.toggle(); }
-  function toggleDock(){
-    var panel=getUIElement('devtools-panel');
-    var closing=!!panel&&!panel.classList.contains('hidden');
-    if(closing) setDockOrientation(dockOrientation==='right'?'bottom':'right');
-    toggle();
+  function toggleDockOrientation(){
+    setDockOrientation(dockOrientation==='right'?'bottom':'right');
   }
   function open(){
     var panel=getUIElement('devtools-panel');
@@ -4966,7 +4963,7 @@ var DevToolsInternal = {
     open:open,
     close:close,
     toggle:toggle,
-    toggleDock:toggleDock,
+    toggleDockOrientation:toggleDockOrientation,
     clearForReload:function(page){
       var target=pageRecords.get(page)?.tab || page;
       return DevToolsInternal.ui.clearForReload(target);
@@ -4993,7 +4990,7 @@ var DevToolsInternal = {
     open(){ return this._instance.open(); }
     close(){ return this._instance.close(); }
     toggle(){ return this._instance.toggle(); }
-    toggleDock(){ return this._instance.toggleDock(); }
+    toggleDockOrientation(){ return this._instance.toggleDockOrientation(); }
     inspect(targetInfo){ return this._instance.inspect(targetInfo); }
     togglePicker(){ return this._instance.togglePicker(); }
     stopPicker(){ return this._instance.stopPicker(); }
