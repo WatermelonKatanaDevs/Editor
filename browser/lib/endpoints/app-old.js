@@ -543,6 +543,68 @@
         }
         Object.setPrototypeOf(Readable.prototype, Stream.prototype);
 
+        // Adapt a WHATWG ReadableStream into the Node-style Readable interface.
+        // Keep the reader locked for the lifetime of the adapter and release it
+        // when the source finishes, errors, or the Node stream is destroyed.
+        Readable.fromWeb = function(webStream, options) {
+          if (!webStream || typeof webStream.getReader !== 'function') {
+            throw new TypeError('Readable.fromWeb() expects a WHATWG ReadableStream');
+          }
+
+          const reader = webStream.getReader();
+          const readable = new Readable(options);
+          let reading = false;
+          let finished = false;
+
+          const releaseReader = function() {
+            if (finished) return;
+            finished = true;
+            try { reader.releaseLock(); } catch (_) {}
+          };
+
+          const pump = async function() {
+            if (reading || finished || readable.destroyed) return;
+            reading = true;
+            try {
+              while (!finished && !readable.destroyed) {
+                const result = await reader.read();
+                if (result.done) {
+                  releaseReader();
+                  readable.push(null);
+                  break;
+                }
+                if (!readable.push(result.value)) break;
+              }
+            } catch (error) {
+              releaseReader();
+              readable.destroy(error);
+            } finally {
+              reading = false;
+            }
+          };
+
+          readable._read = function() { pump(); };
+          readable.on('end', releaseReader);
+          const originalDestroy = readable.destroy;
+          readable.destroy = function(error, callback) {
+            if (!finished) {
+              finished = true;
+              try {
+                const cancelResult = reader.cancel(error);
+                if (cancelResult && typeof cancelResult.catch === 'function') {
+                  cancelResult.catch(function(){});
+                }
+              } catch (_) {}
+              try { reader.releaseLock(); } catch (_) {}
+            }
+            return originalDestroy.call(this, error, callback);
+          };
+
+          // Start reading asynchronously so callers can attach data/end handlers.
+          Promise.resolve().then(pump);
+          return readable;
+        };
+
         Readable.prototype.push = function(chunk) {
           if (chunk === null) {
             if (this._readableState.endEmitted) return false;
