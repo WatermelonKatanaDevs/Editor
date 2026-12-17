@@ -11218,7 +11218,7 @@
         }
         case 'flushFilesystem':
           await runtime.fileSystem.flush();
-          return true;
+          return Number(runtime.fileSystem._hostRevision) || 0;
         default:
           throw new Error(`Unknown Worker RPC method: ${message.method}`);
       }
@@ -11481,7 +11481,12 @@
       if (this._destroyed) return false;
       await this.contextReady;
       if (!this.worker || this._destroyed) return false;
-      await this._sendWorkerRpc('flushFilesystem', {});
+      const appliedRevision = await this._sendWorkerRpc('flushFilesystem', {});
+      if (Number.isFinite(Number(appliedRevision))) {
+        for (const [path, change] of this._filesystemPathRevisions) {
+          if (change.revision <= Number(appliedRevision)) this._filesystemPathRevisions.delete(path);
+        }
+      }
       return true;
     }
 
@@ -11552,6 +11557,9 @@
 
     _getFilesystemConflictPaths(mutation) {
       const baseRevision = Number(mutation?.baseRevision) || 0;
+      for (const [path, change] of this._filesystemPathRevisions) {
+        if (change.revision <= baseRevision) this._filesystemPathRevisions.delete(path);
+      }
       const targetPaths = (mutation.type === 'move'
         ? [mutation.source, mutation.destination]
         : [mutation.path]).map(value =>
