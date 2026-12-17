@@ -2868,7 +2868,7 @@ window.__editorInitPromise = (async function () {
     }
     updateStatus();
   }
-  async function openZipFile(f) {
+  async function openZipFile(f, options = {}) {
     showRemoteLoadProgress('Opening local project');
     try {
       updateRemoteLoadProgress('Inspecting project archive…', 8, formatProgressBytes(f?.size || 0) + ' received');
@@ -2876,7 +2876,7 @@ window.__editorInitPromise = (async function () {
       updateRemoteLoadProgress('Building workspace…', 90, 'Creating virtual file system');
       const fs = await FileSystem.create(flattened, { sync: false });
       updateRemoteLoadProgress('Starting workspace…', 97, stripZipProjectName(f.name));
-      await replaceFileSystem(fs, stripZipProjectName(f.name), true);
+      await replaceFileSystem(fs, stripZipProjectName(f.name), true, options);
       updateRemoteLoadProgress('Local project ready', 100, 'Workspace loaded');
       const modal = remoteLoadProgress?.modal;
       remoteLoadProgress = null;
@@ -3199,9 +3199,8 @@ window.__editorInitPromise = (async function () {
       state.lastSavedAt = Number(options.lastSavedAt || recent?.lastSavedAt || 0);
     }
     state.workbench.reset();
-    const startupLayout = state.runConfig?.config?.startupLayout;
-    if (startupLayout?.workbench?.root && restoreWorkspaceLayout(startupLayout)) {
-      // An archive can provide its own initial editor arrangement.
+    if (options.initialLayout?.workbench?.root && restoreWorkspaceLayout(options.initialLayout)) {
+      // Import callers may provide a one-time initial arrangement with the ZIP handoff.
     } else if (options.isTemplate || options.forceDefaultLayout) {
       applyProjectLayout(true);
     } else if (!openFirst) {
@@ -4886,13 +4885,13 @@ window.__editorInitPromise = (async function () {
     openBuiltin,
     showSidebar: name => state.sidebarController?.show?.(name),
     openRemoteProject: options => openRemoteImportModal(options),
-    importZip: async (blob, name = 'Imported Project.zip') => {
+    importZip: async (blob, name = 'Imported Project.zip', options = {}) => {
       if (!(blob instanceof Blob)) throw new TypeError('A ZIP Blob is required.');
       const fileName = /\.zip$/i.test(String(name)) ? String(name) : String(name) + '.zip';
       if (window.EditorApp.ready) await window.EditorApp.ready;
       state.closeProjectChooser?.();
       closeImportModal();
-      await openZipFile(new File([blob], fileName, {type:'application/zip'}));
+      await openZipFile(new File([blob], fileName, {type:'application/zip'}), options);
       return true;
     },
     getWorkspaceInfo: () => ({
