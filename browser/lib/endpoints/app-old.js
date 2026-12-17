@@ -4274,10 +4274,12 @@
         return result;
       }
       function dirname(value) {
-        const input = normalizeSeparators(value).replace(/\\+$/, '');
-        const root = parseRoot(input);
-        if (!input || input === root.root) return root.root || '.';
-        if (root.device && input.toLowerCase() === root.device.toLowerCase()) return root.device;
+        const raw = normalizeSeparators(value);
+        const root = parseRoot(raw);
+        const input = raw.replace(/\\+$/, '');
+        if (!input) return root.root || '.';
+        if (root.device && raw.toLowerCase() === root.device.toLowerCase()) return root.device;
+        if (root.device && raw.toLowerCase() === (root.device + '\\').toLowerCase()) return root.root;
         const index = input.lastIndexOf('\\');
         if (index < 0) return root.device ? root.device : '.';
         if (index === 0) return '\\';
