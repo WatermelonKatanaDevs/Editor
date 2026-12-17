@@ -265,9 +265,22 @@
       if (this.directories.has(path)) {
         throw Object.assign(new Error(`EISDIR: illegal operation on a directory, open '${path}'`), { code: 'EISDIR', path });
       }
-      let binary = content;
-      if (typeof content === 'string') binary = new TextEncoder().encode(content);
-      this.provider.write(path, binary, content);
+      let binary;
+      let original = content;
+      if (typeof content === 'string') {
+        binary = new TextEncoder().encode(content);
+      } else if (content instanceof ArrayBuffer) {
+        binary = new Uint8Array(content.slice(0));
+      } else if (ArrayBuffer.isView(content)) {
+        binary = new Uint8Array(content.buffer.slice(
+          content.byteOffset,
+          content.byteOffset + content.byteLength
+        ));
+      } else {
+        throw new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView.');
+      }
+      if (typeof original !== 'string') original = binary;
+      this.provider.write(path, binary, original);
       const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
       this._addParentDirectories(parentPath);
       this._addDirectoryChild(parentPath, parentPath ? path.slice(parentPath.length + 1) : path);
