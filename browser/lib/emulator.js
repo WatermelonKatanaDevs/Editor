@@ -3665,24 +3665,34 @@
           let fetchUrl = input;
           let requestOptions = { ...data };
 
-          // Check if the input is a Request object
-          if (input instanceof Request) {
-            fetchUrl = input.url;
-            
-            // Clone the request so reading the body doesn't break the original fallback
-            const clonedRequest = input.clone();
-            
-            // Extract properties from the Request object into your data object
-            requestOptions.method = clonedRequest.method;
-            requestOptions.headers = Object.fromEntries(clonedRequest.headers.entries());
-            
-            // Safely extract the body text if a body exists
-            if (clonedRequest.body) {
-              try {
-                requestOptions.body = await clonedRequest.text();
-              } catch (e) {
-                console.warn("Could not read request body:", e);
-              }
+          // Request objects can come from another realm, where instanceof Request
+          // may fail even though the object is a valid Fetch Request.
+          if (input && typeof input === 'object' &&
+              typeof input.url === 'string' &&
+              typeof input.method === 'string' &&
+              typeof input.clone === 'function') {
+            // Normalize through the native Request constructor so supplied init
+            // values override the input Request according to Fetch semantics.
+            const normalizedRequest = new Request(input, data);
+            fetchUrl = normalizedRequest.url;
+            requestOptions = {
+              method: normalizedRequest.method,
+              headers: Object.fromEntries(normalizedRequest.headers.entries()),
+              credentials: normalizedRequest.credentials,
+              mode: normalizedRequest.mode,
+              cache: normalizedRequest.cache,
+              redirect: normalizedRequest.redirect,
+              referrer: normalizedRequest.referrer,
+              referrerPolicy: normalizedRequest.referrerPolicy,
+              integrity: normalizedRequest.integrity,
+              keepalive: normalizedRequest.keepalive,
+              signal: normalizedRequest.signal
+            };
+
+            // Preserve the exact payload bytes instead of converting binary
+            // request bodies to text.
+            if (normalizedRequest.body) {
+              requestOptions.body = await normalizedRequest.arrayBuffer();
             }
           }
 
