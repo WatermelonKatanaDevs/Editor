@@ -11481,7 +11481,8 @@
           const targetPath = String(targetValue || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
           if (!targetPath || !this._filesystemPathsIntersect(changedPath, targetPath)) continue;
           if (changedPath === targetPath ||
-              (mutation.type === 'write' && changedPath.startsWith(targetPath + '/')) ||
+              (changedPath.startsWith(targetPath + '/') &&
+                (mutation.type === 'write' || mutation.type === 'delete' || mutation.type === 'rmdir' || mutation.type === 'move')) ||
               change.type === 'write' ||
               change.type === 'delete' ||
               change.type === 'rmdir' ||
