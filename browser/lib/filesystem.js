@@ -34,6 +34,7 @@
       this.directories = new Set(['']);
       this.children = new Map([['', new Set()]]);
       this.changeListeners = new Set();
+      this.flushHandlers = new Set();
       this.remoteChangeDepth = 0;
     }
 
@@ -60,6 +61,12 @@
       if (typeof listener !== 'function') throw new TypeError('Filesystem change listener must be a function.');
       this.changeListeners.add(listener);
       return () => this.changeListeners.delete(listener);
+    }
+
+    registerFlushHandler(handler) {
+      if (typeof handler !== 'function') throw new TypeError('Filesystem flush handler must be a function.');
+      this.flushHandlers.add(handler);
+      return () => this.flushHandlers.delete(handler);
     }
 
     _notifyChange(change) {
@@ -430,13 +437,19 @@
       return await this.permissionState();
     }
 
-    async flush() {
+    async flushPersistence() {
       if (typeof this.provider.flush === 'function') await this.provider.flush();
       return true;
     }
 
+    async flush() {
+      for (const handler of [...this.flushHandlers]) await handler();
+      return await this.flushPersistence();
+    }
+
     async save() {
       if (!this.canSave()) throw new Error('This workspace does not have a writable File System API source.');
+      await this.flush();
       return await this.provider.save();
     }
 
@@ -462,6 +475,7 @@
     }
 
     async exportZip(options = {}) {
+      await this.flush();
       return await this.provider.exportZip(options);
     }
   }
