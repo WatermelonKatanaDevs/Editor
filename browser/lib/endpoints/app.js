@@ -5400,6 +5400,174 @@
       fs.promises.readFile = async (filePath, options) => fs.readFileSync(filePath, options);
       fs.promises.writeFile = async (filePath, data, options) => fs.writeFileSync(filePath, data, options);
 
+
+      // Correct stat/readdir behavior for directories and provide bounded read streams.
+      const underlyingFS = () => {
+        const instance = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+        if (!instance) throw new Error('The workspace filesystem is not initialized.');
+        return instance;
+      };
+      const createFSError = (code, syscall, input) => {
+        const error = new Error(code + ': ' + syscall + ", '" + input + "'");
+        error.code = code;
+        error.syscall = syscall;
+        error.path = input;
+        error.errno = code === 'ENOENT' ? -2 : -1;
+        return error;
+      };
+      fs.existsSync = function(filePath) {
+        const underlying = underlyingFS();
+        const physical = resolvePhysicalPath(filePath);
+        return !!(underlying.existsSync(physical) || underlying.isDirectorySync?.(physical));
+      };
+      fs.statSync = function(filePath) {
+        const underlying = underlyingFS();
+        const physical = resolvePhysicalPath(filePath);
+        const isDirectory = !!underlying.isDirectorySync?.(physical);
+        const data = isDirectory ? null : underlying.readFileSync(physical, 'binary');
+        if (!isDirectory && data == null) throw createFSError('ENOENT', 'stat', filePath);
+        const size = data == null ? 0 : (data.byteLength ?? data.length ?? 0);
+        const modifiedAt = underlying.getModifiedTime?.(physical) || Date.now();
+        const mtime = new Date(modifiedAt);
+        const stats = {
+          dev: 0, ino: 0, mode: isDirectory ? 16877 : 33188, nlink: 1,
+          uid: 0, gid: 0, rdev: 0, size, blksize: 4096, blocks: Math.ceil(size / 512),
+          atime: mtime, mtime, ctime: mtime, birthtime: mtime,
+          atimeMs: mtime.getTime(), mtimeMs: mtime.getTime(),
+          ctimeMs: mtime.getTime(), birthtimeMs: mtime.getTime(),
+          isFile: () => !isDirectory,
+          isDirectory: () => isDirectory,
+          isBlockDevice: () => false,
+          isCharacterDevice: () => false,
+          isSymbolicLink: () => false,
+          isFIFO: () => false,
+          isSocket: () => false
+        };
+        return stats;
+      };
+      fs.lstatSync = fs.statSync;
+      fs.readdirSync = function(dirPath = '.', options = {}) {
+        if (typeof options === 'string') options = { encoding: options };
+        const underlying = underlyingFS();
+        const physical = resolvePhysicalPath(dirPath);
+        const entries = underlying.readdirSync?.(physical);
+        if (!entries) {
+          const error = createFSError(
+            underlying.existsSync(physical) ? 'ENOTDIR' : 'ENOENT',
+            'scandir',
+            dirPath
+          );
+          throw error;
+        }
+        const names = entries.slice().sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+        if (!options.withFileTypes) return names;
+        return names.map(name => {
+          const childPath = polyfills.path.join(String(dirPath), name);
+          const childDirectory = !!underlying.isDirectorySync?.(resolvePhysicalPath(childPath));
+          return {
+            name,
+            parentPath: String(dirPath),
+            path: String(dirPath),
+            isFile: () => !childDirectory,
+            isDirectory: () => childDirectory,
+            isBlockDevice: () => false,
+            isCharacterDevice: () => false,
+            isSymbolicLink: () => false,
+            isFIFO: () => false,
+            isSocket: () => false
+          };
+        });
+      };
+      fs.createReadStream = function(filePath, options = {}) {
+        const output = new stream.Readable({
+          highWaterMark: options.highWaterMark || 65536,
+          objectMode: false
+        });
+        output.path = filePath;
+        output.bytesRead = 0;
+        output.bytesWritten = 0;
+        output.closed = false;
+        output.fd = options.fd ?? null;
+        let bytes = null;
+        let offset = Math.max(0, Number(options.start) || 0);
+        let end = options.end == null ? Infinity : Math.max(offset, Number(options.end));
+        let opened = false;
+        let closed = false;
+        const autoClose = options.autoClose !== false;
+        const closeStream = callback => {
+          if (closed) { callback?.(); return; }
+          closed = true;
+          if (autoClose && output.fd != null && options.fd == null) {
+            try { fs.closeSync(output.fd); } catch (error) { callback?.(error); }
+          }
+          output.closed = true;
+          output.emit('close');
+          callback?.();
+        };
+        output.close = callback => {
+          if (!output.destroyed && !output.readableEnded) output.destroy();
+          closeStream(callback);
+          return output;
+        };
+        output.once('end', () => {
+          if (autoClose) queueMicrotask(() => closeStream());
+        });
+        output.once('close', () => {
+          if (autoClose && output.fd != null && options.fd == null && !closed) closeStream();
+        });
+        output._read = function(size) {
+          if (output.destroyed || closed) return;
+          try {
+            if (bytes === null) {
+              const underlying = underlyingFS();
+              const physical = resolvePhysicalPath(filePath);
+              if (!underlying.existsSync(physical) || underlying.isDirectorySync?.(physical)) {
+                throw createFSError('ENOENT', 'open', filePath);
+              }
+              if (output.fd == null) output.fd = fs.openSync(filePath, options.flags || 'r');
+              bytes = BufferClass.from(fs.readFileSync(filePath));
+              if (end === Infinity) end = bytes.length - 1;
+              else end = Math.min(end, bytes.length - 1);
+              if (!opened) {
+                opened = true;
+                output.emit('open', output.fd);
+                output.emit('ready');
+              }
+            }
+            if (offset > end) {
+              output.push(null);
+              return;
+            }
+            const chunkEnd = Math.min(end + 1, offset + Math.max(1, Number(size) || output._readableState.highWaterMark || 65536));
+            let chunk = bytes.subarray(offset, chunkEnd);
+            offset = chunkEnd;
+            output.bytesRead += chunk.length;
+            if (options.encoding) chunk = chunk.toString(options.encoding);
+            output.push(chunk);
+          } catch (error) {
+            output.destroy(error);
+          }
+        };
+        return output;
+      };
+      if (typeof fs.createWriteStream === 'function') {
+        const originalCreateWriteStream = fs.createWriteStream;
+        fs.createWriteStream = function(filePath, options = {}) {
+          const output = originalCreateWriteStream(filePath, options);
+          output.path = filePath;
+          output.bytesWritten ||= 0;
+          output.closed = false;
+          output.once('finish', () => {
+            if (options.autoClose === false) return;
+            queueMicrotask(() => {
+              output.closed = true;
+              output.emit('close');
+            });
+          });
+          return output;
+        };
+      }
+
       function createClientRequest(urlValue, requestOptions = {}, callback) {
         const options = { ...requestOptions };
         const baseURL = globalThis.__hostURL || globalThis.__hostOrigin || 'http://127.0.0.1/';
