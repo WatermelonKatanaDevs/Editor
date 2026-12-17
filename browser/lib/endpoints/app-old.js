@@ -4995,6 +4995,31 @@
       }
     })();
 
+
+    // Register Node built-in subpath imports against their implemented modules.
+    (function registerBuiltinSubpaths() {
+      polyfills['fs/promises'] = polyfills.fs.promises;
+      polyfills['stream/promises'] = polyfills.stream.promises;
+      polyfills['stream/web'] ||= {
+        ReadableStream: globalThis.ReadableStream,
+        WritableStream: globalThis.WritableStream,
+        TransformStream: globalThis.TransformStream,
+        ByteLengthQueuingStrategy: globalThis.ByteLengthQueuingStrategy,
+        CountQueuingStrategy: globalThis.CountQueuingStrategy,
+        ReadableStreamDefaultReader: globalThis.ReadableStreamDefaultReader,
+        WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
+      };
+      polyfills['stream/consumers'] ||= {};
+      polyfills['timers/promises'] ||= polyfills.timers.promises;
+      polyfills['dns/promises'] ||= polyfills.dns.promises;
+      polyfills['readline/promises'] ||= {};
+      polyfills['path/posix'] ||= polyfills.path.posix || polyfills.path;
+      polyfills['path/win32'] ||= polyfills.path.win32;
+      polyfills['util/types'] = polyfills.util.types;
+      polyfills['assert/strict'] = polyfills.assert.strict || polyfills.assert;
+      if (polyfills.module) polyfills.module.builtinModules = Object.keys(polyfills);
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
