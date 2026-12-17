@@ -3902,6 +3902,74 @@
       }
     })();
 
+
+    // Normalize net.Socket/net.Server entry points after the base polyfill setup.
+    (function finalizeNetModule() {
+      const net = polyfills.net;
+      const Socket = net.Socket;
+      const Server = net.Server;
+      if (Socket?.prototype) {
+        Socket.prototype.localFamily ||= 'IPv4';
+      }
+      if (Server?.prototype) {
+        const originalListen = Server.prototype.listen;
+        Server.prototype.listen = function(port, host, callback) {
+          const portValue = port && typeof port === 'object' ? port.port : port;
+          this._port = Number(portValue) || 3000;
+          return originalListen.call(this, port, host, callback);
+        };
+        Server.prototype.address = function() {
+          return this.listening
+            ? { port: this._port || 3000, family: 'IPv4', address: '127.0.0.1' }
+            : null;
+        };
+        Server.prototype.close = function(callback) {
+          const ports = [];
+          if (typeof activeServers !== 'undefined' && activeServers?.entries) {
+            for (const [port, server] of activeServers.entries()) {
+              if (server === this) { activeServers.delete(port); ports.push(port); }
+            }
+          }
+          this.listening = false;
+          try { nodeEmulator?.dispatchEvent?.('serverclose', this, ports[0] ?? null); } catch (_) {}
+          if (callback) callback();
+          return this;
+        };
+      }
+
+      const isIPv4 = value => {
+        if (typeof value !== 'string') return false;
+        const parts = value.split('.');
+        return parts.length === 4 && parts.every(part =>
+          /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255
+        );
+      };
+      const isIPv6 = value => {
+        if (typeof value !== 'string' || !value.includes(':') || value.includes(':::')) return false;
+        let address = value.toLowerCase();
+        if (address.includes('.')) {
+          const separator = address.lastIndexOf(':');
+          if (separator < 0 || !isIPv4(address.slice(separator + 1))) return false;
+          address = address.slice(0, separator) + ':0:0';
+        }
+        const compressionIndex = address.indexOf('::');
+        const compressed = compressionIndex >= 0;
+        if (compressed && compressionIndex !== address.lastIndexOf('::')) return false;
+        const parts = (compressed ? address.replace('::', ':__zero__:') : address).split(':')
+          .filter(part => part && part !== '__zero__');
+        if (parts.some(part => !/^[0-9a-f]{1,4}$/.test(part))) return false;
+        return compressed ? parts.length < 8 : parts.length === 8;
+      };
+      net.isIP = value => isIPv4(value) ? 4 : (isIPv6(value) ? 6 : 0);
+      net.isIPv4 = value => net.isIP(value) === 4;
+      net.isIPv6 = value => net.isIP(value) === 6;
+      net.connect = function(...args) {
+        const socket = new Socket();
+        return socket.connect(...args);
+      };
+      net.createConnection = net.connect;
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
