@@ -4180,6 +4180,153 @@
       querystring.decode = querystring.parse;
     })();
 
+
+    // Restore a distinct win32 path implementation after the POSIX finalizer.
+    (function completeWin32Path() {
+      const path = polyfills.path;
+      const win32 = {};
+      win32.sep = '\\';
+      win32.delimiter = ';';
+
+      function normalizeSeparators(value) {
+        if (typeof value !== 'string') throw new TypeError('Path must be a string.');
+        return value.replace(/\//g, '\\');
+      }
+      function parseRoot(value) {
+        const input = normalizeSeparators(value);
+        const unc = input.match(/^(\\\\[^\\]+\\[^\\]+)(?:\\|$)/);
+        if (unc) return { root: unc[1] + '\\', device: unc[1], absolute: true };
+        const drive = input.match(/^([A-Za-z]:)(\\*)/);
+        if (drive) return { root: drive[1] + (drive[2] ? '\\' : ''), device: drive[1], absolute: !!drive[2] };
+        if (input.startsWith('\\')) return { root: '\\', device: '', absolute: true };
+        return { root: '', device: '', absolute: false };
+      }
+      function normalize(value) {
+        const input = normalizeSeparators(value);
+        if (!input) return '.';
+        const trailingSeparator = input.endsWith('\\');
+        const parsed = parseRoot(input);
+        let rest = parsed.device && input.startsWith(parsed.device)
+          ? input.slice(parsed.device.length)
+          : input;
+        if (parsed.root && rest.startsWith('\\')) rest = rest.replace(/^\\+/, '');
+        const stack = [];
+        for (const part of rest.split(/\\+/)) {
+          if (!part || part === '.') continue;
+          if (part === '..') {
+            if (stack.length && stack[stack.length - 1] !== '..') stack.pop();
+            else if (!parsed.absolute) stack.push('..');
+          } else stack.push(part);
+        }
+        let result = (parsed.root || '') + stack.join('\\');
+        if (!result) result = parsed.absolute ? (parsed.root || '\\') : '.';
+        if (trailingSeparator && result !== '.' && !result.endsWith('\\')) result += '\\';
+        return result;
+      }
+      function resolve(...parts) {
+        let resolved = '';
+        let resolvedDevice = '';
+        let absolute = false;
+        const cwd = normalizeSeparators(globalThis.process?.cwd?.() || 'C:\\');
+        const inputs = parts.length ? parts : ['.'];
+        for (let index = inputs.length - 1; index >= -1 && !absolute; index--) {
+          const part = index >= 0 ? inputs[index] : cwd;
+          if (typeof part !== 'string') throw new TypeError('Path must be a string.');
+          if (!part) continue;
+          const value = normalizeSeparators(part);
+          const root = parseRoot(value);
+          if (root.device) {
+            if (resolvedDevice && root.device.toLowerCase() !== resolvedDevice.toLowerCase()) continue;
+            if (!resolvedDevice) resolvedDevice = root.device;
+          }
+          if (!resolved) resolved = value;
+          else resolved = value.replace(/\\+$/, '') + '\\' + resolved.replace(/^\\+/, '');
+          absolute = root.absolute;
+        }
+        if (resolvedDevice && !/^[A-Za-z]:/.test(resolved)) resolved = resolvedDevice + '\\' + resolved;
+        if (!absolute) resolved = (resolvedDevice || 'C:') + '\\' + resolved;
+        return normalize(resolved).replace(/\\+$/, '') || '\\';
+      }
+      function basename(value, suffix) {
+        const input = normalizeSeparators(value).replace(/\\+$/, '');
+        const root = parseRoot(input);
+        if (!input || input === root.root) return '';
+        let result = input.slice(input.lastIndexOf('\\') + 1);
+        if (suffix && result.endsWith(suffix)) result = result.slice(0, -suffix.length);
+        return result;
+      }
+      function dirname(value) {
+        const input = normalizeSeparators(value).replace(/\\+$/, '');
+        const root = parseRoot(input);
+        if (!input || input === root.root) return root.root || '.';
+        const index = input.lastIndexOf('\\');
+        if (index < 0) return '.';
+        if (index === 0) return '\\';
+        if (root.device && index < root.device.length) return root.device;
+        return input.slice(0, index) || root.root || '.';
+      }
+      function extname(value) {
+        const base = basename(value);
+        if (!base || base === '.' || base === '..') return '';
+        const index = base.lastIndexOf('.');
+        return index <= 0 ? '' : base.slice(index);
+      }
+
+      win32.normalize = normalize;
+      win32.isAbsolute = value => parseRoot(normalizeSeparators(value)).absolute;
+      win32.join = (...parts) => normalize(parts.filter(part => part !== '').join('\\'));
+      win32.resolve = resolve;
+      win32.basename = basename;
+      win32.dirname = dirname;
+      win32.extname = extname;
+      win32.relative = function(from, to) {
+        const left = resolve(from);
+        const right = resolve(to);
+        const leftRoot = parseRoot(left);
+        const rightRoot = parseRoot(right);
+        if (leftRoot.device.toLowerCase() !== rightRoot.device.toLowerCase()) return right;
+        const leftParts = left.slice(leftRoot.root.length).split('\\').filter(Boolean);
+        const rightParts = right.slice(rightRoot.root.length).split('\\').filter(Boolean);
+        let common = 0;
+        while (common < leftParts.length && common < rightParts.length &&
+          leftParts[common].toLowerCase() === rightParts[common].toLowerCase()) common++;
+        return [...Array(leftParts.length - common).fill('..'), ...rightParts.slice(common)].join('\\');
+      };
+      win32.parse = function(value) {
+        const input = normalizeSeparators(value);
+        const rootInfo = parseRoot(input);
+        const root = rootInfo.root;
+        const dir = dirname(input);
+        const base = basename(input);
+        const ext = extname(base);
+        return {
+          root,
+          dir: dir === root ? '' : dir,
+          base,
+          ext,
+          name: ext ? base.slice(0, -ext.length) : base
+        };
+      };
+      win32.format = function(value = {}) {
+        const dir = value.dir || value.root || '';
+        const base = value.base || ((value.name || '') + (value.ext || ''));
+        if (!dir) return base;
+        if (!base) return dir;
+        return dir === value.root ? dir + base : dir.replace(/[\\/]$/, '') + '\\' + base;
+      };
+      win32.toNamespacedPath = function(value) {
+        if (typeof value !== 'string' || !value) return value;
+        const absolute = resolve(value);
+        if (absolute.startsWith('\\\\')) return '\\\\?\\UNC\\' + absolute.slice(2);
+        if (/^[A-Za-z]:\\/.test(absolute)) return '\\\\?\\' + absolute;
+        return value;
+      };
+
+      path.win32 = win32;
+      polyfills['path/posix'] = path.posix || path;
+      polyfills['path/win32'] = win32;
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
