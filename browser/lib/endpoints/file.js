@@ -96,7 +96,10 @@
     }
 
     async handleRequest(request) {
-      const path = this.resolvePath(request.url);
+      let url;
+      try { url = new URL(request.url); } catch (_) { return null; }
+      if (url.protocol !== 'file:') return null;
+      const path = this.resolvePath(url);
       if (path == null) return new Response('Invalid file URL', { status: 400, headers: { 'Content-Type': 'text/plain' } });
       const method = String(request.method || 'GET').toUpperCase();
       if (method !== 'GET' && method !== 'HEAD') {
@@ -109,7 +112,10 @@
     }
 
     handleSyncRequest(request) {
-      const path = this.resolvePath(request.url);
+      let url;
+      try { url = new URL(request.url); } catch (_) { return null; }
+      if (url.protocol !== 'file:') return null;
+      const path = this.resolvePath(url);
       if (path == null) {
         return createSyncNetworkResponse(400, 'Bad Request', { 'Content-Type': 'text/plain' }, 'Invalid file URL', request.url);
       }
