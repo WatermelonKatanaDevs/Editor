@@ -4366,6 +4366,31 @@
         underlying.mkdirSync(resolvePhysicalPath(dirPath));
         return undefined;
       };
+
+      fs.mkdirSync = function(dirPath, options = {}) {
+        const underlying = underlyingFS();
+        const physical = resolvePhysicalPath(dirPath);
+        if (underlying.existsSync(physical) || underlying.isDirectorySync?.(physical)) {
+          if (options.recursive && underlying.isDirectorySync?.(physical)) return undefined;
+          throw createFSError('EEXIST', 'mkdir', dirPath);
+        }
+        const parent = polyfills.path.dirname(physical);
+        if (!options.recursive && parent && parent !== '.' && !underlying.isDirectorySync?.(parent)) {
+          throw createFSError('ENOENT', 'mkdir', dirPath);
+        }
+        if (typeof underlying.mkdirSync !== 'function') throw new Error('Directory creation is unavailable.');
+        underlying.mkdirSync(physical);
+        return undefined;
+      };
+      fs.unlinkSync = function(filePath) {
+        const underlying = underlyingFS();
+        const physical = resolvePhysicalPath(filePath);
+        if (underlying.isDirectorySync?.(physical)) throw createFSError('EISDIR', 'unlink', filePath);
+        if (!underlying.existsSync(physical)) throw createFSError('ENOENT', 'unlink', filePath);
+        if (typeof underlying.deleteFileSync !== 'function') throw new Error('File deletion is unavailable.');
+        if (!underlying.deleteFileSync(physical)) throw createFSError('ENOENT', 'unlink', filePath);
+      };
+
       fs.createReadStream = function(filePath, options = {}) {
         const output = new fs.ReadStream(filePath, options);
         output.path = filePath;
