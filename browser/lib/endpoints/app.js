@@ -5812,7 +5812,7 @@
       polyfills.module ||= {};
       polyfills.module.createRequire = filename => createRequireSync(polyfills.path.resolve(filename));
       polyfills.module.isBuiltin = specifier => !!getBuiltinPolyfill(String(specifier).replace(/^node:/, ''));
-      polyfills.module.builtinModules = Object.keys(polyfills).filter(name => !name.includes('/'));
+      polyfills.module.builtinModules = Object.keys(polyfills);
       polyfills.module.syncBuiltinESMExports ||= function() {};
       polyfills.module.Module ||= class Module {
         constructor(id = '') {
@@ -6336,7 +6336,7 @@
         WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
       };
       polyfills['dns/promises'] = polyfills.dns.promises;
-      polyfills.module.builtinModules = Object.keys(polyfills).filter(name => !name.includes('/'));
+      polyfills.module.builtinModules = Object.keys(polyfills);
     })();
 
 
@@ -6746,8 +6746,33 @@
         start() { throw unsupportedModuleError('repl', 'start'); }
       };
 
+
+      // Native V8 heap/serialization and WASI runtimes cannot be emulated here.
+      polyfills.v8 ||= {
+        cachedDataVersionTag() { throw unsupportedModuleError('v8', 'cachedDataVersionTag'); },
+        getHeapStatistics() { throw unsupportedModuleError('v8', 'getHeapStatistics'); },
+        getHeapSpaceStatistics() { throw unsupportedModuleError('v8', 'getHeapSpaceStatistics'); },
+        getHeapCodeStatistics() { throw unsupportedModuleError('v8', 'getHeapCodeStatistics'); },
+        serialize() { throw unsupportedModuleError('v8', 'serialize'); },
+        deserialize() { throw unsupportedModuleError('v8', 'deserialize'); },
+        setFlagsFromString() { throw unsupportedModuleError('v8', 'setFlagsFromString'); },
+        writeHeapSnapshot() { throw unsupportedModuleError('v8', 'writeHeapSnapshot'); },
+        promiseHooks: {
+          createHook() { throw unsupportedModuleError('v8.promiseHooks', 'createHook'); },
+          onInit() { throw unsupportedModuleError('v8.promiseHooks', 'onInit'); },
+          onBefore() { throw unsupportedModuleError('v8.promiseHooks', 'onBefore'); },
+          onAfter() { throw unsupportedModuleError('v8.promiseHooks', 'onAfter'); },
+          onSettled() { throw unsupportedModuleError('v8.promiseHooks', 'onSettled'); }
+        }
+      };
+      polyfills.wasi ||= {
+        WASI: class WASI {
+          constructor() { throw unsupportedModuleError('wasi', 'WASI'); }
+        }
+      };
+
       if (polyfills.module) {
-        polyfills.module.builtinModules = Object.keys(polyfills).filter(name => !name.includes('/'));
+        polyfills.module.builtinModules = Object.keys(polyfills);
       }
     })();
 
