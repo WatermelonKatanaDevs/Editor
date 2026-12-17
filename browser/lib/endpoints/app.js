@@ -6342,6 +6342,7 @@
         queueMicrotask(() => { try { fs.cpSync(sourcePath, destinationPath, options); callback?.(null); } catch (error) { callback?.(error); } });
       };
       fs.promises.cp = async (sourcePath, destinationPath, options) => fs.cpSync(sourcePath, destinationPath, options);
+      polyfills['fs/promises'] = fs.promises;
       fs.constants ||= {};
       Object.assign(fs.constants, {
         F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
