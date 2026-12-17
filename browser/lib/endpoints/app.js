@@ -10825,7 +10825,12 @@
         let pending;
         try {
           pending = Promise.resolve(this._onMutation(payload)).then(result => {
-            if (Number.isFinite(Number(result?.hostRevision))) {
+            if (result?.accepted === false) {
+              const paths = Array.isArray(result.paths)
+                ? result.paths
+                : (mutation.type === 'move' ? [mutation.source, mutation.destination] : [mutation.path]);
+              this.replacePaths(paths, result.authoritative || [], result.hostRevision);
+            } else if (Number.isFinite(Number(result?.hostRevision))) {
               this._hostRevision = Math.max(this._hostRevision, Number(result.hostRevision));
             }
             return result;
@@ -10861,6 +10866,31 @@
       }
       applyHostMutation(mutation, hostRevision) {
         this._applyMutation(mutation, false);
+        this._hostRevision = Math.max(this._hostRevision, Number(hostRevision) || 0);
+        return true;
+      }
+      replacePaths(paths = [], entries = [], hostRevision = this._hostRevision) {
+        const normalizedPaths = [...new Set(paths.map(path => this._normalize(path)).filter(Boolean))];
+        for (const path of normalizedPaths) {
+          const prefix = path + '/';
+          for (const filePath of [...this._files.keys()]) {
+            if (filePath === path || filePath.startsWith(prefix)) this._files.delete(filePath);
+          }
+          for (const directory of [...this._directories]) {
+            if (directory === path || directory.startsWith(prefix)) this._directories.delete(directory);
+          }
+        }
+        for (const entry of entries || []) {
+          if (!entry) continue;
+          const path = this._normalize(entry.path);
+          if (!path) continue;
+          if (entry.directory === true || entry.kind === 'directory') {
+            this._addParentDirectories(path);
+            this._directories.add(path);
+          } else {
+            this._applyMutation({ type: 'write', path, data: entry.data }, false);
+          }
+        }
         this._hostRevision = Math.max(this._hostRevision, Number(hostRevision) || 0);
         return true;
       }
@@ -11299,6 +11329,8 @@
           self.postMessage({ type: 'rpcResult', id: message.id, ok: false, error: serializeThrown(error) });
         } else if (message.type === 'init') {
           self.postMessage({ type: 'initError', error: serializeThrown(error) });
+        } else if (message.type === 'filesystemChange') {
+          postEvent('error', serializeThrown(error), '[filesystem synchronization]');
         }
       }
     };
@@ -11384,9 +11416,8 @@
           const path = String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
           if (path) this._filesystemPathRevisions.set(path, { revision, type: change.type });
         }
-        this.dispatchEvent('filesystemchange', change);
-        if (!this.worker || this._destroyed) return;
-        const mutation = { ...change };
+        if (this.worker && !this._destroyed) {
+          const mutation = { ...change };
         const transfer = [];
         if (mutation.data != null) {
           const bytes = mutation.data instanceof Uint8Array
@@ -11396,10 +11427,17 @@
           mutation.data = data;
           transfer.push(data);
         }
+          try {
+            this.worker.postMessage({ type: 'filesystemChange', mutation, revision }, transfer);
+          } catch (error) {
+            try { this.dispatchEvent('error', error, '[filesystem synchronization]'); }
+            catch (listenerError) { queueMicrotask(() => { throw listenerError; }); }
+          }
+        }
         try {
-          this.worker.postMessage({ type: 'filesystemChange', mutation, revision }, transfer);
+          this.dispatchEvent('filesystemchange', change);
         } catch (error) {
-          this.dispatchEvent('error', error, '[filesystem synchronization]');
+          queueMicrotask(() => { throw error; });
         }
       });
       return true;
@@ -11420,6 +11458,7 @@
           const targetPath = String(targetValue || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
           if (!targetPath || !this._filesystemPathsIntersect(changedPath, targetPath)) continue;
           if (changedPath === targetPath ||
+              (mutation.type === 'write' && changedPath.startsWith(targetPath + '/')) ||
               change.type === 'write' ||
               change.type === 'delete' ||
               change.type === 'rmdir' ||
@@ -11436,11 +11475,50 @@
         throw new Error('The editor filesystem does not support remote mutations.');
       }
       if (this._hasFilesystemConflict(mutation)) {
-        return { accepted: false, hostRevision: Number(this.filesystem.revision) || 0 };
+        const paths = mutation.type === 'move'
+          ? [mutation.source, mutation.destination]
+          : [mutation.path];
+        return {
+          accepted: false,
+          hostRevision: Number(this.filesystem.revision) || 0,
+          paths,
+          authoritative: this._snapshotFilesystemPaths(paths)
+        };
       }
       this.filesystem.applyRemoteChange(mutation);
       this.dispatchEvent('filesystemchange', mutation);
       return { accepted: true, hostRevision: Number(this.filesystem.revision) || 0 };
+    }
+
+    _snapshotFilesystemPaths(paths = []) {
+      if (!this.filesystem) return [];
+      const normalizedPaths = [...new Set(paths.map(path =>
+        String(path || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      ).filter(Boolean))];
+      const entries = [];
+      const matchesPath = path => normalizedPaths.some(target =>
+        path === target || path.startsWith(target + '/')
+      );
+      for (const path of this.filesystem.listFilesSync()) {
+        if (!matchesPath(path)) continue;
+        const raw = this.filesystem.readFileSync(path, 'binary');
+        let data;
+        if (raw instanceof ArrayBuffer) data = raw.slice(0);
+        else if (ArrayBuffer.isView(raw)) {
+          data = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+        } else if (typeof raw === 'string') {
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i) & 0xff;
+          data = bytes.buffer;
+        } else {
+          data = new TextEncoder().encode(String(raw ?? '')).buffer;
+        }
+        entries.push({ path: String(path).replace(/^\/+/, ''), data });
+      }
+      for (const path of this.filesystem.listDirectoriesSync?.() || []) {
+        if (matchesPath(path)) entries.push({ path: String(path).replace(/^\/+/, ''), directory: true });
+      }
+      return entries;
     }
 
     async _snapshotFilesystem() {
@@ -11588,6 +11666,9 @@
               .then(value => {
                 const transfer = [];
                 if (value && value.body instanceof ArrayBuffer) transfer.push(value.body);
+                for (const entry of value?.authoritative || []) {
+                  if (entry?.data instanceof ArrayBuffer) transfer.push(entry.data);
+                }
                 worker.postMessage({ type: 'hostResponse', id: message.id, ok: true, value }, transfer);
               })
               .catch(error => worker.postMessage({ type: 'hostResponse', id: message.id, ok: false, error: { name: error.name, message: error.message, stack: error.stack, code: error.code } }));
