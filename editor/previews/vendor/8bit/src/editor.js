@@ -1217,7 +1217,8 @@ export class MusicMaker {
       startColumn:0,
       endRow:GRID_ROWS-1,
       endColumn:GRID_COLUMNS-1,
-      waveformFilter
+      waveformFilter,
+      wholeGrid:true
     };
     this.state.selectionDragging=false;
     this.render();
@@ -1376,8 +1377,9 @@ export class MusicMaker {
     const bounds=this.getSelectionBounds();
     if (!bounds || this.state.playingMode || this.state.erasing) return false;
 
-    const isWholeGridSelection=bounds.top===0 && bounds.left===0 &&
-      bounds.bottom===GRID_ROWS-1 && bounds.right===GRID_COLUMNS-1;
+    const isWholeGridSelection=this.state.selection.wholeGrid===true ||
+      (bounds.top===0 && bounds.left===0 &&
+        bounds.bottom===GRID_ROWS-1 && bounds.right===GRID_COLUMNS-1);
     const nextTop=bounds.top+rowOffset;
     const nextLeft=bounds.left+columnOffset;
     const nextBottom=bounds.bottom+rowOffset;
@@ -1463,8 +1465,24 @@ export class MusicMaker {
       this.commitHistoryTransaction();
     }
 
-    // Ctrl+A selects the whole grid, so keep that selection stationary while its notes move.
-    if (!isWholeGridSelection) {
+    if (isWholeGridSelection && !wrapAround) {
+      // Clip the select-all region where notes were dropped off the grid.
+      const nextSelection={
+        startRow:Math.max(0,bounds.top+rowOffset),
+        startColumn:Math.max(0,bounds.left+columnOffset),
+        endRow:Math.min(GRID_ROWS-1,bounds.bottom+rowOffset),
+        endColumn:Math.min(GRID_COLUMNS-1,bounds.right+columnOffset),
+        waveformFilter,
+        wholeGrid:true
+      };
+
+      if (nextSelection.startRow>nextSelection.endRow ||
+        nextSelection.startColumn>nextSelection.endColumn) {
+        this.clearSelection();
+      } else {
+        this.state.selection=nextSelection;
+      }
+    } else if (!isWholeGridSelection) {
       this.state.selection={
         startRow:this.state.selection.startRow+rowOffset,
         startColumn:this.state.selection.startColumn+columnOffset,
