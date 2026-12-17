@@ -5456,11 +5456,14 @@
           const complete = error => {
             if (settled) return;
             settled = true;
-            cleanup();
             if (error) {
               destroyAll(error);
+              cleanup();
               reject(error);
-            } else resolve(last);
+            } else {
+              cleanup();
+              resolve(last);
+            }
           };
           const onError = error => complete(error);
           const onClose = index => {
