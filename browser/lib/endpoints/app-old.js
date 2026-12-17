@@ -4661,6 +4661,241 @@
       }
     })();
 
+
+    // Native-fetch-backed Node HTTP client and final filesystem API corrections.
+    (function addHttpClientAndFixFilesystem() {
+      const fs = polyfills.fs;
+      const http = polyfills.http;
+      const https = polyfills.https;
+      const BufferClass = polyfills.buffer.Buffer;
+      const stream = polyfills.stream;
+
+      // Read exact files from the workspace; never turn a directory into its index.html.
+      fs.readFileSync = function(filePath, options) {
+        const underlying = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+        if (!underlying) throw new Error('The workspace filesystem is not initialized.');
+        const physicalPath = resolvePhysicalPath(filePath);
+        const raw = underlying.readFileSync(physicalPath, 'binary');
+        if (raw == null) {
+          const error = new Error("ENOENT: no such file or directory, open '" + filePath + "'");
+          error.code = 'ENOENT';
+          error.errno = -2;
+          error.syscall = 'open';
+          error.path = filePath;
+          throw error;
+        }
+        const encoding = typeof options === 'string' ? options : options?.encoding;
+        const bytes = BufferClass.from(raw);
+        return encoding ? bytes.toString(encoding) : bytes;
+      };
+      fs.readFile = function(filePath, options, callback) {
+        if (typeof options === 'function') { callback = options; options = undefined; }
+        queueMicrotask(() => { try { callback?.(null, fs.readFileSync(filePath, options)); } catch (error) { callback?.(error); } });
+      };
+      fs.writeFile = function(filePath, data, options, callback) {
+        if (typeof options === 'function') { callback = options; options = {}; }
+        queueMicrotask(() => { try { fs.writeFileSync(filePath, data, options); callback?.(null); } catch (error) { callback?.(error); } });
+      };
+      fs.stat = function(filePath, options, callback) {
+        if (typeof options === 'function') { callback = options; options = undefined; }
+        queueMicrotask(() => { try { callback?.(null, fs.statSync(filePath)); } catch (error) { callback?.(error); } });
+      };
+      fs.lstat = function(filePath, options, callback) {
+        if (typeof options === 'function') { callback = options; options = undefined; }
+        queueMicrotask(() => { try { callback?.(null, fs.lstatSync(filePath)); } catch (error) { callback?.(error); } });
+      };
+      fs.readdir = function(dirPath, options, callback) {
+        if (typeof options === 'function') { callback = options; options = undefined; }
+        queueMicrotask(() => { try { callback?.(null, fs.readdirSync(dirPath, options)); } catch (error) { callback?.(error); } });
+      };
+      const originalOpen = fs.openSync;
+      fs.openSync = function(filePath, flags = 'r') {
+        const mode = String(flags);
+        const exists = fs.existsSync(filePath);
+        if (!exists && mode.includes('r') && !mode.includes('w') && !mode.includes('a')) {
+          const error = new Error("ENOENT: no such file, open '" + filePath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        return originalOpen(filePath, flags);
+      };
+      const originalWriteSync = fs.writeSync;
+      fs.writeSync = function(fd, value, offset, length, position) {
+        const descriptor = fs._descriptors?.get(fd);
+        if (descriptor?.flags.includes('a')) {
+          const currentSize = fs.existsSync(descriptor.path) ? BufferClass.from(fs.readFileSync(descriptor.path)).length : 0;
+          if (typeof value === 'string') return originalWriteSync(fd, value, currentSize, length, currentSize);
+          return originalWriteSync(fd, value, offset, length, currentSize);
+        }
+        return originalWriteSync(fd, value, offset, length, position);
+      };
+      fs.truncateSync = function(filePath, length = 0) {
+        const bytes = BufferClass.from(fs.readFileSync(filePath)).subarray(0, Math.max(0, length));
+        fs.writeFileSync(filePath, bytes);
+      };
+      fs.ftruncateSync = function(fd, length = 0) {
+        const descriptor = fs._descriptors?.get(fd);
+        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, ftruncate'); error.code = 'EBADF'; throw error; }
+        fs.truncateSync(descriptor.path, length);
+      };
+      fs.truncate = function(filePath, length, callback) {
+        if (typeof length === 'function') { callback = length; length = 0; }
+        queueMicrotask(() => { try { fs.truncateSync(filePath, length); callback?.(null); } catch (error) { callback?.(error); } });
+      };
+      fs.ftruncate = function(fd, length, callback) {
+        if (typeof length === 'function') { callback = length; length = 0; }
+        queueMicrotask(() => { try { fs.ftruncateSync(fd, length); callback?.(null); } catch (error) { callback?.(error); } });
+      };
+      fs.promises.truncate = async (filePath, length) => fs.truncateSync(filePath, length);
+      fs.promises.stat = async filePath => fs.statSync(filePath);
+      fs.promises.lstat = async filePath => fs.lstatSync(filePath);
+      fs.promises.readdir = async (dirPath, options) => fs.readdirSync(dirPath, options);
+      fs.promises.readFile = async (filePath, options) => fs.readFileSync(filePath, options);
+      fs.promises.writeFile = async (filePath, data, options) => fs.writeFileSync(filePath, data, options);
+
+      function createClientRequest(urlValue, requestOptions = {}, callback) {
+        const options = { ...requestOptions };
+        const baseURL = globalThis.__hostURL || globalThis.__hostOrigin || 'http://127.0.0.1/';
+        let requestURL;
+        if (urlValue instanceof URL) requestURL = new URL(urlValue.href);
+        else if (typeof urlValue === 'string') requestURL = new URL(urlValue, baseURL);
+        else {
+          const protocol = options.protocol || (options.port === 443 ? 'https:' : 'http:');
+          const hostname = options.hostname || options.host || '127.0.0.1';
+          const authority = hostname + (options.port ? ':' + options.port : '');
+          requestURL = new URL((options.path || '/') + (options.search || ''), protocol + '//' + authority);
+        }
+        if (options.path && urlValue instanceof URL) requestURL = new URL(options.path, requestURL);
+        if (options.pathname || options.search) {
+          requestURL.pathname = options.pathname || requestURL.pathname;
+          if (options.search !== undefined) requestURL.search = options.search;
+        }
+        const method = String(options.method || 'GET').toUpperCase();
+        const headers = new Headers(options.headers || {});
+        if (options.auth && !headers.has('authorization')) {
+          const encoded = btoa(String(options.auth));
+          headers.set('authorization', 'Basic ' + encoded);
+        }
+
+        class ClientRequest extends stream.Writable {
+          constructor() {
+            super({ highWaterMark: options.highWaterMark });
+            this.method = method;
+            this.path = requestURL.pathname + requestURL.search;
+            this.protocol = requestURL.protocol;
+            this.host = requestURL.host;
+            this._requestHeaders = headers;
+            this._requestChunks = [];
+            this._abortController = new AbortController();
+            this._sent = false;
+            this.res = null;
+            if (typeof callback === 'function') this.once('response', callback);
+          }
+          setHeader(name, value) { this._requestHeaders.set(name, Array.isArray(value) ? value.join(', ') : String(value)); return this; }
+          getHeader(name) { return this._requestHeaders.get(name); }
+          getHeaders() { return Object.fromEntries(this._requestHeaders.entries()); }
+          getHeaderNames() { return Array.from(this._requestHeaders.keys()); }
+          hasHeader(name) { return this._requestHeaders.has(name); }
+          removeHeader(name) { this._requestHeaders.delete(name); }
+          flushHeaders() { return this; }
+          setTimeout(milliseconds, callback) {
+            if (callback) this.once('timeout', callback);
+            if (this._timeout) globalThis.clearTimeout(this._timeout);
+            if (milliseconds > 0) this._timeout = globalThis.setTimeout(() => this.emit('timeout'), milliseconds);
+            return this;
+          }
+          abort() { this.destroy(new Error('The request was aborted.')); }
+          destroy(error) {
+            this._abortController.abort(error);
+            return super.destroy(error);
+          }
+          _write(chunk, encoding, callback) {
+            this._requestChunks.push(BufferClass.from(chunk));
+            callback();
+          }
+          _final(callback) {
+            if (this._sent) { callback(); return; }
+            this._sent = true;
+            const body = this._requestChunks.length ? BufferClass.concat(this._requestChunks) : undefined;
+            const init = {
+              method,
+              headers: this._requestHeaders,
+              body: method === 'GET' || method === 'HEAD' ? undefined : body,
+              signal: this._abortController.signal,
+              credentials: options.credentials || 'same-origin',
+              redirect: options.redirect || 'follow'
+            };
+            let requestPromise;
+            try { requestPromise = globalThis.fetch(requestURL.href, init); }
+            catch (error) { callback(error); this.emit('error', error); return; }
+            callback();
+            Promise.resolve(requestPromise).then(response => {
+              const incoming = new http.IncomingMessage(requestURL.pathname + requestURL.search, method,
+                Object.fromEntries(response.headers.entries()), null);
+              incoming.statusCode = response.status;
+              incoming.statusMessage = response.statusText;
+              incoming.headers = Object.fromEntries(response.headers.entries());
+              incoming.rawHeaders = [];
+              for (const [name, value] of response.headers.entries()) incoming.rawHeaders.push(name, value);
+              incoming.httpVersion = '1.1';
+              incoming.httpVersionMajor = 1;
+              incoming.httpVersionMinor = 1;
+              incoming.complete = false;
+              incoming.url = requestURL.pathname + requestURL.search;
+              incoming.method = method;
+              incoming.headersSent = false;
+              incoming.connection = this.socket || new polyfills.events();
+              incoming.socket = incoming.connection;
+              this.res = incoming;
+              this.emit('response', incoming);
+              if (!response.body) {
+                incoming.complete = true;
+                incoming.push(null);
+                return;
+              }
+              const bodyStream = stream.Readable.fromWeb(response.body);
+              bodyStream.on('data', chunk => incoming.push(chunk));
+              bodyStream.once('end', () => { incoming.complete = true; incoming.push(null); });
+              bodyStream.once('error', error => incoming.destroy(error));
+            }).catch(error => {
+              if (!this.destroyed) this.emit('error', error);
+            });
+          }
+        }
+        return new ClientRequest();
+      }
+
+      if (http) {
+        http.Agent ||= class Agent {
+          constructor(options = {}) { this.options = options; this.maxSockets = options.maxSockets || Infinity; }
+          destroy() {}
+          getName(options) { return (options.host || options.hostname || 'localhost') + ':' + (options.port || 80); }
+        };
+        http.globalAgent ||= new http.Agent();
+        http.request = function(urlValue, options, callback) {
+          if (typeof urlValue === 'function') { callback = urlValue; urlValue = undefined; options = {}; }
+          else if (typeof options === 'function') { callback = options; options = {}; }
+          if (urlValue && typeof urlValue === 'object' && !(urlValue instanceof URL)) {
+            callback = typeof options === 'function' ? options : callback;
+            options = { ...urlValue, ...(options || {}) };
+            urlValue = undefined;
+          }
+          return createClientRequest(urlValue, options || {}, callback);
+        };
+        http.get = function(urlValue, options, callback) {
+          const request = http.request(urlValue, options, callback);
+          request.end();
+          return request;
+        };
+      }
+      if (https && http) {
+        https.Agent = http.Agent;
+        https.globalAgent = http.globalAgent;
+        https.request = http.request;
+        https.get = http.get;
+      }
+    })();
+
     function getBuiltinPolyfill(specifier) {
       // Strip optional 'node:' prefix (e.g. 'node:path' -> 'path')
       const cleanSpecifier = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
