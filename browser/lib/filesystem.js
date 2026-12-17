@@ -33,6 +33,8 @@
       this.revision = 0;
       this.directories = new Set(['']);
       this.children = new Map([['', new Set()]]);
+      this.changeListeners = new Set();
+      this.remoteChangeDepth = 0;
     }
 
     get isPersistentDirectory() {
@@ -52,6 +54,43 @@
         out.push(part);
       }
       return out.join('/');
+    }
+
+    subscribeChanges(listener) {
+      if (typeof listener !== 'function') throw new TypeError('Filesystem change listener must be a function.');
+      this.changeListeners.add(listener);
+      return () => this.changeListeners.delete(listener);
+    }
+
+    _notifyChange(change) {
+      if (this.remoteChangeDepth) return;
+      const event = { ...change, revision: this.revision };
+      for (const listener of [...this.changeListeners]) listener(event);
+    }
+
+    applyRemoteChange(change) {
+      if (!change || typeof change !== 'object') throw new TypeError('Filesystem change must be an object.');
+      this.remoteChangeDepth++;
+      try {
+        switch (change.type) {
+          case 'write':
+            this.writeFileSync(change.path, change.data);
+            return true;
+          case 'mkdir':
+            this.mkdirSync(change.path);
+            return true;
+          case 'delete':
+            return this.deleteFileSync(change.path);
+          case 'rmdir':
+            return this.deleteDirectorySync(change.path);
+          case 'move':
+            return this.moveSync(change.source, change.destination);
+          default:
+            throw new Error('Unsupported filesystem change type: ' + String(change.type));
+        }
+      } finally {
+        this.remoteChangeDepth--;
+      }
     }
 
     async _rebuildDirectoryIndex() {
@@ -181,6 +220,7 @@
 
     writeFileSync(path, content) {
       path = this._normalize(path);
+      if (!path) throw new Error('EINVAL: invalid file path');
       const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
       this._addParentDirectories(parent);
       this._addDirectoryChild(parent, parent ? path.slice(parent.length + 1) : path);
@@ -189,14 +229,16 @@
       this.provider.write(path, binary, content);
       this._touchModifiedTime(path);
       this.revision++;
+      this._notifyChange({ type: 'write', path, data: binary instanceof Uint8Array ? new Uint8Array(binary) : new Uint8Array(binary) });
     }
 
     mkdirSync(path) {
       path = this._normalize(path);
-      if (!path) return;
+      if (!path || this.directories.has(path)) return;
       this._addParentDirectories(path);
       this.provider.mkdir?.(path);
       this.revision++;
+      this._notifyChange({ type: 'mkdir', path });
     }
 
     deleteFileSync(path) {
@@ -208,6 +250,7 @@
         const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
         const name = parent ? path.slice(parent.length + 1) : path;
         this.children.get(parent)?.delete(name);
+        this._notifyChange({ type: 'delete', path });
       }
       return deleted;
     }
@@ -219,28 +262,45 @@
       if (destination.startsWith(source + '/')) throw new Error('Cannot move a path into itself.');
       if (this.existsSync(destination) || this.isDirectorySync(destination)) throw new Error(`Destination already exists: ${destination}`);
       const sourceIsDir = this.isDirectorySync(source);
-      if (sourceIsDir) {
-        const files = this.listFilesSync().filter(path => path === source || path.startsWith(source + '/'));
-        const dirs = this.listDirectoriesSync().filter(path => path === source || path.startsWith(source + '/'));
-        this._addParentDirectories(destination);
-        for (const path of dirs) this._addParentDirectories(destination + path.slice(source.length));
-        for (const path of files) {
-          const target = destination + path.slice(source.length);
-          const data = this.readFileSync(path, 'binary');
-          this.writeFileSync(target, data);
+      if (!sourceIsDir && !this.existsSync(source)) return false;
+
+      this.remoteChangeDepth++;
+      try {
+        if (sourceIsDir) {
+          const files = this.listFilesSync().filter(path => path.startsWith(source + '/'));
+          const dirs = this.listDirectoriesSync().filter(path => path === source || path.startsWith(source + '/'));
+          for (const directory of dirs.sort((a, b) => a.length - b.length)) {
+            const target = destination + directory.slice(source.length);
+            this._addParentDirectories(target);
+            this.provider.mkdir?.(target);
+          }
+          for (const file of files) {
+            const target = destination + file.slice(source.length);
+            this.writeFileSync(target, this.readFileSync(file, 'binary'));
+          }
+          for (const file of files) this.deleteFileSync(file);
+          for (const directory of dirs.sort((a, b) => b.length - a.length)) {
+            this.directories.delete(directory);
+            this.children.delete(directory);
+            this.modifiedAt.delete(directory);
+          }
+          const parent = source.includes('/') ? source.slice(0, source.lastIndexOf('/')) : '';
+          const name = parent ? source.slice(parent.length + 1) : source;
+          this.children.get(parent)?.delete(name);
+          this.provider.removeDirectory?.(source);
+          this.provider.directories = this.directories;
+          this.revision++;
+        } else {
+          const data = this.readFileSync(source, 'binary');
+          const parent = destination.includes('/') ? destination.slice(0, destination.lastIndexOf('/')) : '';
+          this._addParentDirectories(parent);
+          this.writeFileSync(destination, data);
+          this.deleteFileSync(source);
         }
-        for (const path of files) this.deleteFileSync(path);
-        for (const path of dirs.sort((a,b) => b.length - a.length)) this.directories.delete(path);
-        this._rebuildDirectoryIndex();
-        this.provider.directories = this.directories;
-        this.provider.removeDirectory?.(source);
-      } else {
-        const parent = destination.includes('/') ? destination.slice(0, destination.lastIndexOf('/')) : '';
-        this._addParentDirectories(parent);
-        const data = this.readFileSync(source, 'binary');
-        this.writeFileSync(destination, data);
-        this.deleteFileSync(source);
+      } finally {
+        this.remoteChangeDepth--;
       }
+      this._notifyChange({ type: 'move', source, destination });
       return true;
     }
 
@@ -270,6 +330,7 @@
       this.children.get(parent)?.delete(name);
       this.provider.directories = this.directories;
       this.provider.removeDirectory?.(path);
+      if (changed) this._notifyChange({ type: 'rmdir', path });
       return changed;
     }
 
@@ -555,48 +616,87 @@
       this.cache = new Map();
       this.directories = new Set(['']);
       this.zip = null;
-      this.writing = false;
+      this.writeQueue = Promise.resolve();
+      this.writeErrors = [];
     }
     async init() {
       const file = await this.fileHandle.getFile();
       this.zip = await JSZip.loadAsync(file);
       await loadZipContents(this.zip, this.cache, this.directories);
     }
+    _queuePersist() {
+      const task = this.writeQueue.catch(() => {}).then(() => this._writeArchive());
+      this.writeQueue = task.catch(error => { this.writeErrors.push(error); });
+      return this.writeQueue;
+    }
     write(path, binary, original) {
       this.cache.set(path, binary);
       this.zip.file(path, original);
       const parts = path.split('/').filter(Boolean);
       let curr = '';
-      for (let i = 0; i < parts.length - 1; i++) { curr = curr ? curr + '/' + parts[i] : parts[i]; this.directories.add(curr); this.zip.folder(curr); }
-      if (this.sync) {
-        this._autoSave();
+      for (let i = 0; i < parts.length - 1; i++) {
+        curr = curr ? curr + '/' + parts[i] : parts[i];
+        this.directories.add(curr);
+        this.zip.folder(curr);
       }
+      if (this.sync) this._queuePersist();
+    }
+    mkdir(path) {
+      if (!path) return;
+      this.directories.add(path);
+      this.zip.folder(path);
+      if (this.sync) this._queuePersist();
+    }
+    removeDirectory(path) {
+      for (const dir of [...this.directories]) {
+        if (dir === path || dir.startsWith(path + '/')) this.directories.delete(dir);
+      }
+      this.zip.remove(path);
+      if (this.sync) this._queuePersist();
     }
     delete(path) {
       const deleted = this.cache.delete(path);
       if (deleted) {
         this.zip.remove(path);
-        if (this.sync) this._autoSave();
+        if (this.sync) this._queuePersist();
       }
       return deleted;
-    }
-    async _autoSave() {
-      if (this.writing) return;
-      this.writing = true;
-      try { await this.save(); } finally { this.writing = false; }
     }
     async permissionState() {
       if (typeof this.fileHandle?.queryPermission !== 'function') return 'granted';
       try { return await this.fileHandle.queryPermission({ mode: 'readwrite' }); } catch (_) { return 'denied'; }
     }
-    async save() {
+    async _writeArchive() {
       for (const dir of this.directories) if (dir) this.zip.folder(dir);
       this.cache.forEach((data, path) => this.zip.file(path, data));
       const blob = await this.zip.generateAsync({ type: 'blob' });
       const writable = await this.fileHandle.createWritable();
-      await writable.write(blob);
-      await writable.close();
+      try {
+        await writable.write(blob);
+        await writable.close();
+      } catch (error) {
+        try { await writable.abort?.(); } catch (_) {}
+        throw error;
+      }
       return null;
+    }
+    async flush() {
+      let queue;
+      do {
+        queue = this.writeQueue;
+        await queue;
+      } while (queue !== this.writeQueue);
+      if (this.writeErrors.length) {
+        const errors = this.writeErrors.splice(0);
+        const error = new Error('Unable to persist ' + errors.length + ' filesystem operation' + (errors.length === 1 ? '' : 's') + '. ' + (errors[0]?.message || errors[0]));
+        error.errors = errors;
+        throw error;
+      }
+      return true;
+    }
+    async save() {
+      await this.flush();
+      return await this._writeArchive();
     }
     async exportZip(options = {}) {
       if (options.compressionLevel != null) {
