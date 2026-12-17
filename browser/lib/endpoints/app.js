@@ -11397,10 +11397,29 @@
       this.git = null;
       this._destroyed = false;
       this._filesystemUnsubscribe = null;
+      this._filesystemFlushUnsubscribe = null;
       this._filesystemPathRevisions = new Map();
       this._capabilityToken = (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') ? globalThis.crypto.randomUUID() : `${Math.random().toString(36).slice(2)}.${Date.now()}.${Math.random()}`;
       this.contextReady = this._initialize();
       this.ready = this.load().catch(e => { this.loadError = e; return null; });
+    }
+
+    _registerFilesystemFlushHandler() {
+      this._filesystemFlushUnsubscribe?.();
+      this._filesystemFlushUnsubscribe = null;
+      if (typeof this.filesystem?.registerFlushHandler !== 'function') return false;
+      this._filesystemFlushUnsubscribe = this.filesystem.registerFlushHandler(
+        () => this._flushWorkerFilesystem()
+      );
+      return true;
+    }
+
+    async _flushWorkerFilesystem() {
+      if (this._destroyed) return false;
+      if (!this.worker) await this.contextReady;
+      if (!this.worker || this._destroyed) return false;
+      await this._sendWorkerRpc('flushFilesystem', {});
+      return true;
     }
 
     _subscribeFilesystemChanges() {
@@ -11632,6 +11651,7 @@
           this.filesystem = await FileSystem.create(this.source, { sync: this.fileSystemSync });
         }
         this._subscribeFilesystemChanges();
+        this._registerFilesystemFlushHandler();
         const snapshot = await this._snapshotFilesystem();
         const worker = await this._startWorker(this._config(snapshot));
         this.context = {
@@ -11872,10 +11892,9 @@
     }
 
     async flushFilesystem() {
-      await this.ready.catch(() => {});
-      if (!this.worker || !this.filesystem || this._destroyed) return false;
-      await this._sendWorkerRpc('flushFilesystem', {});
-      await this.filesystem.flush?.();
+      if (!this.filesystem || this._destroyed) return false;
+      await this._flushWorkerFilesystem();
+      await this.filesystem.flushPersistence?.();
       return true;
     }
 
@@ -11922,10 +11941,19 @@
       return await this._sendWorkerRpc('eval', { code: String(code ?? '') });
     }
 
+    async close() {
+      if (this._destroyed) return true;
+      await this.flushFilesystem();
+      this.destroy();
+      return true;
+    }
+
     destroy() {
       this._destroyed = true;
       this._filesystemUnsubscribe?.();
       this._filesystemUnsubscribe = null;
+      this._filesystemFlushUnsubscribe?.();
+      this._filesystemFlushUnsubscribe = null;
       this._filesystemPathRevisions.clear();
       try { window.__nodeEmulatorInstances?.delete(this); } catch (_) {}
       for (const [, pending] of this._rpcPending) pending.reject(new Error('Node emulator destroyed'));
