@@ -7969,22 +7969,7 @@
         executionAsyncId() { return currentAsyncResource?.asyncId() || 0; },
         triggerAsyncId() { return currentAsyncResource?.triggerAsyncId() || 0; },
         executionAsyncResource() { return currentAsyncResource || globalThis; },
-        AsyncResource
-          runInAsyncScope(callback, thisArg, ...args) {
-            if (typeof callback !== 'function') throw new TypeError('callback must be a function');
-            return Reflect.apply(callback, thisArg, args);
-          }
-          emitDestroy() { this._destroyed = true; return this; }
-          asyncId() { return 0; }
-          triggerAsyncId() { return this._triggerAsyncId; }
-          bind(callback, thisArg) {
-            if (typeof callback !== 'function') throw new TypeError('callback must be a function');
-            return (...args) => this.runInAsyncScope(callback, thisArg ?? this, ...args);
-          }
-          static bind(callback, thisArg) {
-            return new this(callback?.name || 'bound-anonymous-fn').bind(callback, thisArg);
-          }
-        },
+        AsyncResource,
         AsyncLocalStorage: class AsyncLocalStorage {
           constructor() { throw unsupportedBuiltin('async_hooks.AsyncLocalStorage'); }
         }
@@ -8445,21 +8430,6 @@
           constructor() { throw unsupportedModuleError('async_hooks', 'AsyncLocalStorage'); }
         },
         AsyncResource
-          runInAsyncScope(callback, thisArg, ...args) {
-            if (typeof callback !== 'function') throw new TypeError('callback must be a function');
-            return Reflect.apply(callback, thisArg, args);
-          }
-          emitDestroy() { this._destroyed = true; return this; }
-          asyncId() { return 0; }
-          triggerAsyncId() { return this._triggerAsyncId; }
-          bind(callback, thisArg) {
-            if (typeof callback !== 'function') throw new TypeError('callback must be a function');
-            return (...args) => this.runInAsyncScope(callback, thisArg ?? this, ...args);
-          }
-          static bind(callback, thisArg) {
-            return new this(callback?.name || 'bound-anonymous-fn').bind(callback, thisArg);
-          }
-        }
       };
       polyfills.inspector ||= {
         open() { throw unsupportedModuleError('inspector', 'open'); },
