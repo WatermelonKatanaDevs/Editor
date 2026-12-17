@@ -1736,6 +1736,7 @@
             const portNum = typeof port === 'number' || typeof port === 'string' ? String(port) : '3000';
             
             this.listening = true;
+            this._port = Number(portNum) || 3000;
             if (typeof activeServers !== 'undefined' && activeServers.set) {
               activeServers.set(portNum, this);
             }
@@ -1745,7 +1746,14 @@
           }
 
           close(cb) {
+            const ports = [];
+            if (typeof activeServers !== 'undefined' && activeServers?.entries) {
+              for (const [port, server] of activeServers.entries()) {
+                if (server === this) { activeServers.delete(port); ports.push(port); }
+              }
+            }
             this.listening = false;
+            try { nodeEmulator?.dispatchEvent?.('serverclose', this, ports[0] ?? null); } catch (_) {}
             if (cb) cb();
             return this;
           }
@@ -2309,6 +2317,8 @@
             
             this._ws = null;
             this._pendingWrites = [];
+            this._socketTimeout = 0;
+            this._socketTimeoutHandle = null;
           }
 
           connect(options, cb) {
@@ -2343,6 +2353,7 @@
 
             this._ws.onopen = () => {
               this.connecting = false;
+              this._resetTimeout();
               this.emit('connect');
               
               // Flush any data written while the connection was establishing
@@ -2360,6 +2371,7 @@
                 data = typeof Buffer !== 'undefined' ? Buffer.from(data) : new Uint8Array(data);
               }
               this.bytesRead += data.length;
+              this._resetTimeout();
               this.push(data); // Push into the Node stream readable buffer
             };
 
@@ -2378,6 +2390,7 @@
           // Node Stream implementation for writing data
           _write(chunk, encoding, callback) {
             this.bytesWritten += chunk.length;
+            this._resetTimeout();
             
             if (this._ws && this._ws.readyState === window.WebSocket.OPEN) {
               this._ws.send(chunk);
@@ -2398,9 +2411,24 @@
           cork() { return super.cork(); }
           uncork() { return super.uncork(); }
 
+          _resetTimeout() {
+            if (this._socketTimeoutHandle !== null) {
+              globalThis.clearTimeout(this._socketTimeoutHandle);
+              this._socketTimeoutHandle = null;
+            }
+            if (this._socketTimeout > 0 && !this.destroyed) {
+              this._socketTimeoutHandle = globalThis.setTimeout(() => {
+                this._socketTimeoutHandle = null;
+                if (!this.destroyed) this.emit('timeout');
+              }, this._socketTimeout);
+            }
+            return this;
+          }
+
           setTimeout(timeout, callback) {
             if (callback) this.on('timeout', callback);
-            return this;
+            this._socketTimeout = Math.max(0, Number(timeout) || 0);
+            return this._resetTimeout();
           }
           setNoDelay(noDelay) { return this; }
           setKeepAlive(enable, initialDelay) { return this; }
@@ -2416,12 +2444,17 @@
             }
             const socket = this._ws;
             this._ws = null;
-            if (socket && socket.readyState !== window.WebSocket.CLOSED) socket.close();
+            if (this._socketTimeoutHandle !== null) {
+              globalThis.clearTimeout(this._socketTimeoutHandle);
+              this._socketTimeoutHandle = null;
+            }
             const pendingWrites = this._pendingWrites.splice(0);
             for (const pending of pendingWrites) {
               if (pending.callback) pending.callback(error || new Error('Socket closed before the write completed.'));
             }
-            return super.destroy(error, callback);
+            const result = super.destroy(error, callback);
+            if (socket && socket.readyState !== globalThis.WebSocket.CLOSED) socket.close();
+            return result;
           }
         }
 
@@ -2457,7 +2490,9 @@
           }
 
           address() {
-            return { port: 3000, family: 'IPv4', address: '127.0.0.1' };
+            return this.listening
+              ? { port: this._port || 3000, family: 'IPv4', address: '127.0.0.1' }
+              : null;
           }
         }
 
@@ -2472,10 +2507,21 @@
           return new Server(connectionListener);
         };
 
+        exports.connect = function(...args) {
+          const socket = new Socket();
+          return socket.connect(...args);
+        };
+        exports.createConnection = exports.connect;
+
         exports.isIP = function(input) {
-          if (/^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test(input)) return 4;
-          if (/^[0-9a-fA-F:]+$/.test(input)) return 6;
-          return 0;
+          if (typeof input !== 'string') return 0;
+          const parts = input.split('.');
+          if (parts.length === 4 && parts.every(part => /^(0|[1-9]\\d{0,2})$/.test(part) && Number(part) <= 255)) return 4;
+          if (!input.includes(':')) return 0;
+          try {
+            new URL('http://[' + input + ']/');
+            return 6;
+          } catch (_) { return 0; }
         };
 
         exports.isIPv4 = function(input) { return exports.isIP(input) === 4; };
