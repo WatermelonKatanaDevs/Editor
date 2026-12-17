@@ -11433,9 +11433,15 @@
           ? [change.source, change.destination]
           : [change.path];
         if (!isLocalWorkerChange) {
-          for (const value of paths) {
-            const path = String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-            if (path) this._filesystemPathRevisions.set(path, { revision, type: change.type });
+          const relatedPaths = paths.map(value =>
+            String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+          ).filter(Boolean);
+          for (const path of relatedPaths) {
+            this._filesystemPathRevisions.set(path, {
+              revision,
+              type: change.type,
+              relatedPaths
+            });
           }
         }
         if (!isLocalWorkerChange && this.worker && !this._destroyed) {
@@ -11470,43 +11476,53 @@
       return left === right || left.startsWith(right + '/') || right.startsWith(left + '/');
     }
 
-    _hasFilesystemConflict(mutation) {
+    _getFilesystemConflictPaths(mutation) {
       const baseRevision = Number(mutation?.baseRevision) || 0;
-      const targetPaths = mutation.type === 'move'
+      const targetPaths = (mutation.type === 'move'
         ? [mutation.source, mutation.destination]
-        : [mutation.path];
+        : [mutation.path]).map(value =>
+          String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+        ).filter(Boolean);
+      const affectedPaths = new Set(targetPaths);
+      let conflicted = false;
       for (const [changedPath, change] of this._filesystemPathRevisions) {
         if (change.revision <= baseRevision) continue;
-        for (const targetValue of targetPaths) {
-          const targetPath = String(targetValue || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-          if (!targetPath || !this._filesystemPathsIntersect(changedPath, targetPath)) continue;
-          if (changedPath === targetPath ||
-              (changedPath.startsWith(targetPath + '/') &&
-                (mutation.type === 'write' || mutation.type === 'delete' || mutation.type === 'rmdir' || mutation.type === 'move')) ||
-              change.type === 'write' ||
-              change.type === 'delete' ||
-              change.type === 'rmdir' ||
-              change.type === 'move' ||
-              mutation.type === 'rmdir' ||
-              mutation.type === 'move') return true;
+        for (const targetPath of targetPaths) {
+          if (!this._filesystemPathsIntersect(changedPath, targetPath)) continue;
+          const changedPathIsDescendant = changedPath.startsWith(targetPath + '/');
+          const conflict = changedPath === targetPath ||
+            (changedPathIsDescendant &&
+              (mutation.type === 'write' || mutation.type === 'delete' || mutation.type === 'rmdir' || mutation.type === 'move')) ||
+            change.type === 'write' ||
+            change.type === 'delete' ||
+            change.type === 'rmdir' ||
+            change.type === 'move' ||
+            mutation.type === 'rmdir' ||
+            mutation.type === 'move';
+          if (!conflict) continue;
+          conflicted = true;
+          affectedPaths.add(changedPath);
+          for (const relatedPath of change.relatedPaths || []) affectedPaths.add(relatedPath);
         }
       }
-      return false;
+      return conflicted ? Array.from(affectedPaths) : null;
+    }
+
+    _hasFilesystemConflict(mutation) {
+      return this._getFilesystemConflictPaths(mutation) !== null;
     }
 
     _applyWorkerFilesystemMutation(mutation) {
       if (!this.filesystem || typeof this.filesystem.applyRemoteChange !== 'function') {
         throw new Error('The editor filesystem does not support remote mutations.');
       }
-      if (this._hasFilesystemConflict(mutation)) {
-        const paths = mutation.type === 'move'
-          ? [mutation.source, mutation.destination]
-          : [mutation.path];
+      const conflictPaths = this._getFilesystemConflictPaths(mutation);
+      if (conflictPaths) {
         return {
           accepted: false,
           hostRevision: Number(this.filesystem.revision) || 0,
-          paths,
-          authoritative: this._snapshotFilesystemPaths(paths)
+          paths: conflictPaths,
+          authoritative: this._snapshotFilesystemPaths(conflictPaths)
         };
       }
       this.filesystem.applyRemoteChange(mutation, this._capabilityToken);
