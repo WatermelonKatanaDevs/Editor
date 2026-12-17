@@ -5369,6 +5369,9 @@
             this.protocol = requestURL.protocol;
             this.host = requestURL.host;
             this._requestHeaders = headers;
+            this.headersSent = false;
+            this.agent = options.agent || http.globalAgent;
+            this.reusedSocket = false;
             this._requestChunks = [];
             this._abortController = new AbortController();
             this._sent = false;
@@ -5381,7 +5384,9 @@
           getHeaderNames() { return Array.from(this._requestHeaders.keys()); }
           hasHeader(name) { return this._requestHeaders.has(name); }
           removeHeader(name) { this._requestHeaders.delete(name); }
-          flushHeaders() { return this; }
+          flushHeaders() { this.headersSent = true; return this; }
+          setNoDelay() { return this; }
+          setSocketKeepAlive() { return this; }
           setTimeout(milliseconds, callback) {
             if (callback) this.once('timeout', callback);
             if (this._timeout) globalThis.clearTimeout(this._timeout);
@@ -5411,7 +5416,8 @@
             };
             let requestPromise;
             try { requestPromise = globalThis.fetch(requestURL.href, init); }
-            catch (error) { callback(error); this.emit('error', error); return; }
+            catch (error) { callback(error); return; }
+            this.headersSent = true;
             callback();
             Promise.resolve(requestPromise).then(response => {
               const incoming = new http.IncomingMessage(requestURL.pathname + requestURL.search, method,
