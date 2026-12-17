@@ -4680,7 +4680,7 @@
           return {
             absolute: path.isAbsolute(value),
             source: value,
-            regex: compileGlob(absolutePattern.replace(/\\/g, '/')),
+            regex: compileGlob((path.isAbsolute(value) ? absolutePattern : path.normalize(value)).replace(/\\/g, '/')),
             hasExplicitDot: absolutePattern.split('/').some(part => part.startsWith('.') && part.length > 1)
           };
         });
@@ -4744,7 +4744,7 @@
           }
         };
       };
-      fs.promises.glob = async function(pattern, options = {}) {
+      fs.promises.glob = function(pattern, options = {}) {
         return fs.glob(pattern, options);
       };
     })();
