@@ -68,29 +68,36 @@
       for (const listener of [...this.changeListeners]) listener(event);
     }
 
-    applyRemoteChange(change) {
+    applyRemoteChange(change, origin = null) {
       if (!change || typeof change !== 'object') throw new TypeError('Filesystem change must be an object.');
+      let applied = false;
       this.remoteChangeDepth++;
       try {
         switch (change.type) {
           case 'write':
             this.writeFileSync(change.path, change.data);
-            return true;
+            applied = true;
+            break;
           case 'mkdir':
-            this.mkdirSync(change.path);
-            return true;
+            applied = this.mkdirSync(change.path) !== false;
+            break;
           case 'delete':
-            return this.deleteFileSync(change.path);
+            applied = this.deleteFileSync(change.path);
+            break;
           case 'rmdir':
-            return this.deleteDirectorySync(change.path);
+            applied = this.deleteDirectorySync(change.path);
+            break;
           case 'move':
-            return this.moveSync(change.source, change.destination);
+            applied = this.moveSync(change.source, change.destination);
+            break;
           default:
             throw new Error('Unsupported filesystem change type: ' + String(change.type));
         }
       } finally {
         this.remoteChangeDepth--;
       }
+      if (applied) this._notifyChange({ ...change, origin });
+      return applied;
     }
 
     async _rebuildDirectoryIndex() {
@@ -239,6 +246,7 @@
       this.provider.mkdir?.(path);
       this.revision++;
       this._notifyChange({ type: 'mkdir', path });
+      return true;
     }
 
     deleteFileSync(path) {
