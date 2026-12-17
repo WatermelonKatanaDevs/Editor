@@ -3275,12 +3275,25 @@
               result.end.publish(context);
               throw error;
             }
-            result.end.publish(context);
-            if (!value || typeof value.then !== 'function') return value;
+            if (!value || typeof value.then !== 'function') {
+              result.end.publish(context);
+              return value;
+            }
             result.asyncStart.publish(context);
             return Promise.resolve(value).then(
-              resolved => { context.result = resolved; result.asyncEnd.publish(context); return resolved; },
-              error => { context.error = error; result.error.publish(context); result.asyncEnd.publish(context); throw error; }
+              resolved => {
+                context.result = resolved;
+                result.asyncEnd.publish(context);
+                result.end.publish(context);
+                return resolved;
+              },
+              error => {
+                context.error = error;
+                result.error.publish(context);
+                result.asyncEnd.publish(context);
+                result.end.publish(context);
+                throw error;
+              }
             );
           };
           return result;
