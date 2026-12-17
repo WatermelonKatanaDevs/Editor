@@ -4886,6 +4886,7 @@ window.__editorInitPromise = (async function () {
     importZip: async (blob, name = 'Imported Project.zip') => {
       if (!(blob instanceof Blob)) throw new TypeError('A ZIP Blob is required.');
       const fileName = /\\.zip$/i.test(String(name)) ? String(name) : String(name) + '.zip';
+      if (window.EditorApp.ready) await window.EditorApp.ready;
       state.closeProjectChooser?.();
       closeImportModal();
       await openZipFile(new File([blob], fileName, {type:'application/zip'}));
