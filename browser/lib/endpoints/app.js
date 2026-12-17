@@ -11409,24 +11409,28 @@
       if (typeof this.filesystem?.subscribeChanges !== 'function') return false;
       this._filesystemUnsubscribe = this.filesystem.subscribeChanges(change => {
         const revision = Number(change.revision) || Number(this.filesystem?.revision) || 0;
+        const isLocalWorkerChange = change.origin === this._capabilityToken;
         const paths = change.type === 'move'
           ? [change.source, change.destination]
           : [change.path];
-        for (const value of paths) {
-          const path = String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-          if (path) this._filesystemPathRevisions.set(path, { revision, type: change.type });
+        if (!isLocalWorkerChange) {
+          for (const value of paths) {
+            const path = String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            if (path) this._filesystemPathRevisions.set(path, { revision, type: change.type });
+          }
         }
-        if (this.worker && !this._destroyed) {
+        if (!isLocalWorkerChange && this.worker && !this._destroyed) {
           const mutation = { ...change };
-        const transfer = [];
-        if (mutation.data != null) {
-          const bytes = mutation.data instanceof Uint8Array
-            ? new Uint8Array(mutation.data)
-            : new Uint8Array(mutation.data);
-          const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-          mutation.data = data;
-          transfer.push(data);
-        }
+          delete mutation.origin;
+          const transfer = [];
+          if (mutation.data != null) {
+            const bytes = mutation.data instanceof Uint8Array
+              ? new Uint8Array(mutation.data)
+              : new Uint8Array(mutation.data);
+            const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            mutation.data = data;
+            transfer.push(data);
+          }
           try {
             this.worker.postMessage({ type: 'filesystemChange', mutation, revision }, transfer);
           } catch (error) {
@@ -11485,8 +11489,7 @@
           authoritative: this._snapshotFilesystemPaths(paths)
         };
       }
-      this.filesystem.applyRemoteChange(mutation);
-      this.dispatchEvent('filesystemchange', mutation);
+      this.filesystem.applyRemoteChange(mutation, this._capabilityToken);
       return { accepted: true, hostRevision: Number(this.filesystem.revision) || 0 };
     }
 
