@@ -8375,10 +8375,10 @@
 
       const http = polyfills.http;
       if (http) {
-        const TOKEN = new RegExp("^[!#$%&'*+\\\\-.^_\\\\x60|~0-9A-Za-z]+$");
+        const TOKEN = new RegExp("^[!#$%&'*+.^_|~0-9A-Za-z-]+$");
         http.maxHeaderSize ||= 16384;
         http.validateHeaderName ||= function(name) {
-          if (typeof name !== 'string' || !TOKEN.test(name)) {
+          if (typeof name !== 'string' || !TOKEN.test(name.replace(/\x60/g, 'A'))) {
             const error = new TypeError('Header name must be a valid HTTP token ["' + name + '"]');
             error.code = 'ERR_INVALID_HTTP_TOKEN';
             error.field = name;
