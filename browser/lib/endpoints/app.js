@@ -7058,6 +7058,123 @@
       }
     })();
 
+
+    // Replace pass-through zlib stream stubs with browser compression streams.
+    (function implementZlibTransforms() {
+      const zlib = polyfills.zlib;
+      const stream = polyfills.stream;
+      const Readable = stream.Readable;
+      const Duplex = stream.Duplex;
+
+      function createTransform(format, operation, options = {}) {
+        const Constructor = operation === 'compress'
+          ? globalThis.CompressionStream
+          : globalThis.DecompressionStream;
+        if (typeof Constructor !== 'function') {
+          const error = new Error('The browser does not provide CompressionStream or DecompressionStream.');
+          error.code = 'ERR_ZLIB_UNAVAILABLE';
+          throw error;
+        }
+
+        let transformer;
+        try {
+          transformer = new Constructor(format);
+        } catch (cause) {
+          const error = new Error('The browser does not support zlib format "' + format + '".', { cause });
+          error.code = 'ERR_ZLIB_FORMAT_UNAVAILABLE';
+          throw error;
+        }
+
+        const output = new Duplex(options);
+        const readable = Readable.fromWeb(transformer.readable, options);
+        const writer = transformer.writable.getWriter();
+        let writerClosed = false;
+        let bytesWritten = 0;
+        let bytesRead = 0;
+
+        output.bytesWritten = 0;
+        output.bytesRead = 0;
+        output._write = function(chunk, encoding, callback) {
+          const bytes = chunk?.byteLength ?? chunk?.length ?? 0;
+          Promise.resolve().then(() => writer.write(chunk)).then(() => {
+            bytesWritten += bytes;
+            output.bytesWritten = bytesWritten;
+            callback();
+          }, callback);
+        };
+        output._final = function(callback) {
+          if (writerClosed) { callback(); return; }
+          writerClosed = true;
+          Promise.resolve().then(() => writer.close()).then(() => {
+            try { writer.releaseLock(); } catch (error) { callback(error); return; }
+            callback();
+          }, error => {
+            try { writer.releaseLock(); } catch (_) {}
+            callback(error);
+          });
+        };
+        readable.on('data', chunk => {
+          bytesRead += chunk?.byteLength ?? chunk?.length ?? 0;
+          output.bytesRead = bytesRead;
+          output.push(chunk);
+        });
+        readable.once('end', () => output.push(null));
+        readable.once('error', error => output.destroy(error));
+
+        const destroy = output.destroy;
+        output.destroy = function(error, callback) {
+          if (!writerClosed) {
+            writerClosed = true;
+            Promise.resolve().then(() => writer.abort(error)).then(
+              () => writer.releaseLock(),
+              abortError => {
+                try { writer.releaseLock(); } catch (_) {}
+                if (!error) error = abortError;
+              }
+            ).then(() => destroy.call(output, error, callback));
+            readable.destroy(error);
+            return output;
+          }
+          readable.destroy(error);
+          return destroy.call(this, error, callback);
+        };
+        return output;
+      }
+
+      const definitions = {
+        Gzip: ['gzip', 'compress'],
+        Gunzip: ['gzip', 'decompress'],
+        Deflate: ['deflate', 'compress'],
+        Inflate: ['deflate', 'decompress'],
+        DeflateRaw: ['deflate-raw', 'compress'],
+        InflateRaw: ['deflate-raw', 'decompress'],
+        Unzip: ['gzip', 'decompress']
+      };
+      for (const [name, [format, operation]] of Object.entries(definitions)) {
+        const Constructor = class extends Duplex {
+          constructor(options = {}) {
+            return createTransform(format, operation, options);
+          }
+        };
+        Object.defineProperty(Constructor, 'name', { value: name });
+        zlib[name] = Constructor;
+        zlib['create' + name] = options => new Constructor(options);
+      }
+      zlib.createUnzip = options => new zlib.Unzip(options);
+      zlib.createBrotliCompress = function() {
+        const error = new Error('Brotli compression is not available through the browser Compression Streams API.');
+        error.code = 'ERR_ZLIB_BROTLI_UNAVAILABLE';
+        throw error;
+      };
+      zlib.createBrotliDecompress = zlib.createBrotliCompress;
+      zlib.BrotliCompress = zlib.BrotliDecompress = function() {
+        const error = new Error('Brotli streams are not available through the browser Compression Streams API.');
+        error.code = 'ERR_ZLIB_BROTLI_UNAVAILABLE';
+        throw error;
+      };
+      zlib.constants ||= {};
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
