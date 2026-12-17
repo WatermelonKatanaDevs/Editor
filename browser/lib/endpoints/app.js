@@ -11381,7 +11381,7 @@
           ? [change.source, change.destination]
           : [change.path];
         for (const value of paths) {
-          const path = String(value || '').replace(/\\\\/g, '/').replace(/^\\/+|\\/+$/g, '');
+          const path = String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
           if (path) this._filesystemPathRevisions.set(path, { revision, type: change.type });
         }
         this.dispatchEvent('filesystemchange', change);
@@ -11417,7 +11417,7 @@
       for (const [changedPath, change] of this._filesystemPathRevisions) {
         if (change.revision <= baseRevision) continue;
         for (const targetValue of targetPaths) {
-          const targetPath = String(targetValue || '').replace(/\\\\/g, '/').replace(/^\\/+|\\/+$/g, '');
+          const targetPath = String(targetValue || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
           if (!targetPath || !this._filesystemPathsIntersect(changedPath, targetPath)) continue;
           if (changedPath === targetPath ||
               change.type === 'write' ||
@@ -11459,10 +11459,10 @@
         } else {
           data = new TextEncoder().encode(String(raw ?? '')).buffer;
         }
-        entries.push({ path: String(path).replace(/^\\/+/, ''), data });
+        entries.push({ path: String(path).replace(/^\/+/, ''), data });
       }
       for (const path of this.filesystem.listDirectoriesSync?.() || []) {
-        entries.push({ path: String(path).replace(/^\\/+/, ''), directory: true });
+        entries.push({ path: String(path).replace(/^\/+/, ''), directory: true });
       }
       return entries;
     }
