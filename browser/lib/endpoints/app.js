@@ -7806,6 +7806,116 @@
       net.createConnection = net.connect;
     })();
 
+
+    // Route HTTP message objects through the shared stream implementation.
+    (function finalizeHttpStreams() {
+      const http = polyfills.http;
+      const stream = polyfills.stream;
+      const IncomingMessage = http.IncomingMessage;
+      const ServerResponse = http.ServerResponse;
+      const Server = http.Server;
+
+      if (IncomingMessage?.prototype) {
+        IncomingMessage.prototype.resume = function() {
+          return stream.Readable.prototype.resume.call(this);
+        };
+        IncomingMessage.prototype.pause = function() {
+          return stream.Readable.prototype.pause.call(this);
+        };
+        IncomingMessage.prototype.setEncoding = function(encoding) {
+          return stream.Readable.prototype.setEncoding.call(this, encoding);
+        };
+      }
+
+      if (ServerResponse?.prototype) {
+        ServerResponse.prototype._write = function(chunk, encoding, callback) {
+          try {
+            const bytes = typeof chunk === 'string'
+              ? polyfills.buffer.Buffer.from(chunk, encoding || 'utf8')
+              : polyfills.buffer.Buffer.from(chunk);
+            if (bytes.length) this.chunks.push(bytes);
+            this.headersSent = true;
+            callback();
+          } catch (error) { callback(error); }
+        };
+        ServerResponse.prototype._final = function(callback) {
+          try {
+            this.finished = true;
+            this.writableEnded = true;
+            if (this.socket) this.socket.writable = false;
+            const body = polyfills.buffer.Buffer.concat(this.chunks);
+            const responseHeaders = new Headers();
+            for (const [name, value] of Object.entries(this._headers || {})) {
+              if (Array.isArray(value)) value.forEach(item => responseHeaders.append(name, item));
+              else responseHeaders.set(name, value);
+            }
+            const bodyNotAllowed = this.statusCode === 204 || this.statusCode === 304 || this.statusCode === 205;
+            const webResponse = new Response(
+              bodyNotAllowed || body.length === 0 ? null : body,
+              {
+                status: this.statusCode,
+                statusText: this.statusMessage,
+                headers: responseHeaders
+              }
+            );
+            this._onComplete?.(webResponse);
+            callback();
+          } catch (error) { callback(error); }
+        };
+        ServerResponse.prototype.write = stream.Writable.prototype.write;
+        ServerResponse.prototype.end = stream.Writable.prototype.end;
+        ServerResponse.prototype.flushHeaders = function() {
+          this.headersSent = true;
+          return this;
+        };
+        ServerResponse.prototype.getHeaders = function() {
+          return { ...this._headers };
+        };
+        ServerResponse.prototype.getHeaderNames = function() {
+          return Object.keys(this._headers);
+        };
+        ServerResponse.prototype.hasHeader = function(name) {
+          return Object.prototype.hasOwnProperty.call(this._headers, String(name).toLowerCase());
+        };
+        ServerResponse.prototype.appendHeader = function(name, value) {
+          const key = String(name).toLowerCase();
+          const current = this._headers[key];
+          if (current === undefined) this._headers[key] = value;
+          else this._headers[key] = (Array.isArray(current) ? current : [current]).concat(value);
+          return this;
+        };
+        ServerResponse.prototype.writeContinue = function(callback) {
+          this.emit('continue');
+          callback?.();
+          return this;
+        };
+        ServerResponse.prototype.writeProcessing = function(callback) {
+          this.emit('information', { statusCode: 102 });
+          callback?.();
+          return this;
+        };
+        ServerResponse.prototype.addTrailers = function(headers) {
+          this._trailers = { ...(this._trailers || {}), ...headers };
+          return this;
+        };
+      }
+
+      if (Server?.prototype) {
+        Server.prototype.address = function() {
+          return this.listening
+            ? { port: this._port || 3000, family: 'IPv4', address: '127.0.0.1' }
+            : null;
+        };
+        Server.prototype.setTimeout = function(milliseconds, callback) {
+          this.timeout = Math.max(0, Number(milliseconds) || 0);
+          if (callback) this.on('timeout', callback);
+          return this;
+        };
+        Server.prototype.closeAllConnections = function() { this.close(); };
+        Server.prototype.closeIdleConnections = function() {};
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
