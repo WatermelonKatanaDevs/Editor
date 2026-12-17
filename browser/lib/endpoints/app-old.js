@@ -7364,8 +7364,29 @@
         if (typeof options === 'string') options = { encoding: options };
         const underlying = underlyingFS();
         const physical = resolvePhysicalPath(dirPath);
-        const entries = underlying.readdirSync?.(physical);
-        if (!entries) {
+        let entries = typeof underlying.readdirSync === 'function'
+          ? underlying.readdirSync(physical)
+          : null;
+
+        // The workspace VFS exposes listFilesSync(), not necessarily
+        // readdirSync(). Derive immediate children from its file index so
+        // normal directory reads work with both filesystem implementations.
+        if (entries == null && typeof underlying.listFilesSync === 'function') {
+          const prefix = physical ? (physical.endsWith('/') ? physical : physical + '/') : '';
+          const childNames = new Set();
+          for (const filePath of underlying.listFilesSync()) {
+            if (!filePath.startsWith(prefix)) continue;
+            const remainder = filePath.slice(prefix.length);
+            if (!remainder) continue;
+            childNames.add(remainder.split('/')[0]);
+          }
+          entries = Array.from(childNames);
+        }
+
+        if (entries == null && underlying.isDirectorySync?.(physical)) {
+          entries = [];
+        }
+        if (entries == null) {
           const error = createFSError(
             underlying.existsSync(physical) ? 'ENOTDIR' : 'ENOENT',
             'scandir',
