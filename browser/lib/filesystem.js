@@ -84,6 +84,7 @@
     applyRemoteChange(change, origin = null) {
       if (!change || typeof change !== 'object') throw new TypeError('Filesystem change must be an object.');
       let applied = false;
+      let notification = { ...change };
       this.remoteChangeDepth++;
       try {
         switch (change.type) {
@@ -100,16 +101,29 @@
           case 'rmdir':
             applied = this.deleteDirectorySync(change.path);
             break;
-          case 'move':
-            applied = this.moveSync(change.source, change.destination);
+          case 'move': {
+            const source = this._normalize(change.source);
+            const isDirectory = this.isDirectorySync(source);
+            const data = isDirectory || !this.provider.cache.has(source)
+              ? null
+              : new Uint8Array(this.readFileSync(source, 'binary'));
+            applied = this.moveSync(source, change.destination);
+            notification = {
+              ...change,
+              source,
+              destination: this._normalize(change.destination),
+              isDirectory,
+              ...(data ? { data } : {})
+            };
             break;
+          }
           default:
             throw new Error('Unsupported filesystem change type: ' + String(change.type));
         }
       } finally {
         this.remoteChangeDepth--;
       }
-      if (applied) this._notifyChange({ ...change, origin });
+      if (applied) this._notifyChange({ ...notification, origin });
       return applied;
     }
 
