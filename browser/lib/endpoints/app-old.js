@@ -3050,13 +3050,18 @@
         if (!item || typeof item._onTimeout !== 'function') {
           throw new TypeError('The item must have an _onTimeout function.');
         }
-        timers.unenroll(item);
         const delay = Number(item._idleTimeout);
+        if (item._idleTimer !== null && item._idleTimer !== undefined) {
+          globalThis.clearTimeout(item._idleTimer);
+        }
+        item._idleStart = null;
+        item._idleTimer = null;
         if (!(delay >= 0)) return item;
         item._idleStart = Date.now();
         item._idleTimer = globalThis.setTimeout(() => {
           item._idleTimer = null;
           item._idleStart = null;
+          item._idleTimeout = -1;
           item._onTimeout();
         }, delay);
         return item;
