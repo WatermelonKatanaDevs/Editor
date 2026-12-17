@@ -6117,6 +6117,215 @@
       };
     })();
 
+
+    // Finish frequently imported Node built-ins and expose unsupported host APIs explicitly.
+    (function finishBuiltinCoverage() {
+      const path = polyfills.path;
+      const fs = polyfills.fs;
+      const util = polyfills.util;
+
+      polyfills['path/posix'] = path.posix || path;
+      polyfills['path/win32'] = path.win32 || path;
+      polyfills.sys = util;
+      polyfills.console = globalThis.console;
+      polyfills.constants ||= {};
+      Object.assign(polyfills.constants, fs.constants || {});
+
+      // Recursive copy uses only operations exposed by the virtual filesystem.
+      fs.cpSync = function(sourcePath, destinationPath, options = {}) {
+        if (typeof options === 'number') options = {};
+        if (!fs.existsSync(sourcePath)) {
+          const error = new Error("ENOENT: no such file or directory, cp '" + sourcePath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        const stats = fs.statSync(sourcePath);
+        if (!stats.isDirectory()) {
+          if (fs.existsSync(destinationPath) && options.errorOnExist && !options.force) {
+            const error = new Error("EEXIST: file already exists, cp '" + destinationPath + "'");
+            error.code = 'EEXIST';
+            throw error;
+          }
+          if (fs.existsSync(destinationPath) && options.force === false) return;
+          return fs.copyFileSync(sourcePath, destinationPath, options.force === false ? 1 : 0);
+        }
+        if (!options.recursive) {
+          const error = new Error("ERR_FS_EISDIR: source is a directory; use recursive: true");
+          error.code = 'ERR_FS_EISDIR';
+          throw error;
+        }
+        if (fs.existsSync(destinationPath) && !fs.statSync(destinationPath).isDirectory()) {
+          const error = new Error("ENOTDIR: destination is not a directory, cp '" + destinationPath + "'");
+          error.code = 'ENOTDIR';
+          throw error;
+        }
+        fs.mkdirSync(destinationPath, { recursive: true });
+        for (const name of fs.readdirSync(sourcePath)) {
+          fs.cpSync(path.join(String(sourcePath), name), path.join(String(destinationPath), name), options);
+        }
+      };
+      fs.cp = function(sourcePath, destinationPath, options, callback) {
+        if (typeof options === 'function') { callback = options; options = {}; }
+        queueMicrotask(() => { try { fs.cpSync(sourcePath, destinationPath, options); callback?.(null); } catch (error) { callback?.(error); } });
+      };
+      fs.promises.cp = async (sourcePath, destinationPath, options) => fs.cpSync(sourcePath, destinationPath, options);
+      fs.constants ||= {};
+      Object.assign(fs.constants, {
+        F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
+        O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, O_CREAT: 64, O_EXCL: 128,
+        O_TRUNC: 512, O_APPEND: 1024, O_DIRECTORY: 65536, O_NOFOLLOW: 131072,
+        COPYFILE_EXCL: 1, COPYFILE_FICLONE: 2, COPYFILE_FICLONE_FORCE: 4
+      });
+      if (fs.realpath) fs.realpath.native = fs.realpath;
+      if (fs.realpathSync) fs.realpathSync.native = fs.realpathSync;
+
+      // diagnostics_channel is available in both runtime generations.
+      if (!polyfills.diagnostics_channel) {
+        const channelCache = new Map();
+        class Channel {
+          constructor(name) { this.name = name; this._subscribers = new Set(); }
+          get hasSubscribers() { return this._subscribers.size > 0; }
+          subscribe(callback) {
+            if (typeof callback !== 'function') throw new TypeError('The subscriber must be a function.');
+            this._subscribers.add(callback);
+          }
+          unsubscribe(callback) { return this._subscribers.delete(callback); }
+          publish(message) {
+            for (const subscriber of [...this._subscribers]) subscriber(message, this.name);
+          }
+          bindStore(store, transform) {
+            if (!this._stores) this._stores = new Map();
+            this._stores.set(store, transform || (value => value));
+          }
+          unbindStore(store) { return this._stores?.delete(store) || false; }
+          runStores(context, callback, ...args) {
+            return callback.apply(context, args);
+          }
+        }
+        const channel = name => {
+          const key = String(name);
+          if (!channelCache.has(key)) channelCache.set(key, new Channel(key));
+          return channelCache.get(key);
+        };
+        polyfills.diagnostics_channel = {
+          Channel, channel,
+          hasSubscribers: name => channel(name).hasSubscribers,
+          subscribe: (name, callback) => channel(name).subscribe(callback),
+          unsubscribe: (name, callback) => channel(name).unsubscribe(callback),
+          tracingChannel(name) {
+            const prefix = typeof name === 'string' ? name : name.name;
+            const channels = {
+              start: channel(prefix + '.start'),
+              end: channel(prefix + '.end'),
+              asyncStart: channel(prefix + '.asyncStart'),
+              asyncEnd: channel(prefix + '.asyncEnd'),
+              error: channel(prefix + '.error'),
+              asyncError: channel(prefix + '.asyncError')
+            };
+            channels.traceSync = function(callback, context = {}) {
+              channels.start.publish(context);
+              try {
+                const result = callback(context);
+                channels.end.publish(context);
+                return result;
+              } catch (error) {
+                channels.error.publish({ ...context, error });
+                channels.end.publish(context);
+                throw error;
+              }
+            };
+            channels.tracePromise = function(callback, context = {}) {
+              channels.start.publish(context);
+              channels.asyncStart.publish(context);
+              let result;
+              try { result = callback(context); }
+              catch (error) {
+                channels.error.publish({ ...context, error });
+                channels.asyncError.publish({ ...context, error });
+                channels.asyncEnd.publish(context);
+                channels.end.publish(context);
+                return Promise.reject(error);
+              }
+              return Promise.resolve(result).then(
+                value => {
+                  channels.asyncEnd.publish(context);
+                  channels.end.publish(context);
+                  return value;
+                },
+                error => {
+                  channels.error.publish({ ...context, error });
+                  channels.asyncError.publish({ ...context, error });
+                  channels.asyncEnd.publish(context);
+                  channels.end.publish(context);
+                  throw error;
+                }
+              );
+            };
+            return channels;
+          }
+        };
+      }
+
+      // These modules require host capabilities that a web worker cannot provide.
+      // Export explicit errors instead of allowing a misleading partial implementation.
+      function unsupportedModuleError(moduleName, operation) {
+        const error = new Error(moduleName + (operation ? '.' + operation : '') + ' is unavailable in the browser runtime.');
+        error.code = 'ERR_UNSUPPORTED_NODE_API';
+        error.module = moduleName;
+        return error;
+      }
+      polyfills.async_hooks ||= {
+        createHook() { throw unsupportedModuleError('async_hooks', 'createHook'); },
+        executionAsyncId() { return 0; },
+        triggerAsyncId() { return 0; },
+        executionAsyncResource() { return globalThis; },
+        AsyncLocalStorage: class AsyncLocalStorage {
+          constructor() { throw unsupportedModuleError('async_hooks', 'AsyncLocalStorage'); }
+        },
+        AsyncResource: class AsyncResource {
+          constructor() { throw unsupportedModuleError('async_hooks', 'AsyncResource'); }
+        }
+      };
+      polyfills.inspector ||= {
+        open() { throw unsupportedModuleError('inspector', 'open'); },
+        close() {},
+        url() { return undefined; },
+        waitForDebugger() { throw unsupportedModuleError('inspector', 'waitForDebugger'); },
+        Session: class Session {
+          constructor() { throw unsupportedModuleError('inspector', 'Session'); }
+        }
+      };
+      polyfills.http2 ||= {
+        connect() { throw unsupportedModuleError('http2', 'connect'); },
+        createServer() { throw unsupportedModuleError('http2', 'createServer'); },
+        createSecureServer() { throw unsupportedModuleError('http2', 'createSecureServer'); },
+        constants: {}
+      };
+      polyfills.cluster ||= {
+        isMaster: true,
+        isPrimary: true,
+        isWorker: false,
+        worker: undefined,
+        workers: {},
+        setupPrimary() { throw unsupportedModuleError('cluster', 'setupPrimary'); },
+        fork() { throw unsupportedModuleError('cluster', 'fork'); },
+        disconnect() {},
+        on() { return this; },
+        once() { return this; },
+        removeListener() { return this; }
+      };
+      polyfills.trace_events ||= {
+        createTracing() { throw unsupportedModuleError('trace_events', 'createTracing'); }
+      };
+      polyfills.repl ||= {
+        start() { throw unsupportedModuleError('repl', 'start'); }
+      };
+
+      if (polyfills.module) {
+        polyfills.module.builtinModules = Object.keys(polyfills).filter(name => !name.includes('/'));
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
