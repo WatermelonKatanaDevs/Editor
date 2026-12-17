@@ -697,15 +697,53 @@
       }
       return true;
     }
+    async _reconcileDirectory(handle, currentPath, files, directories) {
+      const filesHere = new Map();
+      const directoriesHere = new Set();
+      const prefix = currentPath ? currentPath + '/' : '';
+      for (const [path, binary] of files) {
+        if (!path.startsWith(prefix)) continue;
+        const remainder = path.slice(prefix.length);
+        if (remainder && !remainder.includes('/')) filesHere.set(remainder, binary);
+      }
+      for (const path of directories) {
+        if (path === currentPath || !path.startsWith(prefix)) continue;
+        const remainder = path.slice(prefix.length);
+        if (remainder && !remainder.includes('/')) directoriesHere.add(remainder);
+      }
+
+      for await (const entry of handle.values()) {
+        const desired = entry.kind === 'directory'
+          ? directoriesHere.has(entry.name)
+          : filesHere.has(entry.name);
+        if (desired) continue;
+        try {
+          await handle.removeEntry(entry.name, { recursive: true });
+        } catch (error) {
+          if (error?.name !== 'NotFoundError') throw error;
+        }
+      }
+
+      for (const name of directoriesHere) {
+        const childPath = prefix + name;
+        const childHandle = await handle.getDirectoryHandle(name, { create: true });
+        await this._reconcileDirectory(childHandle, childPath, files, directories);
+      }
+      for (const [name, binary] of filesHere) {
+        await this._persistFile(prefix + name, binary);
+      }
+    }
     async save() {
       if (this.sync) {
         await this.flush();
         return null;
       }
-      for (const path of this.directories) {
-        if (path) this._queuePersist(() => this._persistDirectory(path));
-      }
-      for (const [path, binary] of this.cache) this._queuePersist(() => this._persistFile(path, binary));
+      const files = new Map([...this.cache].map(([path, binary]) => [
+        path,
+        binary instanceof Uint8Array ? new Uint8Array(binary) : new Uint8Array(binary)
+      ]));
+      const directories = new Set(this.directories);
+      this._queuePersist(() => this._reconcileDirectory(this.dirHandle, '', files, directories));
       await this.flush();
       return null;
     }
