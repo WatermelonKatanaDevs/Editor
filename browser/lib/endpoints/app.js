@@ -10867,7 +10867,23 @@
       applyHostMutation(mutation, hostRevision) {
         const revision = Number(hostRevision) || 0;
         if (revision && revision <= this._hostRevision) return false;
-        this._applyMutation(mutation, false);
+        if (mutation?.type === 'move' && Array.isArray(mutation.authoritative)) {
+          this.replacePaths(
+            [mutation.source, mutation.destination],
+            mutation.authoritative,
+            revision
+          );
+          return true;
+        }
+        if (mutation?.type === 'move' && mutation.isDirectory === false && mutation.data != null) {
+          this.replacePaths(
+            [mutation.source, mutation.destination],
+            [{ path: mutation.destination, data: mutation.data }],
+            revision
+          );
+          return true;
+        }
+        this._applyMutation(mutation, false, true);
         this._hostRevision = Math.max(this._hostRevision, revision);
         return true;
       }
@@ -10887,21 +10903,54 @@
           const path = this._normalize(entry.path);
           if (!path) continue;
           if (entry.directory === true || entry.kind === 'directory') {
+            this._removeFileAncestors(path);
+            this._files.delete(path);
             this._addParentDirectories(path);
             this._directories.add(path);
           } else {
+            this._removeFileAncestors(path);
+            this._removeDirectorySubtree(path);
             this._applyMutation({ type: 'write', path, data: entry.data }, false);
           }
         }
         this._hostRevision = Math.max(this._hostRevision, Number(hostRevision) || 0);
         return true;
       }
-      _applyMutation(mutation, publish = false) {
+      _removeFileAncestors(path) {
+        let parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+        while (parent) {
+          this._files.delete(parent);
+          parent = parent.includes('/') ? parent.slice(0, parent.lastIndexOf('/')) : '';
+        }
+      }
+      _removeDirectorySubtree(path) {
+        if (!path) return false;
+        let removed = false;
+        const prefix = path + '/';
+        for (const filePath of [...this._files.keys()]) {
+          if (filePath === path || filePath.startsWith(prefix)) {
+            this._files.delete(filePath);
+            removed = true;
+          }
+        }
+        for (const directory of [...this._directories]) {
+          if (directory === path || directory.startsWith(prefix)) {
+            this._directories.delete(directory);
+            removed = true;
+          }
+        }
+        return removed;
+      }
+      _applyMutation(mutation, publish = false, authoritative = false) {
         if (!mutation || typeof mutation !== 'object') throw new TypeError('Filesystem mutation must be an object.');
         const path = this._normalize(mutation.path);
         switch (mutation.type) {
           case 'write': {
             if (!path) throw Object.assign(new Error('EINVAL: invalid file path'), { code: 'EINVAL' });
+            if (authoritative) {
+              this._removeFileAncestors(path);
+              this._removeDirectorySubtree(path);
+            }
             let parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
             while (parent) {
               if (this._files.has(parent)) throw Object.assign(new Error('ENOTDIR: parent path is a file'), { code: 'ENOTDIR' });
@@ -10916,6 +10965,10 @@
           }
           case 'mkdir': {
             if (!path) return false;
+            if (authoritative) {
+              this._removeFileAncestors(path);
+              this._files.delete(path);
+            }
             if (this._files.has(path)) throw Object.assign(new Error('EEXIST: path already exists'), { code: 'EEXIST' });
             if (this._directories.has(path)) return false;
             let parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
@@ -10929,19 +10982,27 @@
             return true;
           }
           case 'delete': {
+            if (authoritative) {
+              this._removeFileAncestors(path);
+              this._addParentDirectories(path);
+              const removedFile = this._files.delete(path);
+              const removedDirectory = this._removeDirectorySubtree(path);
+              return removedFile || removedDirectory;
+            }
             if (!this._files.delete(path)) return false;
             if (publish) this._publishMutation({ type: 'delete', path });
             return true;
           }
           case 'rmdir': {
+            if (authoritative) {
+              if (!path) return false;
+              this._removeFileAncestors(path);
+              this._addParentDirectories(path);
+              this._files.delete(path);
+              return this._removeDirectorySubtree(path);
+            }
             if (!path || !this._directories.has(path)) return false;
-            const prefix = path + '/';
-            for (const filePath of [...this._files.keys()]) {
-              if (filePath === path || filePath.startsWith(prefix)) this._files.delete(filePath);
-            }
-            for (const directory of [...this._directories]) {
-              if (directory === path || directory.startsWith(prefix)) this._directories.delete(directory);
-            }
+            this._removeDirectorySubtree(path);
             if (publish) this._publishMutation({ type: 'rmdir', path });
             return true;
           }
@@ -11449,6 +11510,14 @@
         if (!isLocalWorkerChange && this.worker && !this._destroyed) {
           const mutation = { ...change };
           delete mutation.origin;
+          if (mutation.type === 'move' && mutation.isDirectory === true) {
+            try {
+              mutation.authoritative = this._snapshotFilesystemPaths([mutation.source, mutation.destination]);
+            } catch (error) {
+              try { this.dispatchEvent('error', error, '[filesystem move synchronization]'); }
+              catch (listenerError) { queueMicrotask(() => { throw listenerError; }); }
+            }
+          }
           const transfer = [];
           if (mutation.data != null) {
             const bytes = mutation.data instanceof Uint8Array
@@ -11457,6 +11526,9 @@
             const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
             mutation.data = data;
             transfer.push(data);
+          }
+          for (const entry of mutation.authoritative || []) {
+            if (entry?.data instanceof ArrayBuffer) transfer.push(entry.data);
           }
           try {
             this.worker.postMessage({ type: 'filesystemChange', mutation, revision }, transfer);
