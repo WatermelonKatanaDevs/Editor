@@ -7968,7 +7968,7 @@
         createHook() { throw unsupportedBuiltin('async_hooks'); },
         executionAsyncId() { return currentAsyncResource?.asyncId() || 0; },
         triggerAsyncId() { return currentAsyncResource?.triggerAsyncId() || 0; },
-        executionAsyncResource() { return currentAsyncResource || globalThis; }
+        executionAsyncResource() { return currentAsyncResource || globalThis; },
         AsyncResource
           runInAsyncScope(callback, thisArg, ...args) {
             if (typeof callback !== 'function') throw new TypeError('callback must be a function');
@@ -8440,7 +8440,7 @@
         createHook() { throw unsupportedModuleError('async_hooks', 'createHook'); },
         executionAsyncId() { return currentAsyncResource?.asyncId() || 0; },
         triggerAsyncId() { return currentAsyncResource?.triggerAsyncId() || 0; },
-        executionAsyncResource() { return currentAsyncResource || globalThis; }
+        executionAsyncResource() { return currentAsyncResource || globalThis; },
         AsyncLocalStorage: class AsyncLocalStorage {
           constructor() { throw unsupportedModuleError('async_hooks', 'AsyncLocalStorage'); }
         },
