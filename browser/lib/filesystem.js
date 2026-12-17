@@ -265,6 +265,7 @@
       if (!sourceIsDir && !this.existsSync(source)) return false;
 
       this.remoteChangeDepth++;
+      this.provider.beginBatch?.();
       try {
         if (sourceIsDir) {
           const files = this.listFilesSync().filter(path => path.startsWith(source + '/'));
@@ -299,6 +300,7 @@
         }
       } finally {
         this.remoteChangeDepth--;
+        this.provider.endBatch?.();
       }
       this._notifyChange({ type: 'move', source, destination });
       return true;
@@ -309,6 +311,8 @@
       if (!path) return false;
       let changed = false;
       const prefix = path + '/';
+      this.provider.beginBatch?.();
+      try {
       for (const file of [...this.provider.cache.keys()]) {
         if (file === path || file.startsWith(prefix)) {
           this.provider.delete(file);
@@ -330,6 +334,9 @@
       this.children.get(parent)?.delete(name);
       this.provider.directories = this.directories;
       this.provider.removeDirectory?.(path);
+      } finally {
+        this.provider.endBatch?.();
+      }
       if (changed) this._notifyChange({ type: 'rmdir', path });
       return changed;
     }
@@ -618,6 +625,9 @@
       this.zip = null;
       this.writeQueue = Promise.resolve();
       this.writeErrors = [];
+      this.batchDepth = 0;
+      this.batchDirty = false;
+      this.persistScheduled = false;
     }
     async init() {
       const file = await this.fileHandle.getFile();
@@ -625,9 +635,29 @@
       await loadZipContents(this.zip, this.cache, this.directories);
     }
     _queuePersist() {
-      const task = this.writeQueue.catch(() => {}).then(() => this._writeArchive());
+      if (this.batchDepth) {
+        this.batchDirty = true;
+        return this.writeQueue;
+      }
+      if (this.persistScheduled) return this.writeQueue;
+      this.persistScheduled = true;
+      const task = this.writeQueue.catch(() => {}).then(() => {
+        this.persistScheduled = false;
+        return this._writeArchive();
+      });
       this.writeQueue = task.catch(error => { this.writeErrors.push(error); });
       return this.writeQueue;
+    }
+    beginBatch() {
+      this.batchDepth++;
+    }
+    endBatch() {
+      if (this.batchDepth <= 0) throw new Error('Filesystem persistence batch is not active.');
+      this.batchDepth--;
+      if (!this.batchDepth && this.batchDirty) {
+        this.batchDirty = false;
+        this._queuePersist();
+      }
     }
     write(path, binary, original) {
       this.cache.set(path, binary);
