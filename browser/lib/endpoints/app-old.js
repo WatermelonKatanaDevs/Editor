@@ -768,6 +768,7 @@
           options = options || {};
           // Initialize the two stream states without calling Stream/EventEmitter twice.
           Readable.call(this, options);
+          this._writableOptions = options;
           this.writable = options.writable !== false;
           this.writableEnded = false;
           this.writableFinished = false;
@@ -3381,6 +3382,7 @@
       processObject.pid ||= 1;
       processObject.title ||= 'node';
       processObject.arch ||= 'x64';
+      processObject.version ||= 'v22.0.0';
       processObject.versions ||= { node: '22.0.0', v8: 'browser', modules: '0' };
       processObject.release ||= { name: 'node' };
       processObject.browser = true;
@@ -4263,6 +4265,259 @@
           return hex.slice(0,8) + '-' + hex.slice(8,12) + '-' + hex.slice(12,16) + '-' + hex.slice(16,20) + '-' + hex.slice(20);
         };
       }
+    })();
+
+
+    // Path edge cases, complete file-handle helpers, watch APIs and utility aliases.
+    (function finishNodeCompatibility() {
+      const path = polyfills.path;
+      const fs = polyfills.fs;
+      const BufferClass = polyfills.buffer.Buffer;
+      const util = polyfills.util;
+
+      path.basename = function(input, suffix) {
+        let value = path.normalize(String(input || '.')).replace(/\/+$/g, '');
+        if (!value) return '/';
+        const base = value.slice(value.lastIndexOf('/') + 1);
+        return suffix && base.endsWith(suffix) ? base.slice(0, -suffix.length) : base;
+      };
+      path.dirname = function(input) {
+        const value = path.normalize(String(input || '.')).replace(/\/+$/g, '');
+        if (!value || value === '/') return value || '.';
+        const index = value.lastIndexOf('/');
+        if (index < 0) return '.';
+        if (index === 0) return '/';
+        return value.slice(0, index);
+      };
+      path.format = function(value = {}) {
+        const dir = value.dir || value.root || '';
+        const base = value.base || ((value.name || '') + (value.ext || ''));
+        return dir ? dir + (dir === value.root ? '' : path.sep) + base : base;
+      };
+
+      // Descriptor-backed APIs. FileHandle methods remain asynchronous like Node's.
+      const descriptors = fs._descriptors || (fs._descriptors = new Map());
+      fs.openSync = function(filePath, flags = 'r') {
+        const mode = String(flags);
+        const exists = fs.existsSync(filePath);
+        if (mode.includes('x') && exists) {
+          const error = new Error("EEXIST: file already exists, open '" + filePath + "'");
+          error.code = 'EEXIST';
+          throw error;
+        }
+        if (!exists && mode.includes('r') && !mode.includes('+') && !mode.includes('w') && !mode.includes('a')) {
+          const error = new Error("ENOENT: no such file, open '" + filePath + "'");
+          error.code = 'ENOENT';
+          throw error;
+        }
+        if (!exists && (mode.includes('w') || mode.includes('a'))) fs.writeFileSync(filePath, BufferClass.alloc(0));
+        else if (exists && mode.includes('w')) fs.writeFileSync(filePath, BufferClass.alloc(0));
+        const fd = (fs._nextFd = Math.max(99, fs._nextFd || 99) + 1);
+        descriptors.set(fd, { path: filePath, flags: mode, position: 0 });
+        return fd;
+      };
+      fs.closeSync = function(fd) {
+        if (!descriptors.delete(fd)) {
+          const error = new Error('EBADF: bad file descriptor, close');
+          error.code = 'EBADF';
+          throw error;
+        }
+      };
+      fs.fstatSync = function(fd) {
+        const descriptor = descriptors.get(fd);
+        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, fstat'); error.code = 'EBADF'; throw error; }
+        return fs.statSync(descriptor.path);
+      };
+      fs.readSync = function(fd, buffer, offset = 0, length = buffer.length - offset, position = null) {
+        const descriptor = descriptors.get(fd);
+        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, read'); error.code = 'EBADF'; throw error; }
+        if (!descriptor.flags.includes('r') && !descriptor.flags.includes('+')) {
+          const error = new Error('EBADF: file descriptor is not open for reading');
+          error.code = 'EBADF';
+          throw error;
+        }
+        const bytes = BufferClass.from(fs.readFileSync(descriptor.path));
+        const start = position == null ? descriptor.position : Number(position);
+        const count = Math.max(0, Math.min(Number(length), bytes.length - start));
+        buffer.set(bytes.subarray(start, start + count), offset);
+        if (position == null) descriptor.position += count;
+        return count;
+      };
+      fs.writeSync = function(fd, value, offset, length, position) {
+        const descriptor = descriptors.get(fd);
+        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, write'); error.code = 'EBADF'; throw error; }
+        if (!descriptor.flags.includes('w') && !descriptor.flags.includes('a') && !descriptor.flags.includes('+')) {
+          const error = new Error('EBADF: file descriptor is not open for writing');
+          error.code = 'EBADF';
+          throw error;
+        }
+        let bytes, start;
+        if (typeof value === 'string') {
+          bytes = BufferClass.from(value, typeof length === 'string' ? length : (typeof offset === 'string' ? offset : 'utf8'));
+          start = Number.isFinite(offset) ? offset : (position == null ? descriptor.position : Number(position));
+        } else {
+          const input = BufferClass.from(value);
+          const sourceOffset = Number(offset) || 0;
+          bytes = input.subarray(sourceOffset, sourceOffset + (length == null ? input.length - sourceOffset : Number(length)));
+          start = position == null ? descriptor.position : Number(position);
+        }
+        const current = fs.existsSync(descriptor.path) ? BufferClass.from(fs.readFileSync(descriptor.path)) : BufferClass.alloc(0);
+        const output = BufferClass.alloc(Math.max(current.length, start + bytes.length));
+        output.set(current);
+        output.set(bytes, start);
+        fs.writeFileSync(descriptor.path, output);
+        if (position == null) descriptor.position = start + bytes.length;
+        return bytes.length;
+      };
+      fs.fstat = function(fd, callback) {
+        queueMicrotask(() => { try { callback?.(null, fs.fstatSync(fd)); } catch (error) { callback?.(error); } });
+      };
+      fs.open = function(filePath, flags, mode, callback) {
+        if (typeof mode === 'function') { callback = mode; mode = undefined; }
+        if (typeof flags === 'function') { callback = flags; flags = 'r'; }
+        queueMicrotask(() => { try { callback?.(null, fs.openSync(filePath, flags)); } catch (error) { callback?.(error); } });
+      };
+      fs.close = function(fd, callback) {
+        queueMicrotask(() => { try { fs.closeSync(fd); callback?.(null); } catch (error) { callback?.(error); } });
+      };
+      fs.read = function(fd, buffer, offset, length, position, callback) {
+        if (typeof position === 'function') { callback = position; position = null; }
+        queueMicrotask(() => { try { const bytesRead = fs.readSync(fd, buffer, offset, length, position); callback?.(null, bytesRead, buffer); } catch (error) { callback?.(error); } });
+      };
+      fs.write = function(fd, value, ...args) {
+        const callback = args[args.length - 1];
+        const parameters = args.slice(0, -1);
+        queueMicrotask(() => {
+          try {
+            const bytesWritten = fs.writeSync(fd, value, ...parameters);
+            callback?.(null, bytesWritten, value);
+          } catch (error) { callback?.(error); }
+        });
+      };
+
+      class FileHandle {
+        constructor(fd) { this.fd = fd; this.closed = false; }
+        async appendFile(data, options) {
+          const descriptor = descriptors.get(this.fd);
+          if (!descriptor) throw new Error('FileHandle is closed.');
+          fs.appendFileSync(descriptor.path, data, options);
+        }
+        async chmod() { throw new Error('File permissions are not supported by the workspace filesystem.'); }
+        async chown() { throw new Error('File ownership is not supported by the workspace filesystem.'); }
+        async close() { if (!this.closed) { fs.closeSync(this.fd); this.closed = true; } }
+        async datasync() {}
+        async sync() {}
+        async stat() { return fs.fstatSync(this.fd); }
+        async truncate(length = 0) {
+          const descriptor = descriptors.get(this.fd);
+          if (!descriptor) throw new Error('FileHandle is closed.');
+          const data = BufferClass.from(fs.readFileSync(descriptor.path)).subarray(0, length);
+          fs.writeFileSync(descriptor.path, data);
+        }
+        async readFile(options) {
+          const descriptor = descriptors.get(this.fd);
+          if (!descriptor) throw new Error('FileHandle is closed.');
+          return fs.readFileSync(descriptor.path, options);
+        }
+        async writeFile(data, options) {
+          const descriptor = descriptors.get(this.fd);
+          if (!descriptor) throw new Error('FileHandle is closed.');
+          fs.writeFileSync(descriptor.path, data, options);
+        }
+        async read(buffer, offset = 0, length = buffer.length - offset, position = null) {
+          const bytesRead = fs.readSync(this.fd, buffer, offset, length, position);
+          return { bytesRead, buffer };
+        }
+        async write(value, offset, length, position) {
+          const bytesWritten = fs.writeSync(this.fd, value, offset, length, position);
+          return { bytesWritten, buffer: value };
+        }
+        createReadStream(options = {}) {
+          const descriptor = descriptors.get(this.fd);
+          if (!descriptor) throw new Error('FileHandle is closed.');
+          return fs.createReadStream(descriptor.path, { ...options, fd: this.fd, autoClose: false });
+        }
+        createWriteStream(options = {}) {
+          const descriptor = descriptors.get(this.fd);
+          if (!descriptor) throw new Error('FileHandle is closed.');
+          return fs.createWriteStream(descriptor.path, { ...options, fd: this.fd, autoClose: false });
+        }
+        [Symbol.asyncDispose]() { return this.close(); }
+      }
+      fs.promises.open = async (filePath, flags, mode) => new FileHandle(fs.openSync(filePath, flags));
+
+      // A polling watch implementation is appropriate for the virtual workspace.
+      fs._watchers ||= new Set();
+      fs.watch = function(targetPath, options, listener) {
+        if (typeof options === 'function') { listener = options; options = {}; }
+        options ||= {};
+        const watcher = new polyfills.events();
+        const snapshot = () => {
+          const underlying = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+          if (!underlying) return new Map();
+          const prefix = resolvePhysicalPath(targetPath);
+          const directory = underlying.isDirectorySync?.(prefix);
+          const files = directory
+            ? underlying.listFilesSync().filter(file => file.startsWith(prefix.replace(/\/+$/g, '') + '/'))
+            : [prefix].filter(file => underlying.existsSync(file));
+          return new Map(files.map(file => [file, underlying.getModifiedTime?.(file) || 0]));
+        };
+        let previous = snapshot();
+        let currentRevision = (globalThis.fileSystem || globalThis.nodeEmulator?.filesystem)?.revision || 0;
+        const timer = globalThis.setInterval(() => {
+          const underlying = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+          if (!underlying || (underlying.revision || 0) === currentRevision) return;
+          currentRevision = underlying.revision || 0;
+          const next = snapshot();
+          const prefixLength = resolvePhysicalPath(targetPath).replace(/\/+$/g, '').length + 1;
+          for (const [file, modifiedAt] of next) {
+            const type = !previous.has(file) ? 'rename' : (previous.get(file) !== modifiedAt ? 'change' : null);
+            if (type) watcher.emit('change', type, file.slice(prefixLength));
+          }
+          for (const file of previous.keys()) if (!next.has(file)) watcher.emit('change', 'rename', file.slice(prefixLength));
+          previous = next;
+        }, Math.max(50, Number(options.interval) || 100));
+        watcher.close = function() { globalThis.clearInterval(timer); fs._watchers.delete(watcher); watcher.emit('close'); };
+        watcher.ref = function() { return this; };
+        watcher.unref = function() { return this; };
+        if (typeof listener === 'function') watcher.on('change', listener);
+        watcher.path = targetPath;
+        watcher.listener = listener;
+        fs._watchers.add(watcher);
+        return watcher;
+      };
+      fs.unwatchFile = function(filePath, listener) {
+        for (const watcher of [...fs._watchers]) {
+          if (watcher.path === filePath && (!listener || watcher.listener === listener)) watcher.close();
+        }
+      };
+      fs.watchFile = function(filePath, options, listener) {
+        if (typeof options === 'function') { listener = options; options = {}; }
+        let previous = fs.existsSync(filePath) ? fs.statSync(filePath) : null;
+        const watcher = fs.watch(filePath, options, () => {
+          const current = fs.existsSync(filePath) ? fs.statSync(filePath) : null;
+          listener?.(current, previous);
+          previous = current;
+        });
+        watcher.path = filePath;
+        watcher.listener = listener;
+        return watcher;
+      };
+
+      // Keep promisify's custom callback symbol functional.
+      util.promisify.custom ||= Symbol.for('nodejs.util.promisify.custom');
+      util.promisify = function(fn) {
+        if (typeof fn !== 'function') throw new TypeError('The "original" argument must be a function.');
+        if (fn[util.promisify.custom]) return fn[util.promisify.custom];
+        return function(...args) {
+          return new Promise((resolve, reject) => {
+            fn.call(this, ...args, (error, ...values) => {
+              if (error) reject(error);
+              else resolve(values.length > 1 ? values : values[0]);
+            });
+          });
+        };
+      };
     })();
 
     function getBuiltinPolyfill(specifier) {
