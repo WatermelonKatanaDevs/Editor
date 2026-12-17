@@ -568,9 +568,12 @@
             ended: false,
             destroyed: false,
             flowing: null,
-            objectMode: !!options.objectMode,
+            objectMode: !!(options.objectMode || options.readableObjectMode),
             encoding: null
           };
+          if (typeof options.read === 'function') this._read = options.read;
+          if (typeof options.destroy === 'function') this._destroy = options.destroy;
+          if (options.encoding) this.setEncoding(options.encoding);
         }
         Object.setPrototypeOf(Readable.prototype, Stream.prototype);
 
@@ -713,8 +716,14 @@
             buffered: [],
             bufferedIndex: 0,
             pendingcb: 0,
-            sync: false
+            sync: false,
+            objectMode: !!(options.objectMode || options.writableObjectMode),
+            decodeStrings: options.decodeStrings !== false,
+            defaultEncoding: options.defaultEncoding || 'utf8'
           };
+          if (typeof options.write === 'function') this._write = options.write;
+          if (typeof options.final === 'function') this._final = options.final;
+          if (typeof options.destroy === 'function') this._destroy = options.destroy;
         }
         Object.setPrototypeOf(Writable.prototype, Stream.prototype);
 
@@ -807,8 +816,15 @@
             errorEmitted: false, ended: false, finished: false, destroyed: false,
             writing: false, corked: 0, length: 0, needDrain: false,
             decodeStrings: true, defaultEncoding: 'utf8', buffered: [],
-            bufferedIndex: 0, pendingcb: 0, sync: false
+            bufferedIndex: 0, pendingcb: 0, sync: false,
+            objectMode: !!(options.objectMode || options.writableObjectMode),
+            decodeStrings: options.decodeStrings !== false,
+            defaultEncoding: options.defaultEncoding || 'utf8'
           };
+          if (typeof options.write === 'function') this._write = options.write;
+          if (typeof options.final === 'function') this._final = options.final;
+          if (typeof options.destroy === 'function') this._destroy = options.destroy;
+          this.allowHalfOpen = options.allowHalfOpen !== false;
           this.destroyed = false;
           this.readable = options.readable !== false;
         }
@@ -839,6 +855,8 @@
 
         function Transform(options) {
           Duplex.call(this, options);
+          if (typeof options?.transform === 'function') this._transform = options.transform;
+          if (typeof options?.flush === 'function') this._flush = options.flush;
         }
         Object.setPrototypeOf(Transform.prototype, Duplex.prototype);
         Transform.prototype._transform = function(chunk, encoding, cb) { cb(null, chunk); };
@@ -3245,6 +3263,18 @@
       const Duplex = stream.Duplex;
       const Transform = stream.Transform;
 
+
+      // Honor the standard constructor callbacks passed in Node stream options.
+      Readable.prototype._read = Readable.prototype._read || function() {};
+      Readable.prototype._destroy = Readable.prototype._destroy || function(error, callback) { callback(error); };
+      Writable.prototype._destroy = Writable.prototype._destroy || function(error, callback) { callback(error); };
+      Writable.prototype.setDefaultEncoding = function(encoding) {
+        if (!polyfills.buffer.Buffer.isEncoding(encoding)) throw new TypeError('Unknown encoding: ' + encoding);
+        getWritableState(this).defaultEncoding = encoding;
+        return this;
+      };
+      Duplex.prototype.setDefaultEncoding = Writable.prototype.setDefaultEncoding;
+
       function getReadableState(target) {
         const state = target._readableState || (target._readableState = {});
         if (!Array.isArray(state.buffer)) state.buffer = [];
@@ -3332,7 +3362,8 @@
       };
       Readable.prototype.read = function(size) {
         const state = getReadableState(this);
-        if (!state.buffer.length) { maybeRead(this); emitEndIfReady(this); return null; }
+        if (!state.buffer.length) maybeRead(this);
+        if (!state.buffer.length) { emitEndIfReady(this); return null; }
         const requested = state.objectMode ? 1 : (size == null ? state.length : Math.max(0, Number(size) || 0));
         if (!requested) return null;
         const chunks = [];
@@ -3395,11 +3426,18 @@
         state.destroyed = true;
         state.buffer.length = 0;
         state.length = 0;
-        if (error && !state.errorEmitted) {
-          state.errorEmitted = true;
-          this.emit('error', error);
-        }
-        queueMicrotask(() => { this.emit('close'); if (callback) callback(error); });
+        const complete = destroyError => {
+          const finalError = destroyError || error;
+          if (finalError && !state.errorEmitted) {
+            state.errorEmitted = true;
+            this.emit('error', finalError);
+          }
+          queueMicrotask(() => { this.emit('close'); if (callback) callback(finalError); });
+        };
+        try {
+          if (typeof this._destroy === 'function') this._destroy(error, complete);
+          else complete(error);
+        } catch (destroyError) { complete(destroyError); }
         return this;
       };
       Readable.prototype.unpipe = function(destination) {
@@ -3570,8 +3608,15 @@
         state.destroyed = true;
         state.buffered.length = 0;
         state.length = 0;
-        if (error && !state.errorEmitted) { state.errorEmitted = true; this.emit('error', error); }
-        queueMicrotask(() => { this.emit('close'); if (callback) callback(error); });
+        const complete = destroyError => {
+          const finalError = destroyError || error;
+          if (finalError && !state.errorEmitted) { state.errorEmitted = true; this.emit('error', finalError); }
+          queueMicrotask(() => { this.emit('close'); if (callback) callback(finalError); });
+        };
+        try {
+          if (typeof this._destroy === 'function') this._destroy(error, complete);
+          else complete(error);
+        } catch (destroyError) { complete(destroyError); }
         return this;
       };
       Writable.prototype.cork = function() { getWritableState(this).corked++; return this; };
