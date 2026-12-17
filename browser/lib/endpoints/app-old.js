@@ -4616,7 +4616,7 @@
           return new Promise((resolve, reject) => {
             fn.call(this, ...args, (error, ...values) => {
               if (error) reject(error);
-              else resolve(values.length > 1 ? values : values[0]);
+              else resolve(values[0]);
             });
           });
         };
@@ -5362,6 +5362,142 @@
           error.code = 'ERR_DGRAM_UNAVAILABLE';
           throw error;
         }
+      };
+    })();
+
+
+    // Node Buffer view semantics, async iteration and stream consumer helpers.
+    (function refineNodeBufferAndStreams() {
+      const BufferClass = polyfills.buffer.Buffer;
+      const stream = polyfills.stream;
+      const Readable = stream.Readable;
+      const Writable = stream.Writable;
+      const originalSubarray = Uint8Array.prototype.subarray;
+
+      BufferClass.prototype.subarray = function(start, end) {
+        return BufferClass(originalSubarray.call(this, start, end));
+      };
+      BufferClass.prototype.slice = BufferClass.prototype.subarray;
+      BufferClass.prototype.inspect ||= function() {
+        return '<Buffer ' + this.toString('hex').replace(/(..)/g, '$1 ').trim() + '>';
+      };
+
+      // Node's hex decoder stops at the first invalid/incomplete byte pair.
+      const originalBufferFrom = BufferClass.from;
+      const normalizeEncoding = encoding => String(encoding || 'utf8').toLowerCase().replace(/[-_]/g, '');
+      BufferClass.from = function(value, encodingOrOffset, length) {
+        if (typeof value === 'string' && normalizeEncoding(encodingOrOffset) === 'hex') {
+          let count = 0;
+          while (count + 1 < value.length && /^[0-9a-fA-F]{2}$/.test(value.slice(count, count + 2))) count += 2;
+          const bytes = new Uint8Array(count / 2);
+          for (let index = 0; index < bytes.length; index++) bytes[index] = parseInt(value.slice(index * 2, index * 2 + 2), 16);
+          return originalBufferFrom(bytes);
+        }
+        return originalBufferFrom(value, encodingOrOffset, length);
+      };
+
+      Readable.prototype[Symbol.asyncIterator] = function() {
+        const source = this;
+        const queued = [];
+        const waiters = [];
+        let ended = false;
+        let failure = null;
+        const cleanup = () => {
+          source.removeListener('data', onData);
+          source.removeListener('end', onEnd);
+          source.removeListener('error', onError);
+        };
+        const onData = chunk => {
+          if (waiters.length) waiters.shift().resolve({ value: chunk, done: false });
+          else queued.push(chunk);
+          source.pause();
+        };
+        const onEnd = () => {
+          ended = true;
+          while (waiters.length) waiters.shift().resolve({ value: undefined, done: true });
+          cleanup();
+        };
+        const onError = error => {
+          failure = error;
+          ended = true;
+          while (waiters.length) waiters.shift().reject(error);
+          cleanup();
+        };
+        source.on('data', onData);
+        source.once('end', onEnd);
+        source.once('error', onError);
+        return {
+          next() {
+            if (queued.length) {
+              const value = queued.shift();
+              source.resume();
+              return Promise.resolve({ value, done: false });
+            }
+            if (failure) return Promise.reject(failure);
+            if (ended) return Promise.resolve({ value: undefined, done: true });
+            return new Promise((resolve, reject) => {
+              waiters.push({ resolve, reject });
+              source.resume();
+            });
+          },
+          return() {
+            cleanup();
+            source.pause();
+            return Promise.resolve({ value: undefined, done: true });
+          },
+          [Symbol.asyncIterator]() { return this; }
+        };
+      };
+      Readable.prototype[Symbol.asyncDispose] ||= async function() {
+        if (!this.destroyed) this.destroy();
+      };
+      Writable.prototype[Symbol.asyncDispose] ||= async function() {
+        if (this.destroyed || this.writableFinished) return;
+        await new Promise((resolve, reject) => {
+          this.once('finish', resolve);
+          this.once('error', reject);
+          this.end();
+        });
+      };
+
+      stream.addAbortSignal ||= function(signal, target) {
+        if (!signal || !target || typeof target.destroy !== 'function') throw new TypeError('addAbortSignal expects an AbortSignal and a stream.');
+        const abort = () => target.destroy(signal.reason || new DOMException('The operation was aborted.', 'AbortError'));
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+        target.once('close', () => signal.removeEventListener('abort', abort));
+        return target;
+      };
+      stream.isDestroyed ||= target => !!target?.destroyed;
+      stream.isDisturbed ||= target => !!target?.readableDidRead;
+      stream.isErrored ||= target => !!target?._readableState?.errorEmitted || !!target?._writableState?.errorEmitted;
+      stream.isReadable ||= target => !!target?.readable && !target?.destroyed && !target?.readableEnded;
+      stream.isWritable ||= target => !!target?.writable && !target?.destroyed && !target?.writableEnded;
+      stream.isFinished ||= target => !!target?.readableEnded || !!target?.writableFinished;
+
+      const consume = async readable => {
+        const chunks = [];
+        for await (const chunk of readable) chunks.push(BufferClass.from(chunk));
+        return BufferClass.concat(chunks);
+      };
+      polyfills['stream/consumers'] = {
+        buffer: consume,
+        arrayBuffer: async readable => {
+          const bytes = await consume(readable);
+          return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        },
+        text: async readable => (await consume(readable)).toString('utf8'),
+        json: async readable => JSON.parse((await consume(readable)).toString('utf8')),
+        blob: async readable => new Blob([await consume(readable)])
+      };
+      polyfills['stream/web'] ||= {
+        ReadableStream: globalThis.ReadableStream,
+        WritableStream: globalThis.WritableStream,
+        TransformStream: globalThis.TransformStream,
+        ByteLengthQueuingStrategy: globalThis.ByteLengthQueuingStrategy,
+        CountQueuingStrategy: globalThis.CountQueuingStrategy,
+        ReadableStreamDefaultReader: globalThis.ReadableStreamDefaultReader,
+        WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
       };
     })();
 
