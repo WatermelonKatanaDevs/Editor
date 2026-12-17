@@ -5845,6 +5845,113 @@
       childProcess.constants = { SIGTERM: 15, SIGKILL: 9, SIGINT: 2 };
 
 
+
+      // The browser cannot launch operating-system processes. Keep Node's method
+      // surface, but reject operations rather than fabricating successful processes.
+      const finalChildProcess = polyfills.child_process;
+      const ChildEventEmitter = polyfills.events;
+      const ChildReadable = polyfills.stream.Readable;
+      function createUnavailableChild(method, callback) {
+        const error = new Error(method + ' cannot launch operating-system processes from the browser runtime.');
+        error.code = 'ERR_CHILD_PROCESS_UNAVAILABLE';
+        const child = new ChildEventEmitter();
+        child.pid = undefined;
+        child.killed = false;
+        child.exitCode = null;
+        child.signalCode = null;
+        child.stdin = null;
+        child.stdout = new ChildReadable();
+        child.stderr = new ChildReadable();
+        child.kill = () => false;
+        child.ref = () => child;
+        child.unref = () => child;
+        queueMicrotask(() => {
+          child.stdout.push(null);
+          child.stderr.push(null);
+          if (callback) callback(error, '', error.message);
+          if (child.listenerCount('error')) child.emit('error', error);
+          else {
+            try { child.emit('error', error); }
+            catch (unhandledError) { globalThis.setTimeout(() => { throw unhandledError; }, 0); }
+          }
+          child.emit('close', -1, null);
+        });
+        return child;
+      }
+      finalChildProcess.exec = function(command, options, callback) {
+        if (typeof options === 'function') callback = options;
+        return createUnavailableChild('child_process.exec()', callback);
+      };
+      finalChildProcess.execFile = function(file, args, options, callback) {
+        if (!Array.isArray(args)) callback = options || callback;
+        else if (typeof options === 'function') callback = options;
+        return createUnavailableChild('child_process.execFile()', callback);
+      };
+      finalChildProcess.spawn = function() {
+        return createUnavailableChild('child_process.spawn()');
+      };
+      finalChildProcess.fork = function() {
+        const error = new Error('child_process.fork() is unavailable in the browser runtime.');
+        error.code = 'ERR_CHILD_PROCESS_UNAVAILABLE';
+        throw error;
+      };
+      finalChildProcess.execSync = finalChildProcess.spawnSync = function() {
+        const error = new Error('Synchronous child processes are unavailable in the browser runtime.');
+        error.code = 'ERR_CHILD_PROCESS_UNAVAILABLE';
+        throw error;
+      };
+      finalChildProcess.execFileSync = finalChildProcess.execSync;
+
+      // Built-ins which cannot be meaningfully emulated are still resolvable and
+      // fail with an intentional capability error instead of MODULE_NOT_FOUND.
+      function unsupportedBuiltin(name) {
+        const error = new Error("The Node.js '" + name + "' module is not available in the browser runtime.");
+        error.code = 'ERR_UNSUPPORTED_BUILTIN';
+        error.module = name;
+        return error;
+      }
+      polyfills.async_hooks = {
+        createHook() { throw unsupportedBuiltin('async_hooks'); },
+        executionAsyncId() { return 0; },
+        triggerAsyncId() { return 0; },
+        executionAsyncResource() { return globalThis; },
+        AsyncResource: class AsyncResource {
+          constructor() { throw unsupportedBuiltin('async_hooks.AsyncResource'); }
+        },
+        AsyncLocalStorage: class AsyncLocalStorage {
+          constructor() { throw unsupportedBuiltin('async_hooks.AsyncLocalStorage'); }
+        }
+      };
+      polyfills.inspector = {
+        url: () => undefined,
+        open() { throw unsupportedBuiltin('inspector.open'); },
+        close() {},
+        waitForDebugger() { throw unsupportedBuiltin('inspector.waitForDebugger'); },
+        Session: class Session {
+          connect() { throw unsupportedBuiltin('inspector.Session'); }
+          disconnect() {}
+          post(method, params, callback) {
+            const error = unsupportedBuiltin('inspector.Session.post');
+            if (callback) queueMicrotask(() => callback(error));
+            else throw error;
+          }
+        }
+      };
+      polyfills.cluster = {
+        isMaster: true,
+        isPrimary: true,
+        isWorker: false,
+        worker: undefined,
+        workers: Object.create(null),
+        setupPrimary() { throw unsupportedBuiltin('cluster.setupPrimary'); },
+        setupMaster() { throw unsupportedBuiltin('cluster.setupMaster'); },
+        fork() { throw unsupportedBuiltin('cluster.fork'); },
+        disconnect(callback) { callback?.(); }
+      };
+      polyfills.repl = {
+        start() { throw unsupportedBuiltin('repl.start'); }
+      };
+
       // Worker threads do not exist here. Expose safe main-thread metadata and reject creation.
       polyfills.worker_threads = {
         isMainThread: true,
