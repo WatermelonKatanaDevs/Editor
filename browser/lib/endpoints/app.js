@@ -8228,6 +8228,8 @@
             resolvedTail = cwd.replace(/\\+$/, '') + '\\' + resolvedTail.replace(/^\\+/, '');
           }
           absolute = true;
+        } else if (!resolvedDevice) {
+          resolvedDevice = parseRoot(cwd).device;
         }
         const combined = resolvedDevice + (resolvedTail.startsWith('\\') ? '' : '\\') + resolvedTail;
         return normalize(combined).replace(/\\+$/, '') || (resolvedDevice ? resolvedDevice + '\\' : '\\');
