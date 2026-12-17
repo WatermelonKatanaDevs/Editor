@@ -8083,8 +8083,8 @@
         return result;
       }
       function resolve(...parts) {
-        let resolved = '';
         let resolvedDevice = '';
+        let resolvedTail = '';
         let absolute = false;
         const cwd = normalizeSeparators(globalThis.process?.cwd?.() || 'C:\\');
         const inputs = parts.length ? parts : ['.'];
@@ -8098,13 +8098,27 @@
             if (resolvedDevice && root.device.toLowerCase() !== resolvedDevice.toLowerCase()) continue;
             if (!resolvedDevice) resolvedDevice = root.device;
           }
-          if (!resolved) resolved = value;
-          else resolved = value.replace(/\\+$/, '') + '\\' + resolved.replace(/^\\+/, '');
+          const tail = root.device ? value.slice(root.device.length) : value;
+          if (!resolvedTail) resolvedTail = tail;
+          else resolvedTail = tail.replace(/\\+$/, '') + '\\' + resolvedTail.replace(/^\\+/, '');
           absolute = root.absolute;
         }
-        if (resolvedDevice && !/^[A-Za-z]:/.test(resolved)) resolved = resolvedDevice + '\\' + resolved;
-        if (!absolute) resolved = (resolvedDevice || 'C:') + '\\' + resolved;
-        return normalize(resolved).replace(/\\+$/, '') || '\\';
+        if (!absolute) {
+          if (resolvedDevice) {
+            const cwdRoot = parseRoot(cwd);
+            if (cwdRoot.device && cwdRoot.device.toLowerCase() === resolvedDevice.toLowerCase()) {
+              const cwdTail = cwd.slice(cwdRoot.device.length);
+              resolvedTail = cwdTail.replace(/\\+$/, '') + '\\' + resolvedTail.replace(/^\\+/, '');
+            } else {
+              resolvedTail = '\\' + resolvedTail.replace(/^\\+/, '');
+            }
+          } else {
+            resolvedTail = cwd.replace(/\\+$/, '') + '\\' + resolvedTail.replace(/^\\+/, '');
+          }
+          absolute = true;
+        }
+        const combined = resolvedDevice + (resolvedTail.startsWith('\\') ? '' : '\\') + resolvedTail;
+        return normalize(combined).replace(/\\+$/, '') || (resolvedDevice ? resolvedDevice + '\\' : '\\');
       }
       function basename(value, suffix) {
         const input = normalizeSeparators(value).replace(/\\+$/, '');
@@ -8119,9 +8133,10 @@
         const root = parseRoot(input);
         if (!input || input === root.root) return root.root || '.';
         const index = input.lastIndexOf('\\');
-        if (index < 0) return '.';
+        if (index < 0) return root.device ? root.device : '.';
         if (index === 0) return '\\';
-        if (root.device && index < root.device.length) return root.device;
+        if (root.device && root.absolute && index <= root.device.length) return root.root;
+        if (root.device && !root.absolute && index < root.device.length) return root.device;
         return input.slice(0, index) || root.root || '.';
       }
       function extname(value) {
@@ -8160,7 +8175,7 @@
         const ext = extname(base);
         return {
           root,
-          dir: dir === root ? '' : dir,
+          dir,
           base,
           ext,
           name: ext ? base.slice(0, -ext.length) : base
