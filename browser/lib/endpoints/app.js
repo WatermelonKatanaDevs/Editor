@@ -6828,6 +6828,207 @@
       timers._unrefTimeout = timers.active;
     })();
 
+
+    // Web Streams adapters for the Node stream classes.
+    (function completeWebStreamAdapters() {
+      const stream = polyfills.stream;
+      const Readable = stream.Readable;
+      const Writable = stream.Writable;
+      const Duplex = stream.Duplex;
+
+      Readable.fromWeb = function(webReadable, options = {}) {
+        if (!webReadable || typeof webReadable.getReader !== 'function') {
+          throw new TypeError('Readable.fromWeb() expects a WHATWG ReadableStream.');
+        }
+        const reader = webReadable.getReader();
+        const readable = new Readable(options);
+        let reading = false;
+        let ended = false;
+        let released = false;
+        let destroying = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          reader.releaseLock();
+        };
+        readable._read = async function() {
+          if (reading || ended || destroying || readable.destroyed) return;
+          reading = true;
+          try {
+            const result = await reader.read();
+            if (destroying || readable.destroyed) return;
+            if (result.done) {
+              ended = true;
+              release();
+              readable.push(null);
+            } else {
+              readable.push(result.value);
+            }
+          } catch (error) {
+            if (!destroying && !readable.destroyed) readable.destroy(error);
+          } finally {
+            reading = false;
+          }
+        };
+        const originalDestroy = readable.destroy;
+        readable.destroy = function(error, callback) {
+          if (destroying || readable.destroyed) {
+            if (callback) callback(error);
+            return this;
+          }
+          if (ended || released) return originalDestroy.call(this, error, callback);
+          destroying = true;
+          this.destroyed = true;
+          this.readable = false;
+          if (this._readableState) {
+            this._readableState.destroyed = true;
+            this._readableState.buffer = [];
+            this._readableState.length = 0;
+          }
+          let destroyError = error || null;
+          let cancelResult;
+          try { cancelResult = reader.cancel(error); }
+          catch (cancelError) { destroyError ||= cancelError; }
+          Promise.resolve(cancelResult).catch(cancelError => {
+            destroyError ||= cancelError;
+          }).then(() => {
+            try { release(); }
+            catch (releaseError) { destroyError ||= releaseError; }
+          }).then(() => {
+            if (destroyError) {
+              if (this._readableState) this._readableState.errorEmitted = true;
+              this.emit('error', destroyError);
+            }
+            this.emit('close');
+            callback?.(destroyError || undefined);
+          });
+          return this;
+        };
+        if (options.signal) {
+          const abort = () => readable.destroy(options.signal.reason || new DOMException('Aborted', 'AbortError'));
+          if (options.signal.aborted) abort();
+          else options.signal.addEventListener('abort', abort, { once: true });
+          readable.once('close', () => options.signal.removeEventListener('abort', abort));
+        }
+        readable._read();
+        return readable;
+      };
+
+      Writable.fromWeb = function(webWritable, options = {}) {
+        if (!webWritable || typeof webWritable.getWriter !== 'function') {
+          throw new TypeError('Writable.fromWeb() expects a WHATWG WritableStream.');
+        }
+        const writer = webWritable.getWriter();
+        const writable = new Writable(options);
+        let closed = false;
+        const releaseWriter = () => {
+          if (closed) return;
+          closed = true;
+          writer.releaseLock();
+        };
+        writable._write = function(chunk, encoding, callback) {
+          Promise.resolve().then(() => writer.write(chunk)).then(
+            () => callback(),
+            error => callback(error)
+          );
+        };
+        writable._final = function(callback) {
+          Promise.resolve().then(() => writer.close()).then(
+            () => { releaseWriter(); callback(); },
+            error => { try { releaseWriter(); } catch (_) {} callback(error); }
+          );
+        };
+        const originalDestroy = writable.destroy;
+        writable.destroy = function(error, callback) {
+          if (closed) return originalDestroy.call(this, error, callback);
+          closed = true;
+          Promise.resolve().then(() => writer.abort(error)).catch(abortError => {
+            if (!error) error = abortError;
+          }).then(() => {
+            try { writer.releaseLock(); }
+            catch (releaseError) { if (!error) error = releaseError; }
+          }).then(() => originalDestroy.call(this, error, callback));
+          return this;
+        };
+        if (options.signal) {
+          const abort = () => writable.destroy(options.signal.reason || new DOMException('Aborted', 'AbortError'));
+          if (options.signal.aborted) abort();
+          else options.signal.addEventListener('abort', abort, { once: true });
+          writable.once('close', () => options.signal.removeEventListener('abort', abort));
+        }
+        return writable;
+      };
+
+      Duplex.fromWeb = function(webPair, options = {}) {
+        if (!webPair || !webPair.readable || !webPair.writable) {
+          throw new TypeError('Duplex.fromWeb() expects an object containing readable and writable streams.');
+        }
+        const readable = Readable.fromWeb(webPair.readable, options);
+        const writable = Writable.fromWeb(webPair.writable, options);
+        const duplex = new Duplex(options);
+        readable.on('data', chunk => duplex.push(chunk));
+        readable.once('end', () => duplex.push(null));
+        readable.once('error', error => duplex.destroy(error));
+        duplex._write = (chunk, encoding, callback) => writable.write(chunk, encoding, callback);
+        duplex._final = callback => writable.end(callback);
+        const originalDestroy = duplex.destroy;
+        duplex.destroy = function(error, callback) {
+          readable.destroy(error);
+          writable.destroy(error);
+          return originalDestroy.call(this, error, callback);
+        };
+        return duplex;
+      };
+
+      Readable.toWeb = function(readable) {
+        if (typeof globalThis.ReadableStream !== 'function') throw new Error('ReadableStream is unavailable in this browser.');
+        return new globalThis.ReadableStream({
+          start(controller) {
+            readable.on('data', chunk => {
+              controller.enqueue(chunk);
+              if (controller.desiredSize !== null && controller.desiredSize <= 0) readable.pause();
+            });
+            readable.once('end', () => controller.close());
+            readable.once('error', error => controller.error(error));
+          },
+          pull() { readable.resume(); },
+          cancel(reason) { readable.destroy(reason); }
+        });
+      };
+      Writable.toWeb = function(writable) {
+        if (typeof globalThis.WritableStream !== 'function') throw new Error('WritableStream is unavailable in this browser.');
+        return new globalThis.WritableStream({
+          write(chunk) {
+            return new Promise((resolve, reject) => {
+              writable.write(chunk, error => error ? reject(error) : resolve());
+            });
+          },
+          close() {
+            return new Promise((resolve, reject) => {
+              writable.end(error => error ? reject(error) : resolve());
+            });
+          },
+          abort(reason) { writable.destroy(reason); }
+        });
+      };
+      Duplex.toWeb = function(duplex) {
+        return {
+          readable: Readable.toWeb(duplex),
+          writable: Writable.toWeb(duplex)
+        };
+      };
+
+      const zlib = polyfills.zlib;
+      if (zlib && typeof zlib.gzip === 'function') {
+        zlib.promises = {
+          gzip: input => zlib.gzip(input),
+          gunzip: input => zlib.gunzip(input),
+          deflate: input => zlib.deflate(input),
+          inflate: input => zlib.inflate(input)
+        };
+      }
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
