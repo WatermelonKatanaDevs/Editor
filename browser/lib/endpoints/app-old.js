@@ -4592,6 +4592,163 @@
       }
     })();
 
+
+    // Provide Node-style fs.globSync() and async-iterable fs.glob() for workspaces.
+    (function addFilesystemGlob() {
+      const fs = polyfills.fs;
+      const path = polyfills.path;
+
+      function escapeRegex(value) {
+        return value.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+      }
+      function splitBraceAlternatives(value) {
+        const parts = [];
+        let depth = 0;
+        let start = 0;
+        for (let index = 0; index < value.length; index++) {
+          if (value[index] === '{') depth++;
+          else if (value[index] === '}') depth--;
+          else if (value[index] === ',' && depth === 0) {
+            parts.push(value.slice(start, index));
+            start = index + 1;
+          }
+        }
+        parts.push(value.slice(start));
+        return parts;
+      }
+      function compileGlob(pattern) {
+        let source = '^';
+        for (let index = 0; index < pattern.length; index++) {
+          const character = pattern[index];
+          if (character === '*') {
+            if (pattern[index + 1] === '*') {
+              index++;
+              if (pattern[index + 1] === '/') {
+                index++;
+                source += '(?:.*/)?';
+              } else source += '.*';
+            } else source += '[^/]*';
+            continue;
+          }
+          if (character === '?') {
+            source += '[^/]';
+            continue;
+          }
+          if (character === '[') {
+            const close = pattern.indexOf(']', index + 1);
+            if (close > index + 1) {
+              let range = pattern.slice(index + 1, close);
+              if (range[0] === '!') range = '^' + range.slice(1);
+              source += '[' + range.replace(/\\/g, '\\\\') + ']';
+              index = close;
+            } else source += '\\[';
+            continue;
+          }
+          if (character === '{') {
+            let depth = 0;
+            let close = -1;
+            for (let cursor = index; cursor < pattern.length; cursor++) {
+              if (pattern[cursor] === '{') depth++;
+              else if (pattern[cursor] === '}' && --depth === 0) { close = cursor; break; }
+            }
+            if (close > index) {
+              const alternatives = splitBraceAlternatives(pattern.slice(index + 1, close))
+                .map(item => compileGlob(item).source.replace(/^\\^|\$$/g, ''));
+              source += '(?:' + alternatives.join('|') + ')';
+              index = close;
+            } else source += '\\{';
+            continue;
+          }
+          source += escapeRegex(character);
+        }
+        source += '$';
+        return new RegExp(source);
+      }
+
+      function normalizeGlobList(value) {
+        if (value == null) return [];
+        return Array.isArray(value) ? value.map(String) : [String(value)];
+      }
+
+      fs.globSync = function(pattern, options = {}) {
+        const patterns = normalizeGlobList(pattern);
+        if (!patterns.length) return [];
+        if (patterns.some(value => value.includes('\\0'))) throw new TypeError('Glob patterns must not contain null bytes.');
+        const cwd = path.resolve(options.cwd || globalThis.process?.cwd?.() || '/');
+        const matchers = patterns.map(value => {
+          const absolutePattern = path.isAbsolute(value) ? path.normalize(value) : path.normalize(path.join(cwd, value));
+          return {
+            absolute: path.isAbsolute(value),
+            source: value,
+            regex: compileGlob(absolutePattern.replace(/\\/g, '/')),
+            hasExplicitDot: absolutePattern.split('/').some(part => part.startsWith('.') && part.length > 1)
+          };
+        });
+        const ignoreMatchers = normalizeGlobList(options.exclude || options.ignore).map(value =>
+          compileGlob((path.isAbsolute(value) ? value : path.join(cwd, value)).replace(/\\/g, '/'))
+        );
+        const matches = [];
+        const visited = new Set();
+        const walk = directory => {
+          const absoluteDirectory = path.resolve(directory);
+          if (visited.has(absoluteDirectory)) return;
+          visited.add(absoluteDirectory);
+          const entries = fs.readdirSync(absoluteDirectory, { withFileTypes: true });
+          for (const entry of entries) {
+            const absolutePath = path.resolve(absoluteDirectory, entry.name);
+            const relativePath = path.relative(cwd, absolutePath).replace(/\\/g, '/');
+            const normalizedAbsolute = absolutePath.replace(/\\/g, '/');
+            const isDirectory = entry.isDirectory();
+            const candidate = options.absolute ? normalizedAbsolute : relativePath;
+            const hidden = relativePath.split('/').some(part => part.startsWith('.') && part.length > 1);
+            const dotAllowed = options.dot === true || matchers.some(item => item.hasExplicitDot);
+            const excluded = typeof options.exclude === 'function'
+              ? options.exclude(candidate)
+              : ignoreMatchers.some(regex => regex.test(normalizedAbsolute));
+            const matched = matchers.some(item => item.regex.test(
+              item.absolute ? normalizedAbsolute : relativePath
+            ));
+            if (!excluded && matched && (!hidden || dotAllowed) && (!options.nodir || !isDirectory)) {
+              if (options.withFileTypes) {
+                matches.push({
+                  name: entry.name,
+                  parentPath: options.absolute ? path.dirname(absolutePath) : path.dirname(relativePath),
+                  path: options.absolute ? path.dirname(absolutePath) : path.dirname(relativePath),
+                  isFile: () => entry.isFile(),
+                  isDirectory: () => entry.isDirectory(),
+                  isBlockDevice: () => false,
+                  isCharacterDevice: () => false,
+                  isSymbolicLink: () => entry.isSymbolicLink?.() || false,
+                  isFIFO: () => false,
+                  isSocket: () => false
+                });
+              } else matches.push(candidate);
+            }
+            if (isDirectory && !excluded) walk(absolutePath);
+          }
+        };
+        walk(cwd);
+        matches.sort((left, right) => {
+          const a = typeof left === 'string' ? left : path.join(left.parentPath, left.name);
+          const b = typeof right === 'string' ? right : path.join(right.parentPath, right.name);
+          return a.localeCompare(b, undefined, { numeric: true });
+        });
+        return matches;
+      };
+
+      fs.glob = function(pattern, options = {}) {
+        const matches = fs.globSync(pattern, options);
+        return {
+          async *[Symbol.asyncIterator]() {
+            for (const match of matches) yield match;
+          }
+        };
+      };
+      fs.promises.glob = async function(pattern, options = {}) {
+        return fs.glob(pattern, options);
+      };
+    })();
+
     // --- Node Module Resolver System ---
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
