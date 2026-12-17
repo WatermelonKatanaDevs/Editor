@@ -3485,12 +3485,15 @@
 
       function flushWritable(target) {
         const state = getWritableState(target);
-        if (state.writing || target.destroyed) return;
+        if (state.writing || state.corked > 0 || target.destroyed) return;
         const item = state.buffered.shift();
         if (!item) { finishWritable(target); return; }
         state.writing = true;
-        try {
-          target._write(item.chunk, item.encoding, error => {
+        let callbackCalled = false;
+        const completeWrite = error => {
+          if (callbackCalled) return;
+          callbackCalled = true;
+          queueMicrotask(() => {
             state.writing = false;
             state.length = Math.max(0, state.length - item.length);
             if (error) {
@@ -3507,11 +3510,9 @@
             }
             flushWritable(target);
           });
-        } catch (error) {
-          state.writing = false;
-          item.callback?.(error);
-          target.destroy(error);
-        }
+        };
+        try { target._write(item.chunk, item.encoding, completeWrite); }
+        catch (error) { completeWrite(error); }
       }
       Writable.prototype._write = function(chunk, encoding, callback) { callback(); };
       Writable.prototype.write = function(chunk, encoding, callback) {
@@ -3753,7 +3754,7 @@
           const byteLength = length == null ? value.byteLength - offset : Number(length);
           return originalFrom(new Uint8Array(value, offset, byteLength));
         }
-        if (ArrayBuffer.isView(value)) return originalFrom(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+        if (ArrayBuffer.isView(value)) return originalFrom(Uint8Array.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)));
         if (Array.isArray(value)) return originalFrom(Uint8Array.from(value));
         if (value && Array.isArray(value.data)) return originalFrom(Uint8Array.from(value.data));
         if (value && typeof value.length === 'number') return originalFrom(Uint8Array.from(value));
@@ -5089,6 +5090,182 @@
           });
         };
       };
+    })();
+
+
+    // Final stream, EventEmitter, Buffer and URL compatibility corrections.
+    (function finalizeCoreSemantics() {
+      const EventEmitter = polyfills.events;
+      const BufferClass = polyfills.buffer.Buffer;
+      const stream = polyfills.stream;
+
+      EventEmitter.prototype.emit = function(type, ...args) {
+        const listeners = this.rawListeners ? this.rawListeners(type) : [];
+        if (!listeners.length) {
+          if (type === 'error') {
+            const error = args[0] instanceof Error ? args[0] : new Error(args[0] == null ? 'Unhandled error event' : String(args[0]));
+            throw error;
+          }
+          return false;
+        }
+        for (const listener of listeners) listener.apply(this, args);
+        return true;
+      };
+
+      BufferClass.compare = function(left, right) { return BufferClass.from(left).compare(right); };
+      BufferClass.prototype.fill = function(value, start = 0, end = this.length, encoding) {
+        if (typeof start === 'string') { encoding = start; start = 0; end = this.length; }
+        else if (typeof end === 'string') { encoding = end; end = this.length; }
+        const from = Math.max(0, Number(start) || 0);
+        const to = Math.max(from, Math.min(this.length, Number(end)));
+        if (typeof value === 'string' || ArrayBuffer.isView(value) || Array.isArray(value)) {
+          const pattern = BufferClass.from(value, encoding);
+          if (!pattern.length) throw new TypeError('The value argument is an empty string or Buffer.');
+          for (let index = from; index < to; index++) this[index] = pattern[(index - from) % pattern.length];
+        } else this.subarray(from, to).fill(Number(value) & 255);
+        return this;
+      };
+      for (const [name, size, setter, getter] of [
+        ['FloatLE',4,'setFloat32','getFloat32'],['FloatBE',4,'setFloat32','getFloat32'],
+        ['DoubleLE',8,'setFloat64','getFloat64'],['DoubleBE',8,'setFloat64','getFloat64']
+      ]) {
+        const littleEndian = name.endsWith('LE');
+        BufferClass.prototype['read' + name] = function(offset = 0) {
+          if (offset < 0 || offset + size > this.length) throw new RangeError('Offset is outside the bounds of the Buffer.');
+          return new DataView(this.buffer, this.byteOffset, this.byteLength)[getter](offset, littleEndian);
+        };
+        BufferClass.prototype['write' + name] = function(value, offset = 0) {
+          if (offset < 0 || offset + size > this.length) throw new RangeError('Offset is outside the bounds of the Buffer.');
+          new DataView(this.buffer, this.byteOffset, this.byteLength)[setter](offset, value, littleEndian);
+          return offset + size;
+        };
+      }
+      if (typeof BigInt === 'function') {
+        for (const [name, littleEndian, signed] of [
+          ['BigUInt64LE',true,false],['BigUInt64BE',false,false],
+          ['BigInt64LE',true,true],['BigInt64BE',false,true]
+        ]) {
+          BufferClass.prototype['read' + name] = function(offset = 0) {
+            if (offset < 0 || offset + 8 > this.length) throw new RangeError('Offset is outside the bounds of the Buffer.');
+            const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+            return view[(signed ? 'getBigInt64' : 'getBigUint64')](offset, littleEndian);
+          };
+          BufferClass.prototype['write' + name] = function(value, offset = 0) {
+            if (offset < 0 || offset + 8 > this.length) throw new RangeError('Offset is outside the bounds of the Buffer.');
+            const view = new DataView(this.buffer, this.byteOffset, this.byteLength);
+            view[(signed ? 'setBigInt64' : 'setBigUint64')](offset, BigInt(value), littleEndian);
+            return offset + 8;
+          };
+        }
+      }
+      for (const [name, width] of [['swap16',2],['swap32',4],['swap64',8]]) {
+        BufferClass.prototype[name] = function() {
+          if (this.length % width) throw new RangeError('Buffer size must be a multiple of ' + width);
+          for (let offset = 0; offset < this.length; offset += width) {
+            for (let left = 0, right = width - 1; left < right; left++, right--) {
+              const value = this[offset + left];
+              this[offset + left] = this[offset + right];
+              this[offset + right] = value;
+            }
+          }
+          return this;
+        };
+      }
+
+      const readablePush = stream.Readable.prototype.push;
+      stream.Readable.prototype.push = function(chunk) {
+        const state = this._readableState;
+        if (chunk === null && state?.decoder) {
+          const remainder = state.decoder.decode();
+          if (remainder) {
+            state.buffer ||= [];
+            state.buffer.push(remainder);
+            state.length = (state.length || 0) + remainder.length;
+          }
+        }
+        const result = readablePush.call(this, chunk);
+        if (chunk !== null && this._readableState?.flowing !== true) {
+          queueMicrotask(() => {
+            if (!this.destroyed && this._readableState?.length) this.emit('readable');
+          });
+        }
+        return result;
+      };
+
+      stream.Writable.prototype.cork = function() {
+        const state = this._writableState || (this._writableState = {});
+        state.corked = (state.corked || 0) + 1;
+        return this;
+      };
+      stream.Writable.prototype.uncork = function() {
+        const state = this._writableState || (this._writableState = {});
+        if (state.corked > 0) state.corked--;
+        if (state.corked === 0 && typeof this.write === 'function') {
+          // A zero-byte write is not valid; resume the queued writer directly.
+          if (typeof this._write === 'function') {
+            const stateRef = state;
+            if (!stateRef.writing && stateRef.buffered?.length) {
+              const item = stateRef.buffered.shift();
+              stateRef.writing = true;
+              const complete = error => {
+                stateRef.writing = false;
+                stateRef.length = Math.max(0, stateRef.length - item.length);
+                if (error) { item.callback?.(error); this.destroy(error); return; }
+                item.callback?.();
+                if (stateRef.needDrain && stateRef.length < stateRef.highWaterMark) {
+                  stateRef.needDrain = false;
+                  this.writableNeedDrain = false;
+                  this.emit('drain');
+                }
+                this.uncork();
+              };
+              try { this._write(item.chunk, item.encoding, complete); }
+              catch (error) { complete(error); }
+            } else if (!stateRef.writing && !stateRef.buffered?.length && stateRef.ending && !stateRef.finished) {
+              this.end();
+            }
+          }
+        }
+        return this;
+      };
+
+      const url = polyfills.url;
+      if (url) {
+        url.resolve = function(from, to) {
+          try { return new URL(to, from).href; }
+          catch (_) { return String(to); }
+        };
+        url.format = function(value) {
+          if (typeof value === 'string') return value;
+          const protocol = value.protocol || '';
+          let host = value.host || value.hostname || '';
+          if (host && value.port && !String(host).endsWith(':' + value.port)) host += ':' + value.port;
+          const auth = value.auth ? encodeURIComponent(value.auth).replace(/%3A/gi, ':') + '@' : '';
+          const pathname = value.pathname || '';
+          const search = value.search || (value.query && typeof value.query === 'object'
+            ? '?' + new URLSearchParams(value.query).toString()
+            : (typeof value.query === 'string' && value.query ? '?' + value.query : ''));
+          const hash = value.hash || '';
+          return protocol + (value.slashes || host ? '//' : '') + auth + host + pathname + search + hash;
+        };
+        url.domainToASCII = domain => polyfills.punycode.toASCII(domain);
+        url.domainToUnicode = domain => polyfills.punycode.toUnicode(domain);
+        url.pathToFileURL = filePath => new URL('file://' + encodeURI(polyfills.path.resolve(filePath)));
+        url.fileURLToPath = fileURL => {
+          const parsed = new URL(fileURL);
+          if (parsed.protocol !== 'file:') throw new TypeError('The URL must be a file URL.');
+          return decodeURIComponent(parsed.pathname);
+        };
+      }
+
+      // Mark the emulated process version as a compatibility target, not a native Node binary.
+      if (globalThis.process) {
+        globalThis.process.browser = true;
+        globalThis.process.release ||= { name: 'node' };
+        globalThis.process.versions ||= {};
+        globalThis.process.versions.node ||= '22.0.0';
+        globalThis.process.version ||= 'v22.0.0';
+      }
     })();
 
     // --- Node Module Resolver System ---
