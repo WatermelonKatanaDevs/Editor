@@ -1800,7 +1800,7 @@
          * IncomingMessage stream wrapper for request handling in Express
          */
         class IncomingMessage extends Stream.Readable {
-          constructor(url, method = 'GET', headers = {}, body = null) {
+          constructor(url, method = 'GET', headers = {}, body = null, deferBodyEnd = false) {
             super();
             this.url = url || '/';
             this.method = method.toUpperCase();
@@ -1835,12 +1835,14 @@
               ? (typeof body === 'object' ? JSON.stringify(body) : String(body))
               : null;
 
-            setTimeout(() => {
-              if (this.destroyed) return;
-              if (payload !== null) this.push(payload);
-              this.push(null);
-              this.complete = true;
-            }, 0);
+            if (!deferBodyEnd) {
+              setTimeout(() => {
+                if (this.destroyed) return;
+                if (payload !== null) this.push(payload);
+                this.push(null);
+                this.complete = true;
+              }, 0);
+            }
           }
 
           resume() {
@@ -5734,7 +5736,7 @@
             callback();
             Promise.resolve(requestPromise).then(response => {
               const incoming = new http.IncomingMessage(requestURL.pathname + requestURL.search, method,
-                Object.fromEntries(response.headers.entries()), null);
+                Object.fromEntries(response.headers.entries()), null, true);
               incoming.statusCode = response.status;
               incoming.statusMessage = response.statusText;
               incoming.headers = Object.fromEntries(response.headers.entries());
