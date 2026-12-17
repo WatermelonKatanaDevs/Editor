@@ -7153,7 +7153,9 @@
       for (const [name, [format, operation]] of Object.entries(definitions)) {
         const Constructor = class extends Duplex {
           constructor(options = {}) {
-            return createTransform(format, operation, options);
+            const output = createTransform(format, operation, options);
+            Object.setPrototypeOf(output, new.target.prototype);
+            return output;
           }
         };
         Object.defineProperty(Constructor, 'name', { value: name });
@@ -7167,6 +7169,13 @@
         throw error;
       };
       zlib.createBrotliDecompress = zlib.createBrotliCompress;
+      zlib.brotliCompress = zlib.brotliDecompress = zlib.brotliCompressSync = zlib.brotliDecompressSync = function(input, options, callback) {
+        const error = new Error('Brotli compression is not available through the browser Compression Streams API.');
+        error.code = 'ERR_ZLIB_BROTLI_UNAVAILABLE';
+        if (typeof options === 'function') { callback = options; }
+        if (callback) { queueMicrotask(() => callback(error)); return; }
+        throw error;
+      };
       zlib.BrotliCompress = zlib.BrotliDecompress = function() {
         const error = new Error('Brotli streams are not available through the browser Compression Streams API.');
         error.code = 'ERR_ZLIB_BROTLI_UNAVAILABLE';
