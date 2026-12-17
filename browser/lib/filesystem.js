@@ -608,9 +608,15 @@
       this.directories = new Set(['']);
       this.writeQueue = Promise.resolve();
       this.writeErrors = [];
+      this.initialFiles = new Set();
+      this.initialDirectories = new Set(['']);
+      this.pendingDeletes = new Set();
+      this.pendingDirectoryDeletes = new Set();
     }
     async init() {
       await this._readDir(this.dirHandle, '');
+      this.initialFiles = new Set(this.cache.keys());
+      this.initialDirectories = new Set(this.directories);
     }
     async _readDir(handle, currentPath) {
       for await (const entry of handle.values()) {
@@ -632,20 +638,30 @@
     }
     write(path, binary, original) {
       this.cache.set(path, binary);
+      this.pendingDeletes.delete(path);
       if (this.sync) this._queuePersist(() => this._persistFile(path, binary));
     }
     delete(path) {
       const deleted = this.cache.delete(path);
-      if (deleted && this.sync) this._queuePersist(() => this._persistDelete(path));
+      if (deleted) {
+        if (this.sync) this._queuePersist(() => this._persistDelete(path));
+        else this.pendingDeletes.add(path);
+      }
       return deleted;
     }
-    mkdir(path) { if (this.sync) this._queuePersist(() => this._persistDirectory(path)); }
+    mkdir(path) {
+      this.pendingDirectoryDeletes.delete(path);
+      if (this.sync) this._queuePersist(() => this._persistDirectory(path));
+    }
     async _persistDirectory(path) {
       const parts = String(path).split('/').filter(Boolean);
       let curr = this.dirHandle;
       for (const part of parts) curr = await curr.getDirectoryHandle(part, { create: true });
     }
-    removeDirectory(path) { if (this.sync) this._queuePersist(() => this._persistRemoveDirectory(path)); }
+    removeDirectory(path) {
+      if (this.sync) this._queuePersist(() => this._persistRemoveDirectory(path));
+      else this.pendingDirectoryDeletes.add(path);
+    }
     async _persistRemoveDirectory(path) {
       const parts = String(path).split('/').filter(Boolean);
       const name = parts.pop();
@@ -710,7 +726,16 @@
       }
       return true;
     }
-    async _reconcileDirectory(handle, currentPath, files, directories) {
+    async _reconcileDirectory(
+      handle,
+      currentPath,
+      files,
+      directories,
+      initialFiles,
+      initialDirectories,
+      deletedFiles,
+      deletedDirectories
+    ) {
       const filesHere = new Map();
       const directoriesHere = new Set();
       const prefix = currentPath ? currentPath + '/' : '';
@@ -726,10 +751,19 @@
       }
 
       for await (const entry of handle.values()) {
-        const desired = entry.kind === 'directory'
+        const entryPath = prefix + entry.name;
+        const isDirectory = entry.kind === 'directory';
+        const desired = isDirectory
           ? directoriesHere.has(entry.name)
           : filesHere.has(entry.name);
-        if (desired) continue;
+        const kindConflict = isDirectory
+          ? filesHere.has(entry.name)
+          : directoriesHere.has(entry.name);
+        const trackedRemoval = isDirectory
+          ? deletedDirectories.has(entryPath) || (initialDirectories.has(entryPath) && !directories.has(entryPath))
+          : deletedFiles.has(entryPath) || (initialFiles.has(entryPath) && !files.has(entryPath));
+        if (desired && !kindConflict) continue;
+        if (!kindConflict && !trackedRemoval) continue;
         try {
           await handle.removeEntry(entry.name, { recursive: true });
         } catch (error) {
@@ -740,7 +774,16 @@
       for (const name of directoriesHere) {
         const childPath = prefix + name;
         const childHandle = await handle.getDirectoryHandle(name, { create: true });
-        await this._reconcileDirectory(childHandle, childPath, files, directories);
+        await this._reconcileDirectory(
+          childHandle,
+          childPath,
+          files,
+          directories,
+          initialFiles,
+          initialDirectories,
+          deletedFiles,
+          deletedDirectories
+        );
       }
       for (const [name, binary] of filesHere) {
         await this._persistFile(prefix + name, binary);
@@ -756,8 +799,25 @@
         binary instanceof Uint8Array ? new Uint8Array(binary) : new Uint8Array(binary)
       ]));
       const directories = new Set(this.directories);
-      this._queuePersist(() => this._reconcileDirectory(this.dirHandle, '', files, directories));
+      const initialFiles = new Set(this.initialFiles);
+      const initialDirectories = new Set(this.initialDirectories);
+      const deletedFiles = new Set(this.pendingDeletes);
+      const deletedDirectories = new Set(this.pendingDirectoryDeletes);
+      this._queuePersist(() => this._reconcileDirectory(
+        this.dirHandle,
+        '',
+        files,
+        directories,
+        initialFiles,
+        initialDirectories,
+        deletedFiles,
+        deletedDirectories
+      ));
       await this.flush();
+      this.initialFiles = new Set(files.keys());
+      this.initialDirectories = new Set(directories);
+      this.pendingDeletes.clear();
+      this.pendingDirectoryDeletes.clear();
       return null;
     }
     async exportZip(options = {}) {
