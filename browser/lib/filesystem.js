@@ -524,19 +524,23 @@
     async save() {
       if (!this.canSave()) throw new Error('This workspace does not have a writable File System API source.');
       await this._flushHandlers();
-      return await this.provider.save();
+      let revision;
+      do {
+        revision = this.revision;
+        await this.provider.save();
+      } while (revision !== this.revision);
+      return true;
     }
 
     async saveAs(suggestedName = 'workspace.zip') {
       if (typeof showSaveFilePicker !== 'function') throw new Error('The File System Access API is unavailable.');
       if (typeof JSZip === 'undefined') throw new Error('JSZip library required.');
-      await this.flush();
       const handle = await showSaveFilePicker({
         suggestedName,
         types: [{ description: 'ZIP project', accept: { 'application/zip': ['.zip'] } }]
       });
       if (!handle) return false;
-      const blob = await this.provider.exportZip();
+      const blob = await this.exportZip();
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -550,8 +554,14 @@
     }
 
     async exportZip(options = {}) {
-      await this.flush();
-      return await this.provider.exportZip(options);
+      let revision;
+      let archive;
+      do {
+        await this.flush();
+        revision = this.revision;
+        archive = await this.provider.exportZip(options);
+      } while (revision !== this.revision);
+      return archive;
     }
   }
 
