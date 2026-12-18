@@ -39,11 +39,6 @@ function isTypedArrayOfType(value, typeName) {
   return typeName === undefined ? actualType !== undefined : actualType === typeName;
 }
 
-function isInstanceOfGlobal(value, constructorName) {
-  const Constructor = globalThis[constructorName];
-  return typeof Constructor === 'function' && value instanceof Constructor;
-}
-
 function formatInspectValue(input, options, seen, depth) {
   const depthLimit = Number.isFinite(options.depth) ? options.depth : 4;
   const quote = value => JSON.stringify(value);
@@ -104,7 +99,7 @@ function formatInspectValue(input, options, seen, depth) {
       .map(key => {
         const label = typeof key === 'symbol'
           ? '[' + key.toString() + ']'
-          : (/^[A-Za-z_$][\\w$]*$/.test(key) ? key : quote(key));
+          : (/^[A-Za-z_$][\w$]*$/.test(key) ? key : quote(key));
 
         return label + ': ' + formatInspectValue(input[key], options, seen, depth + 1);
       });
@@ -118,7 +113,8 @@ function formatInspectValue(input, options, seen, depth) {
 }
 
 function inspect(value, options = {}) {
-  return formatInspectValue(value, options || {}, new WeakSet(), 0);
+  const inspectOptions = { ...inspect.defaultOptions, ...(options || {}) };
+  return formatInspectValue(value, inspectOptions, new WeakSet(), 0);
 }
 
 function formatWithOptions(options, ...args) {
@@ -645,7 +641,7 @@ function createUtilTypes() {
       if (typeof value !== 'function') return false;
 
       try {
-        return /^(?:async\\s+)?(?:function\\s*\\*|\\*)/.test(
+        return /^(?:async\s+)?(?:function\s*\*|\*)/.test(
           Function.prototype.toString.call(value)
         );
       } catch (_) {
@@ -704,13 +700,14 @@ util.promisify.custom = PROMISIFY_CUSTOM;
 util.deprecate = deprecate;
 util.debuglog = debuglog;
 
-util.types = util.types || createUtilTypes();
-Object.assign(util.types, createUtilTypes());
+const types = util.types || {};
+Object.assign(types, createUtilTypes());
+util.types = types;
 
 util.stripVTControlCharacters = value =>
   String(value)
-    .replace(/\\x1B\\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\\x1B\\][^\\x07]*(?:\\x07|\\x1B\\\\)/g, '');
+    .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1B\][^\x07]*(?:\x07|\x1B\\)/g, '');
 
 util.toUSVString = value => {
   const input = String(value);
@@ -718,7 +715,7 @@ util.toUSVString = value => {
 
   return input.replace(
     /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/g,
-    '\\uFFFD'
+    '\uFFFD'
   );
 };
 
