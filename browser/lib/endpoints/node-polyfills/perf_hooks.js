@@ -236,7 +236,6 @@
           histogram.reset = function reset() {
             resetHistogram();
             if (enabled) expected = now() * 1e6 + resolutionNanoseconds;
-            return histogram;
           };
 
           return histogram;
