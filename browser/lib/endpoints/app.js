@@ -8223,6 +8223,7 @@
       ['querystring', 'querystring.js'],
       ['path', 'path.js'],
       ['punycode', 'punycode.js'],
+      ['util', 'util.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9777,6 +9778,9 @@
     // Replace the bootstrap fallback with the shared asset-backed module instance.
     polyfills.path = await requireModule('path');
     polyfills.punycode = await requireModule('punycode');
+    const extractedUtil = await requireModule('util');
+    Object.assign(polyfills.util, extractedUtil);
+    polyfills.util = extractedUtil;
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
