@@ -141,6 +141,21 @@ function assertModuleIdentities(loader) {
   assert.strictEqual(https.STATUS_CODES, http.STATUS_CODES);
   assert.ok(https.Server.prototype instanceof http.Server);
 
+  const originalAgent = http.globalAgent;
+  const replacementAgent = new agent.Agent({ maxSockets: 2 });
+  http.globalAgent = replacementAgent;
+  assert.strictEqual(agent.globalAgent, replacementAgent);
+  assert.strictEqual(https.globalAgent, replacementAgent);
+
+  const request = http.request('https://example.test/agent-check');
+  assert.strictEqual(request.agent, replacementAgent);
+  request.destroy();
+  http.globalAgent = originalAgent;
+
+  const httpsServer = https.createServer(() => {});
+  assert.ok(httpsServer instanceof http.Server);
+  assert.strictEqual(httpsServer.secure, true);
+
   return { common, incoming, outgoing, agent, client, server, http, https };
 }
 
