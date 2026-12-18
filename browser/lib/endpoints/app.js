@@ -761,14 +761,14 @@
         const requestedPath = decodeURIComponent(
           requestedUrl.pathname.slice(baseUrl.pathname.length)
         );
-        const candidatePaths = /\\.[^/]+$/.test(requestedPath)
+        const candidatePaths = /\.[^/]+$/.test(requestedPath)
           ? [requestedPath]
           : [
               requestedPath,
               requestedPath + '.js',
               requestedPath + '.cjs',
               requestedPath + '.json',
-              requestedPath.replace(/\\/+$/, '') + '/index.js'
+              requestedPath.replace(/\/+$/, '') + '/index.js'
             ];
 
         for (const candidatePath of candidatePaths) {
