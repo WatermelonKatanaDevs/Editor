@@ -105,7 +105,7 @@ function formatInspectValue(input, options, seen, depth) {
       .map(key => {
         const label = typeof key === 'symbol'
           ? '[' + key.toString() + ']'
-          : (/^[A-Za-z_$][\\w$]*$/.test(key) ? key : quote(key));
+          : (/^[A-Za-z_$][\w$]*$/.test(key) ? key : quote(key));
 
         return label + ': ' + formatInspectValue(input[key], options, seen, depth + 1);
       });
