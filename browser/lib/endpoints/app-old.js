@@ -7922,40 +7922,7 @@
       
 
       // DNS and datagram sockets cannot be exposed as native browser capabilities.
-      const dnsError = hostname => {
-        const error = new Error('DNS lookup is not exposed by the browser runtime: ' + hostname);
-        error.code = 'ERR_DNS_UNAVAILABLE';
-        error.hostname = hostname;
-        return error;
-      };
-      polyfills.dns = {
-        lookup(hostname, options, callback) {
-          if (typeof options === 'function') callback = options;
-          queueMicrotask(() => callback?.(dnsError(hostname)));
-        },
-        resolve(hostname, recordType, callback) {
-          if (typeof recordType === 'function') callback = recordType;
-          queueMicrotask(() => callback?.(dnsError(hostname)));
-        },
-        resolve4(hostname, callback) { queueMicrotask(() => callback?.(dnsError(hostname))); },
-        resolve6(hostname, callback) { queueMicrotask(() => callback?.(dnsError(hostname))); },
-        reverse(address, callback) { queueMicrotask(() => callback?.(dnsError(address))); },
-        promises: {
-          lookup: async hostname => { throw dnsError(hostname); },
-          resolve: async hostname => { throw dnsError(hostname); },
-          resolve4: async hostname => { throw dnsError(hostname); },
-          resolve6: async hostname => { throw dnsError(hostname); },
-          reverse: async address => { throw dnsError(address); }
-        }
-      };
-      polyfills.dgram = {
-        createSocket() {
-          const error = new Error('UDP datagram sockets are unavailable in the browser runtime.');
-          error.code = 'ERR_DGRAM_UNAVAILABLE';
-          throw error;
-        }
-      };
-    })();
+})();
 
 
     // Node Buffer view semantics, async iteration and stream consumer helpers.
@@ -8268,7 +8235,9 @@
       ['wasi', 'wasi.js'],
       ['worker_threads', 'worker_threads.js'],
       ['cluster', 'cluster.js'],
-      ['inspector', 'inspector.js']
+      ['inspector', 'inspector.js'],
+      ['dns', 'dns.js'],
+      ['dgram', 'dgram.js']
     ]);
     if (polyfills.module) {
       const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
