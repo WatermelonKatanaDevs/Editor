@@ -7009,10 +7009,9 @@
           }
 
           if (this.listenerCount('error') === 0) {
-            if (error === undefined) {
-              const unhandledError = new Error('Unhandled error event.');
-              unhandledError.code = 'ERR_UNHANDLED_ERROR';
-              throw unhandledError;
+            if (this.domain && this.domain !== this) {
+              this.domain._handleError(error, this, bound, thrown);
+              return;
             }
             throw error;
           }
@@ -7057,6 +7056,31 @@
           globalThis[apiName] = wrapped;
         }
 
+        const promiseConstructorPatch = Symbol.for('watermelonkatanadevs.domain.promiseConstructorPatch');
+        const nativePromise = globalThis.Promise;
+        if (!nativePromise[promiseConstructorPatch]) {
+          const domainAwarePromise = new Proxy(nativePromise, {
+            construct(target, args, newTarget) {
+              const promise = Reflect.construct(target, args, newTarget);
+              if (activeDomain && promise.domain === undefined) {
+                Object.defineProperty(promise, 'domain', {
+                  value: activeDomain,
+                  writable: true,
+                  configurable: true
+                });
+              }
+              return promise;
+            }
+          });
+          Object.defineProperty(domainAwarePromise, promiseConstructorPatch, { value: true });
+          Object.defineProperty(nativePromise.prototype, 'constructor', {
+            value: domainAwarePromise,
+            writable: true,
+            configurable: true
+          });
+          globalThis.Promise = domainAwarePromise;
+        }
+
         const promisePatch = Symbol.for('watermelonkatanadevs.domain.promiseThenPatch');
         const originalThen = Promise.prototype.then;
         if (!originalThen[promisePatch]) {
@@ -7066,9 +7090,12 @@
 
             const bindContext = callback => {
               if (typeof callback !== 'function') return callback;
-              return function(...args) {
-                return runInDomainScope(domain, callback, this, args);
-              };
+              return (function(callbackDomain, boundCallback) {
+                'use strict';
+                return function(...args) {
+                  return runInDomainScope(callbackDomain, boundCallback, this, args);
+                };
+              })(domain, callback);
             };
             return Reflect.apply(originalThen, this, [
               bindContext(onFulfilled),
