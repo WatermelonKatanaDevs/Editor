@@ -5020,10 +5020,14 @@
                     code = (payload[0] << 8) | payload[1];
                     reason = new TextDecoder().decode(payload.slice(2));
                   }
-                  this.readyState = OriginalWebSocket.CLOSED;
-                  const evt = new CloseEvent('close', {code, reason, wasClean: true});
-                  this.dispatchEvent(evt);
-                  if (this.onclose) this.onclose(evt);
+                  if (
+                    this.readyState !== OriginalWebSocket.CLOSING &&
+                    this._mock &&
+                    typeof this._mock.onClientClose === 'function'
+                  ) {
+                    this._mock.onClientClose(code, reason);
+                  }
+                  this.dispatchClose(code, reason, true);
                   return;
                 }
                 if (opcode === 0x9) {
@@ -5181,9 +5185,9 @@
               if (this._ws) {
                 this.readyState = OriginalWebSocket.CLOSING;
                 this._ws.close(code, reason);
-              } else if (this._mock && typeof this._mock.closeClient === 'function') {
+              } else if (this._mock && typeof this._mock.onClientClose === 'function') {
                 this.readyState = OriginalWebSocket.CLOSING;
-                this._mock.closeClient(code || 1000, reason || '');
+                this._mock.onClientClose(code || 1000, reason || '');
               } else {
                 if (this._connectAbortController) this._connectAbortController.abort();
                 this.dispatchClose(code || 1000, reason || '', true);
