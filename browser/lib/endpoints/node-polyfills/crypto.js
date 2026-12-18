@@ -442,10 +442,88 @@ function toBytes(value, encoding) {
     if (callback) { work().then(value => callback(null, value), callback); return; }
     return work();
   };
-  cryptoModule.pbkdf2Sync = function() {
-    const error = new Error('pbkdf2Sync() is unavailable in the browser runtime. Use the asynchronous pbkdf2() API.');
-    error.code = 'ERR_CRYPTO_SYNC_UNAVAILABLE';
-    throw error;
+  function normalizePbkdf2Options(password, salt, iterations, keyLength, digest) {
+    const passwordBytes = toBytes(password);
+    const saltBytes = toBytes(salt);
+
+    if (!Number.isInteger(iterations) || iterations < 1 || iterations > 0x7fffffff) {
+      const error = new RangeError(
+        'The \"iterations\" argument must be an integer between 1 and 2147483647.'
+      );
+      error.code = 'ERR_OUT_OF_RANGE';
+      throw error;
+    }
+    if (!Number.isInteger(keyLength) || keyLength < 0 || keyLength > 0x7fffffff) {
+      const error = new RangeError(
+        'The \"keylen\" argument must be an integer between 0 and 2147483647.'
+      );
+      error.code = 'ERR_OUT_OF_RANGE';
+      throw error;
+    }
+    if (digest !== undefined && typeof digest !== 'string') {
+      const error = new TypeError('The \"digest\" argument must be of type string.');
+      error.code = 'ERR_INVALID_ARG_TYPE';
+      throw error;
+    }
+
+    return {
+      passwordBytes,
+      saltBytes,
+      iterations,
+      keyLength,
+      algorithm: normalizeAlgorithm(digest === undefined ? 'sha1' : digest)
+    };
+  }
+
+  function derivePbkdf2Bytes(passwordBytes, saltBytes, iterations, keyLength, algorithm) {
+    if (keyLength === 0) throw new Error('Deriving bits failed');
+
+    const digestLength = digestBytes(algorithm, new Uint8Array(0)).length;
+    const blockCount = Math.ceil(keyLength / digestLength);
+    if (blockCount > 0xffffffff) {
+      const error = new RangeError('The derived key is too long.');
+      error.code = 'ERR_OUT_OF_RANGE';
+      throw error;
+    }
+
+    const output = BufferClass.alloc(keyLength);
+    let outputOffset = 0;
+
+    for (let blockIndex = 1; blockIndex <= blockCount; blockIndex++) {
+      const counter = new Uint8Array([
+        (blockIndex >>> 24) & 0xff,
+        (blockIndex >>> 16) & 0xff,
+        (blockIndex >>> 8) & 0xff,
+        blockIndex & 0xff
+      ]);
+      const blockInput = BufferClass.concat([saltBytes, counter]);
+      let u = new Hmac(algorithm, passwordBytes).update(blockInput).digest();
+      const accumulator = Uint8Array.from(u);
+
+      for (let iteration = 1; iteration < iterations; iteration++) {
+        u = new Hmac(algorithm, passwordBytes).update(u).digest();
+        for (let byteIndex = 0; byteIndex < accumulator.length; byteIndex++) {
+          accumulator[byteIndex] ^= u[byteIndex];
+        }
+      }
+
+      const bytesToCopy = Math.min(accumulator.length, keyLength - outputOffset);
+      output.set(accumulator.subarray(0, bytesToCopy), outputOffset);
+      outputOffset += bytesToCopy;
+    }
+
+    return output;
+  }
+
+  cryptoModule.pbkdf2Sync = function(password, salt, iterations, keyLength, digest) {
+    const options = normalizePbkdf2Options(password, salt, iterations, keyLength, digest);
+    return derivePbkdf2Bytes(
+      options.passwordBytes,
+      options.saltBytes,
+      options.iterations,
+      options.keyLength,
+      options.algorithm
+    );
   };
   cryptoModule.scrypt = cryptoModule.scryptSync = function() {
     const error = new Error('scrypt is not implemented by the browser crypto APIs.');
