@@ -546,6 +546,8 @@
       ['dns', 'dns.js'],
       ['dgram', 'dgram.js'],
       ['tls', 'tls.js'],
+      ['_tls_common', '_tls_common.js'],
+      ['_tls_wrap', '_tls_wrap.js'],
       ['https', 'https.js']
     ]);
 
