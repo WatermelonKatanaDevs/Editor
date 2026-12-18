@@ -355,7 +355,10 @@ filesystem.mkdirSync = function mkdirSync(dirPath, options = {}) {
   const physicalPath = resolvePhysicalPath(dirPath);
   const recursive = !!options.recursive;
 
-  if (underlying.isDirectorySync?.(physicalPath)) return undefined;
+  if (underlying.isDirectorySync?.(physicalPath)) {
+    if (recursive) return undefined;
+    throw createFSError('EEXIST', 'mkdir', dirPath, 'file already exists, mkdir');
+  }
   if (underlying.existsSync(physicalPath)) {
     throw createFSError('EEXIST', 'mkdir', dirPath, 'file already exists, mkdir');
   }
@@ -930,7 +933,16 @@ filesystem.close = function close(fd, callback) {
 };
 
 filesystem.read = function read(fd, buffer, offset, length, position, callback) {
-  if (typeof position === 'function') {
+  if (typeof offset === 'function') {
+    callback = offset;
+    offset = 0;
+    length = buffer.length;
+    position = null;
+  } else if (typeof length === 'function') {
+    callback = length;
+    length = buffer.length - (Number(offset) || 0);
+    position = null;
+  } else if (typeof position === 'function') {
     callback = position;
     position = null;
   }
@@ -1371,7 +1383,8 @@ filesystem.globSync = function globSync(pattern, options = {}) {
     };
   });
 
-  const ignoredPatterns = normalizeGlobList(options.exclude).concat(normalizeGlobList(options.ignore));
+  const excludedPatterns = typeof options.exclude === 'function' ? [] : normalizeGlobList(options.exclude);
+  const ignoredPatterns = excludedPatterns.concat(normalizeGlobList(options.ignore));
   const ignoreMatchers = ignoredPatterns.map(value => {
     const absoluteIgnore = path.isAbsolute(value) ? value : path.join(cwd, value);
     return compileGlob(path.normalize(absoluteIgnore).replace(/\\/g, '/'));
@@ -1625,7 +1638,6 @@ filesystem.promises = {
   glob: (pattern, options) => filesystem.glob(pattern, options)
 };
 
-filesystem.constants = { ...FILESYSTEM_CONSTANTS };
 filesystem.realpath.native = filesystem.realpath;
 filesystem.realpathSync.native = filesystem.realpathSync;
 
