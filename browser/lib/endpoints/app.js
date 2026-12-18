@@ -16,6 +16,10 @@
   const nodeExecution =   function nodeExecution(boot = {}) {
     const nodeEmulator = boot.nodeEmulator || {};
     const rpc = boot.rpc || (async () => { throw new Error("Worker RPC is not available"); });
+    const moduleAssetBaseUrl = String(boot.moduleAssetBaseUrl || '');
+    const fetchModuleAsset = typeof globalThis.fetch === 'function'
+      ? globalThis.fetch.bind(globalThis)
+      : null;
 
     globalThis.global = globalThis;
     globalThis.__hostOrigin = String(boot.hostOrigin || "");
@@ -2472,71 +2476,6 @@
             crypto.getRandomValues(target);
           }
           return buffer;
-        };
-
-        return module.exports;
-      })();
-
-      /**
-       * querystring
-       */
-      polyfills.querystring = (function() {
-        const module = { exports: {} };
-        const exports = module.exports;
-
-        exports.stringify = function(obj, sep, eq, options) {
-          sep = sep || '&';
-          eq = eq || '=';
-          if (!obj || typeof obj !== 'object') return '';
-
-          return Object.keys(obj)
-            .map(k => {
-              const ks = encodeURIComponent(k);
-              const val = obj[k];
-              if (Array.isArray(val)) {
-                return val.map(v => `${ks}${eq}${encodeURIComponent(v)}`).join(sep);
-              }
-              return `${ks}${eq}${encodeURIComponent(val !== undefined ? val : '')}`;
-            })
-            .filter(Boolean)
-            .join(sep);
-        };
-
-        exports.parse = function(qs, sep, eq, options) {
-          sep = sep || '&';
-          eq = eq || '=';
-          const obj = {};
-
-          if (!qs || typeof qs !== 'string') return obj;
-
-          const pairs = qs.split(sep);
-          for (const pair of pairs) {
-            const eqIdx = pair.indexOf(eq);
-            const key = eqIdx === -1 ? pair : pair.slice(0, eqIdx);
-            const val = eqIdx === -1 ? '' : pair.slice(eqIdx + eq.length);
-
-            const decodedKey = decodeURIComponent(key.replace(/\+/g, ' '));
-            const decodedVal = decodeURIComponent(val.replace(/\+/g, ' '));
-
-            if (Object.prototype.hasOwnProperty.call(obj, decodedKey)) {
-              if (!Array.isArray(obj[decodedKey])) {
-                obj[decodedKey] = [obj[decodedKey]];
-              }
-              obj[decodedKey].push(decodedVal);
-            } else {
-              obj[decodedKey] = decodedVal;
-            }
-          }
-
-          return obj;
-        };
-
-        exports.escape = function(str) {
-          return encodeURIComponent(str);
-        };
-
-        exports.unescape = function(str) {
-          return decodeURIComponent(str.replace(/\+/g, ' '));
         };
 
         return module.exports;
@@ -8928,10 +8867,9 @@
     })();
 
 
-    // Match Node's POSIX path edge cases and querystring result semantics.
-    (function finalizePathAndQuerystring() {
+    // Match Node's POSIX path edge cases.
+    (function finalizePathCompatibility() {
       const path = polyfills.path;
-      const querystring = polyfills.querystring;
 
       path.basename = function(input, suffix) {
         if (typeof input !== 'string' || input.length === 0) return '';
@@ -8976,53 +8914,7 @@
       path.toNamespacedPath = value => value;
       path.posix = path;
 
-      const decodePart = value => {
-        try { return decodeURIComponent(String(value).replace(/\+/g, ' ')); }
-        catch (_) {
-          return String(value).replace(/\+/g, ' ').replace(/%(?![0-9a-fA-F]{2})/g, '%25')
-            .replace(/%[0-9a-fA-F]{2}/g, escapeSequence => {
-              try { return decodeURIComponent(escapeSequence); } catch (_) { return escapeSequence; }
-            });
-        }
-      };
-      querystring.escape = value => encodeURIComponent(String(value));
-      querystring.unescape = decodePart;
-      querystring.parse = function(input, separator = '&', equals = '=', options = {}) {
-        const result = Object.create(null);
-        if (typeof input !== 'string' || !input) return result;
-        const maxKeys = options && Number.isFinite(options.maxKeys) ? options.maxKeys : 1000;
-        const pairs = input.split(separator);
-        const count = maxKeys > 0 ? Math.min(pairs.length, maxKeys) : pairs.length;
-        for (let index = 0; index < count; index++) {
-          const pair = pairs[index];
-          if (!pair) continue;
-          const splitAt = pair.indexOf(equals);
-          const key = decodePart(splitAt < 0 ? pair : pair.slice(0, splitAt));
-          const value = decodePart(splitAt < 0 ? '' : pair.slice(splitAt + equals.length));
-          if (Object.prototype.hasOwnProperty.call(result, key)) {
-            if (!Array.isArray(result[key])) result[key] = [result[key]];
-            result[key].push(value);
-          } else result[key] = value;
-        }
-        return result;
-      };
-      querystring.stringify = function(value, separator = '&', equals = '=', options = {}) {
-        if (value == null || typeof value !== 'object') return '';
-        const encode = options && typeof options.encodeURIComponent === 'function'
-          ? options.encodeURIComponent
-          : querystring.escape;
-        const parts = [];
-        for (const key of Object.keys(value)) {
-          const values = Array.isArray(value[key]) ? value[key] : [value[key]];
-          for (const item of values) {
-            if (item === undefined) continue;
-            parts.push(encode(key) + equals + encode(item == null ? '' : String(item)));
-          }
-        }
-        return parts.join(separator);
-      };
-      querystring.encode = querystring.stringify;
-      querystring.decode = querystring.parse;
+
     })();
 
 
@@ -9878,6 +9770,14 @@
       ['internal/filesystem', runtimeServices.fileSystem],
       ['internal/server-registry', runtimeServices.serverRegistry]
     ]);
+    const builtinModuleAssets = new Map([
+      ['querystring', 'querystring.js']
+    ]);
+    if (polyfills.module) {
+      const builtinModules = new Set(polyfills.module.builtinModules || []);
+      for (const moduleName of builtinModuleAssets.keys()) builtinModules.add(moduleName);
+      polyfills.module.builtinModules = [...builtinModules];
+    }
 
     function getBuiltinPolyfill(specifier) {
       // Resolve private runtime capabilities before public Node built-ins.
@@ -10014,6 +9914,21 @@
       const builtin = getBuiltinPolyfill(moduleSpecifier);
       if (builtin) {
         return { isBuiltin: true, exports: builtin };
+      }
+
+      const cleanSpecifier = moduleSpecifier.startsWith('node:')
+        ? moduleSpecifier.slice(5)
+        : moduleSpecifier;
+      const builtinAsset = builtinModuleAssets.get(cleanSpecifier);
+      if (builtinAsset) {
+        if (!moduleAssetBaseUrl) {
+          throw new Error(`Cannot load Node built-in '${moduleSpecifier}': the module asset base URL was not configured.`);
+        }
+        return {
+          isBuiltinAsset: true,
+          resolvedPath: `node:${cleanSpecifier}`,
+          assetUrl: new URL(builtinAsset, moduleAssetBaseUrl).href
+        };
       }
 
       let targetPath = '';
@@ -10402,8 +10317,18 @@
         return location;
       }
 
-      const rawSource = filesystem.readFileSync(location.zipPath, 'utf8');
-      const moduleIsESM = await isESModulePath(resolvedPath);
+      let rawSource;
+      if (location.isBuiltinAsset) {
+        if (!fetchModuleAsset) throw new Error('Native fetch is unavailable for Node built-in module assets.');
+        const response = await fetchModuleAsset(location.assetUrl, { credentials: 'same-origin' });
+        if (!response.ok) {
+          throw new Error(`Failed to load Node built-in module '${moduleSpecifier}' (${response.status} ${response.statusText}).`);
+        }
+        rawSource = await response.text();
+      } else {
+        rawSource = filesystem.readFileSync(location.zipPath, 'utf8');
+      }
+      const moduleIsESM = location.isBuiltinAsset ? false : await isESModulePath(resolvedPath);
 
       // Reserve module container
       const moduleObj = { exports: {} };
@@ -12504,13 +12429,18 @@
       let currentPageUrl = 'http://127.0.0.1/';
       try { currentPageUrl = new URL(hostOrigin + '/').href.replace(/\/$/, '/') + ''; } catch (_) {}
       let moduleParserUrls = {};
+      let moduleAssetBaseUrl = String(this.options?.moduleAssetBaseUrl || '');
       try {
-        const emulatorScript = Array.from(document.scripts || []).map(script => script.src).find(src => /\/browser\/lib\//.test(src));
+        const emulatorScript = Array.from(document.scripts || []).map(script => script.src)
+          .find(src => /\/lib\/endpoints\/app\.js(?:[?#]|$)/.test(src));
         if (emulatorScript) {
           moduleParserUrls = {
             acorn: new URL('../external/acorn.js', emulatorScript).href,
             astring: new URL('../external/astring.js', emulatorScript).href
           };
+          if (!moduleAssetBaseUrl) {
+            moduleAssetBaseUrl = new URL('node-polyfills/', emulatorScript).href;
+          }
         }
       } catch (_) {}
       if (!moduleParserUrls.acorn || !moduleParserUrls.astring) {
@@ -12536,6 +12466,7 @@
         filesystemRevision: Number(this.filesystem?.revision) || 0,
         enableESModules: true,
         moduleParserUrls,
+        moduleAssetBaseUrl,
         capabilityToken: this._capabilityToken,
         nodeExecution: `(${nodeExecution.toString()})`
       };
