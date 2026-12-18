@@ -4005,7 +4005,108 @@
       });
     }
 
+    _handleResponseStreamMessage(message) {
+      const streamId = message.streamId;
+      if (this._cancelledResponseStreams.has(streamId)) {
+        try {
+          this.worker?.postMessage({ type: 'rpcStreamCancel', streamId, reason: 'Response stream is no longer needed.' });
+        } catch (_) {}
+        return;
+      }
+
+      const state = this._responseStreams.get(streamId);
+      if (!state) {
+        let pending = this._pendingResponseStreamMessages.get(streamId);
+        if (!pending) this._pendingResponseStreamMessages.set(streamId, pending = []);
+        pending.push(message);
+        return;
+      }
+
+      if (message.type === 'rpcStreamChunk') {
+        state.queue.push(new Uint8Array(message.chunk || new ArrayBuffer(0)));
+      } else if (message.type === 'rpcStreamEnd') {
+        state.ended = true;
+      } else if (message.type === 'rpcStreamError') {
+        state.error = Object.assign(
+          new Error(message.error?.message || 'Node response stream failed'),
+          message.error || {}
+        );
+      }
+
+      this._deliverResponseStream(state);
+    }
+
+    _deliverResponseStream(state) {
+      if (!state.controller || !state.waitingPull) return;
+
+      if (state.queue.length) {
+        const chunk = state.queue.shift();
+        state.waitingPull = false;
+        try {
+          state.controller.enqueue(chunk);
+          this.worker?.postMessage({
+            type: 'rpcStreamAck',
+            streamId: state.streamId
+          });
+        } catch (error) {
+          try { state.controller.error(error); } catch (_) {}
+          this._cleanupResponseStream(state);
+        }
+        return;
+      }
+
+      if (state.error) {
+        state.waitingPull = false;
+        try { state.controller.error(state.error); } catch (_) {}
+        this._cleanupResponseStream(state);
+        return;
+      }
+
+      if (state.ended) {
+        state.waitingPull = false;
+        try { state.controller.close(); } catch (_) {}
+        this._cleanupResponseStream(state);
+      }
+    }
+
+    _cleanupResponseStream(state) {
+      this._responseStreams.delete(state.streamId);
+      this._pendingResponseStreamMessages.delete(state.streamId);
+    }
+
+    _cancelResponseStream(state, reason) {
+      if (state.cancelled || state.ended || state.error) return;
+      state.cancelled = true;
+      this._cancelledResponseStreams.add(state.streamId);
+      this._cleanupResponseStream(state);
+      try {
+        this.worker?.postMessage({
+          type: 'rpcStreamCancel',
+          streamId: state.streamId,
+          reason: String(reason?.message || reason || '')
+        });
+      } catch (_) {}
+    }
+
+    _failResponseStreams(error) {
+      for (const state of this._responseStreams.values()) {
+        state.error = error;
+        if (state.controller) {
+          try { state.controller.error(error); } catch (_) {}
+        }
+      }
+      this._responseStreams.clear();
+      this._pendingResponseStreamMessages.clear();
+    }
+
     _handleWorkerMessage(message) {
+      if (message.type === 'rpcStreamChunk' ||
+          message.type === 'rpcStreamEnd' ||
+          message.type === 'rpcStreamError') {
+        this._handleResponseStreamMessage(message);
+        return;
+      }
+
       if (message.type === 'rpcResult') {
         const pending = this._rpcPending.get(message.id);
         if (!pending) return;
