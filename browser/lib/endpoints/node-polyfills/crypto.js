@@ -292,7 +292,7 @@ function toBytes(value, encoding) {
   }
 
   function normalizeAlgorithm(algorithm) {
-    const name = String(algorithm || 'sha256').toLowerCase().replace(/[-_]/g, '');
+    const name = String(algorithm === undefined ? 'sha256' : algorithm).toLowerCase().replace(/[-_]/g, '');
     if (name === 'sha' || name === 'sha1') return 'sha1';
     if (name === 'sha256') return 'sha256';
     if (name === 'md5') return 'md5';
@@ -420,26 +420,50 @@ function toBytes(value, encoding) {
   };
 
   cryptoModule.pbkdf2 = function(password, salt, iterations, keyLength, digest, callback) {
-    if (typeof digest === 'function') { callback = digest; digest = 'sha256'; }
-    const algorithm = normalizeAlgorithm(digest || 'sha1');
+    if (typeof digest === 'function') {
+      callback = digest;
+      digest = undefined;
+    }
+    if (callback !== undefined && typeof callback !== 'function') {
+      const error = new TypeError('The "callback" argument must be of type function.');
+      error.code = 'ERR_INVALID_ARG_TYPE';
+      throw error;
+    }
+
+    const options = normalizePbkdf2Options(password, salt, iterations, keyLength, digest);
     const work = async () => {
-      if (!globalThis.crypto?.subtle) throw new Error('Web Crypto PBKDF2 is unavailable in this browser.');
-      const key = await globalThis.crypto.subtle.importKey(
-        'raw',
-        toBytes(password),
-        'PBKDF2',
-        false,
-        ['deriveBits']
+      const subtle = globalThis.crypto?.subtle;
+      if (subtle && options.algorithm !== 'md5') {
+        const key = await subtle.importKey(
+          'raw',
+          options.passwordBytes,
+          'PBKDF2',
+          false,
+          ['deriveBits']
+        );
+        const hash = options.algorithm === 'sha1' ? 'SHA-1' : 'SHA-256';
+        const bits = await subtle.deriveBits({
+          name: 'PBKDF2',
+          salt: options.saltBytes,
+          iterations: options.iterations,
+          hash
+        }, key, options.keyLength * 8);
+        return BufferClass.from(new Uint8Array(bits));
+      }
+
+      return derivePbkdf2Bytes(
+        options.passwordBytes,
+        options.saltBytes,
+        options.iterations,
+        options.keyLength,
+        options.algorithm
       );
-      const bits = await globalThis.crypto.subtle.deriveBits({
-        name: 'PBKDF2',
-        salt: toBytes(salt),
-        iterations: Number(iterations),
-        hash: algorithm.toUpperCase().replace('SHA', 'SHA-')
-      }, key, Number(keyLength) * 8);
-      return BufferClass.from(new Uint8Array(bits));
     };
-    if (callback) { work().then(value => callback(null, value), callback); return; }
+
+    if (callback) {
+      work().then(value => callback(null, value), callback);
+      return;
+    }
     return work();
   };
   function normalizePbkdf2Options(password, salt, iterations, keyLength, digest) {
