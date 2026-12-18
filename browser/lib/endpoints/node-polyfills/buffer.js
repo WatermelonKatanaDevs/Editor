@@ -359,7 +359,7 @@ function applyTo(BufferClass) {
           const pattern = BufferClass.from(value, encoding);
           if (!pattern.length) throw new TypeError('The value argument is an empty string or Buffer.');
           for (let index = from; index < to; index++) this[index] = pattern[(index - from) % pattern.length];
-        } else this.subarray(from, to).fill(Number(value) & 255);
+        } else Uint8Array.prototype.fill.call(this, Number(value) & 255, from, to);
         return this;
       };
       for (const [name, size, setter, getter] of [
