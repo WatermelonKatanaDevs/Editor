@@ -3,6 +3,19 @@
 module.exports = (function() {
         const module = { exports: {} };
         const EventEmitter = require('events');
+        const runtimeBridge = require('editor:runtime-bridge');
+
+        function bindPromiseHandler(callback, domain = runtimeBridge.domainContext.active) {
+          if (!domain) return callback;
+
+          if (typeof runtimeBridge.domainContext.bindPromiseHandler === 'function') {
+            return runtimeBridge.domainContext.bindPromiseHandler(domain, callback);
+          }
+
+          return function(...args) {
+            return runtimeBridge.domainContext.runInScope(domain, callback, this, args);
+          };
+        }
 
         function Stream() {
           EventEmitter.call(this);
@@ -918,7 +931,10 @@ function applyTo(targetStream, BufferClass = require('buffer').Buffer) {
         });
 
         if (callback) {
-          promise.then(() => callback(null), callback);
+          const callbackDomain = runtimeBridge.domainContext.active;
+          const onSuccess = bindPromiseHandler(() => callback(null), callbackDomain);
+          const onError = bindPromiseHandler(callback, callbackDomain);
+          promise.then(onSuccess, onError);
           return last;
         }
         return promise;
