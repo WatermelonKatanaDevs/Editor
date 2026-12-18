@@ -1,12 +1,26 @@
-// Node.js HTTP polyfill module shared by the Worker and legacy iframe runtimes.
+// Node.js HTTP built-in module.
 
-// Runtime dependencies are supplied by the isolated Node emulator at installation time.
+// The runtime loads this file through its ordinary CommonJS module loader.
 
-export function createCore({ polyfills, activeServers, nodeEmulator }) {
+const polyfills = globalThis.polyfills;
+
+const activeServers = globalThis.activeServers;
+
+const nodeEmulator = globalThis.nodeEmulator;
+
+const HTTP_POLYFILL_HOOKS = Symbol.for('watermelonkatanadevs.httpPolyfillHooks');
+
+if (!polyfills || !activeServers || !nodeEmulator) {
+
+  throw new Error('The Node HTTP polyfill runtime is not initialized.');
+
+}
+
+function createCore({ polyfills, activeServers, nodeEmulator }) {
         const module = { exports: {} };
         const exports = module.exports;
-        const EventEmitter = polyfills.events;
-        const Stream = polyfills.stream;
+        const EventEmitter = require('events');
+        const Stream = require('stream');
 
         // Node standard HTTP methods list required by the 'methods' npm package
         exports.METHODS = [
@@ -282,7 +296,7 @@ export function createCore({ polyfills, activeServers, nodeEmulator }) {
 
       }
 
-export function installClient({ polyfills }) {
+function installClient({ polyfills }) {
         const http = polyfills.http;
         const https = polyfills.https;
         const BufferClass = polyfills.buffer.Buffer;
@@ -436,7 +450,7 @@ export function installClient({ polyfills }) {
       }
       }
 
-export function finalizeStreams({ polyfills }) {
+function finalizeStreams({ polyfills }) {
       const http = polyfills.http;
       const stream = polyfills.stream;
       const IncomingMessage = http.IncomingMessage;
@@ -545,7 +559,7 @@ export function finalizeStreams({ polyfills }) {
 
       }
 
-export function installHeaderMetadata({ polyfills }) {
+function installHeaderMetadata({ polyfills }) {
       const http = polyfills.http;
       if (http) {
         const TOKEN = new RegExp("^[!#$%&'*+.^_|~0-9A-Za-z-]+$");
@@ -600,7 +614,7 @@ export function installHeaderMetadata({ polyfills }) {
 
       }
 
-export function validateOutgoingHeaders({ polyfills }) {
+function validateOutgoingHeaders({ polyfills }) {
       const http = polyfills.http;
       const https = polyfills.https;
       if (!http?.request || !http.validateHeaderName || !http.validateHeaderValue) return;
@@ -650,3 +664,16 @@ export function validateOutgoingHeaders({ polyfills }) {
       }
 
       }
+
+const http = createCore({ polyfills, activeServers, nodeEmulator });
+
+polyfills.http = http;
+
+Object.defineProperty(http, HTTP_POLYFILL_HOOKS, {
+
+  value: { installClient, finalizeStreams, installHeaderMetadata, validateOutgoingHeaders }
+
+});
+
+module.exports = http;
+
