@@ -1587,97 +1587,7 @@
       /**
        * url
        */
-      polyfills.url = (function() {
-        const module = { exports: {} };
-        const exports = module.exports;
-
-        exports.parse = function(urlString, parseQueryString, slashesDenoteHost) {
-          try {
-            // Use standard browser URL parser as underlying engine
-            const base = 'http://localhost';
-            const parsed = new URL(urlString, base);
-
-            const queryObj = {};
-            if (parseQueryString) {
-              parsed.searchParams.forEach((val, key) => {
-                if (queryObj[key]) {
-                  if (Array.isArray(queryObj[key])) {
-                    queryObj[key].push(val);
-                  } else {
-                    queryObj[key] = [queryObj[key], val];
-                  }
-                } else {
-                  queryObj[key] = val;
-                }
-              });
-            }
-
-            return {
-              href: urlString,
-              protocol: urlString.includes('://') ? parsed.protocol : null,
-              slashes: urlString.includes('://'),
-              auth: parsed.username ? `${parsed.username}:${parsed.password}` : null,
-              host: parsed.host,
-              hostname: parsed.hostname,
-              port: parsed.port || null,
-              search: parsed.search || null,
-              query: parseQueryString ? queryObj : (parsed.search ? parsed.search.slice(1) : null),
-              pathname: parsed.pathname,
-              path: parsed.pathname + parsed.search,
-              hash: parsed.hash || null
-            };
-          } catch (e) {
-            // Fallback for relative or partial paths
-            const queryIdx = urlString.indexOf('?');
-            const pathname = queryIdx !== -1 ? urlString.slice(0, queryIdx) : urlString;
-            const search = queryIdx !== -1 ? urlString.slice(queryIdx) : null;
-
-            return {
-              href: urlString,
-              pathname: pathname,
-              search: search,
-              path: urlString,
-              query: parseQueryString && search ? parseSearchParams(search.slice(1)) : (search ? search.slice(1) : null)
-            };
-          }
-        };
-
-        function parseSearchParams(searchStr) {
-          const obj = {};
-          const params = new URLSearchParams(searchStr);
-          params.forEach((val, key) => {
-            obj[key] = val;
-          });
-          return obj;
-        }
-
-        exports.format = function(urlObj) {
-          if (typeof urlObj === 'string') return urlObj;
-          let out = urlObj.pathname || '';
-          if (urlObj.search) {
-            out += urlObj.search;
-          } else if (urlObj.query && typeof urlObj.query === 'object') {
-            const params = new URLSearchParams(urlObj.query).toString();
-            if (params) out += '?' + params;
-          }
-          return out;
-        };
-
-        exports.resolve = function(from, to) {
-          try {
-            const base = new URL(from, 'http://localhost');
-            const resolved = new URL(to, base);
-            return resolved.pathname + resolved.search;
-          } catch (e) {
-            return to;
-          }
-        };
-
-        exports.URL = globalThis.URL;
-        exports.URLSearchParams = globalThis.URLSearchParams;
-
-        return module.exports;
-      })();
+      polyfills.url = {};
 
       /**
        * http
@@ -1960,183 +1870,12 @@
       /**
        * zlib
        */
-      polyfills.zlib = (function() {
-        const module = { exports: {} };
-        const exports = module.exports;
-        const Stream = polyfills.stream;
-
-        // Base Zlib class inheriting from stream.Transform (or fallback to stream.Stream)
-        function ZlibBase() {
-          const BaseStream = (Stream && Stream.Transform) ? Stream.Transform : Stream.Stream;
-          if (BaseStream) {
-            BaseStream.call(this);
-          }
-        }
-        
-        const BaseStreamProto = (Stream && Stream.Transform) ? Stream.Transform.prototype : (Stream ? Stream.Stream.prototype : null);
-        if (BaseStreamProto) {
-          Object.setPrototypeOf(ZlibBase.prototype, BaseStreamProto);
-        }
-
-        // Pass-through mock implementation for streams in case something tries to pipe to them
-        ZlibBase.prototype._transform = function(chunk, encoding, callback) {
-          if (typeof this.push === 'function') this.push(chunk);
-          if (callback) callback();
-        };
-        ZlibBase.prototype.write = function(chunk, encoding, callback) {
-          if (typeof this.push === 'function') this.push(chunk);
-          if (callback) callback();
-          return true;
-        };
-        ZlibBase.prototype.end = function(chunk, encoding, callback) {
-          if (chunk) this.write(chunk, encoding);
-          if (typeof this.emit === 'function') this.emit('end');
-          if (callback) callback();
-        };
-
-        // Standard zlib stream classes used by Node
-        const classNames = [
-          'Gzip', 'Gunzip', 'Deflate', 'Inflate', 'DeflateRaw', 'InflateRaw', 'Unzip'
-        ];
-
-        classNames.forEach(name => {
-          const Ctor = function(options) {
-            ZlibBase.call(this);
-          };
-          Object.setPrototypeOf(Ctor.prototype, ZlibBase.prototype);
-          
-          // Export the class
-          exports[name] = Ctor;
-          
-          // Export the factory method
-          exports['create' + name] = function(options) {
-            return new Ctor(options);
-          };
-        });
-
-        // Common constants referenced by Express middlewares (like 'compression')
-        exports.constants = {
-          Z_OK: 0,
-          Z_STREAM_END: 1,
-          Z_NEED_DICT: 2,
-          Z_ERRNO: -1,
-          Z_STREAM_ERROR: -2,
-          Z_DATA_ERROR: -3,
-          Z_MEM_ERROR: -4,
-          Z_BUF_ERROR: -5,
-          Z_VERSION_ERROR: -6,
-          Z_NO_COMPRESSION: 0,
-          Z_BEST_SPEED: 1,
-          Z_BEST_COMPRESSION: 9,
-          Z_DEFAULT_COMPRESSION: -1
-        };
-
-        // Mock static methods
-        exports.gzip = exports.gzipSync = function(buffer, options, callback) {
-          const cb = typeof options === 'function' ? options : callback;
-          if (cb) cb(null, buffer);
-          return buffer;
-        };
-        exports.gunzip = exports.gunzipSync = exports.gzipSync;
-        exports.deflate = exports.deflateSync = exports.gzipSync;
-        exports.inflate = exports.inflateSync = exports.gzipSync;
-
-        return module.exports;
-      })();
+      polyfills.zlib = {};
 
       /**
        * crypto
        */
-      polyfills.crypto = (function() {
-        const module = { exports: {} };
-        const exports = module.exports;
-
-        // Simple hashing fallback for browser environments
-        function simpleHash(str) {
-          let hash = 0;
-          for (let i = 0; i < str.length; i++) {
-            const char = str.charCodeAt(i);
-            hash = ((hash << 5) - hash) + char;
-            hash |= 0; // Convert to 32bit integer
-          }
-          return Math.abs(hash).toString(16);
-        }
-
-        function Hash(algorithm) {
-          this.algorithm = algorithm;
-          this.buffer = [];
-        }
-
-        Hash.prototype.update = function(data) {
-          if (data) {
-            if (typeof data !== 'string') {
-              data = new TextDecoder().decode(data);
-            }
-            this.buffer.push(data);
-          }
-          return this;
-        };
-
-        Hash.prototype.digest = function(encoding) {
-          const combined = this.buffer.join('');
-          const rawHash = simpleHash(combined);
-          
-          // Pad out to resemble standard hex output length
-          const hex = (rawHash + '1234567890abcdef1234567890abcdef').slice(0, 32);
-
-          if (encoding === 'base64') {
-            try {
-              return btoa(hex);
-            } catch (e) {
-              return hex;
-            }
-          }
-          return hex;
-        };
-
-        exports.createHash = function(algorithm) {
-          return new Hash(algorithm || 'sha1');
-        };
-
-        exports.createHmac = function(algorithm, key) {
-          return exports.createHash(algorithm);
-        };
-
-        exports.randomBytes = function(size, callback) {
-          const bytes = new Uint8Array(size);
-          if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-            crypto.getRandomValues(bytes);
-          } else {
-            for (let i = 0; i < size; i++) {
-              bytes[i] = Math.floor(Math.random() * 256);
-            }
-          }
-
-          if (callback) {
-            callback(null, bytes);
-            return;
-          }
-
-          // Support Node's buffer/object output wrapper if needed
-          return {
-            toString: (enc) => {
-              let hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
-              return enc === 'base64' ? btoa(hex) : hex;
-            },
-            buffer: bytes
-          };
-        };
-
-        exports.randomFillSync = function(buffer, offset, size) {
-          const target = buffer.subarray ? buffer.subarray(offset, offset + size) : buffer;
-          if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-            crypto.getRandomValues(target);
-          }
-          return buffer;
-        };
-
-        return module.exports;
-      })();
+      polyfills.crypto = {};
 
       /**
        * net
@@ -8285,13 +8024,19 @@
     Object.setPrototypeOf(legacyUtil, extractedUtil);
     polyfills.util = extractedUtil;
     const extractedUrl = await requireModule('url');
-    Object.assign(extractedUrl, polyfills.url);
+    const legacyUrl = polyfills.url;
+    Object.assign(extractedUrl, legacyUrl);
+    Object.setPrototypeOf(legacyUrl, extractedUrl);
     polyfills.url = extractedUrl;
     const extractedCrypto = await requireModule('crypto');
-    Object.assign(extractedCrypto, polyfills.crypto);
+    const legacyCrypto = polyfills.crypto;
+    Object.assign(extractedCrypto, legacyCrypto);
+    Object.setPrototypeOf(legacyCrypto, extractedCrypto);
     polyfills.crypto = extractedCrypto;
     const extractedZlib = await requireModule('zlib');
-    Object.assign(extractedZlib, polyfills.zlib);
+    const legacyZlib = polyfills.zlib;
+    Object.assign(extractedZlib, legacyZlib);
+    Object.setPrototypeOf(legacyZlib, extractedZlib);
     polyfills.zlib = extractedZlib;
     polyfills.perf_hooks = await requireModule('perf_hooks');
     const extractedEvents = await requireModule('events');
