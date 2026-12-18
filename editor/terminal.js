@@ -101,6 +101,7 @@
       if (!pending || (requestId != null && pending.requestId !== requestId)) return false;
 
       this.pendingInput = null;
+      if (this.input) this.input.value = '';
       this.restoreInput();
       const error = new Error('The terminal input request was cancelled.');
       error.name = 'AbortError';
