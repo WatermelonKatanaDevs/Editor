@@ -3195,19 +3195,25 @@
 
       try {
         while (!state.cancelled) {
-          const result = await state.reader.read();
-          if (result.done) {
-            if (!state.cancelled) self.postMessage({ type: 'rpcStreamEnd', streamId });
-            return;
+          if (!state.pendingChunk) {
+            const result = await state.reader.read();
+            if (result.done) {
+              if (!state.cancelled) self.postMessage({ type: 'rpcStreamEnd', streamId });
+              return;
+            }
+
+            state.pendingChunk = result.value instanceof Uint8Array
+              ? result.value
+              : new Uint8Array(result.value);
+            state.pendingOffset = 0;
           }
 
-          const value = result.value;
-          const bytes = value instanceof Uint8Array
-            ? value
-            : new Uint8Array(value);
+          const bytes = state.pendingChunk;
+          const start = state.pendingOffset;
+          const end = Math.min(start + 65536, bytes.byteLength);
           const chunk = bytes.buffer.slice(
-            bytes.byteOffset,
-            bytes.byteOffset + bytes.byteLength
+            bytes.byteOffset + start,
+            bytes.byteOffset + end
           );
 
           const acknowledged = await new Promise((resolve, reject) => {
@@ -3221,6 +3227,12 @@
           });
           state.ackResolve = null;
           if (!acknowledged) break;
+
+          state.pendingOffset = end;
+          if (end >= bytes.byteLength) {
+            state.pendingChunk = null;
+            state.pendingOffset = 0;
+          }
         }
       } catch (error) {
         if (!state.cancelled) {
@@ -3555,6 +3567,8 @@
           }
 
           state.cancelled = true;
+          state.pendingChunk = null;
+          state.pendingOffset = 0;
           const resolve = state.ackResolve;
           state.ackResolve = null;
           resolve?.(false);
@@ -4322,7 +4336,9 @@
             this._networkResponseStreams.set(streamId, {
               requestId,
               reader: response.body.getReader(),
-              controller
+              controller,
+              pendingChunk: null,
+              pendingOffset: 0
             });
           } else {
             this._networkRequestControllers.delete(requestId);
@@ -4346,22 +4362,32 @@
         if (!state) return { done: true };
 
         try {
-          const result = await state.reader.read();
-          if (result.done) {
-            this._networkResponseStreams.delete(streamId);
-            this._networkRequestControllers.delete(state.requestId);
-            try { state.reader.releaseLock(); } catch (_) {}
-            return { done: true };
+          if (!state.pendingChunk) {
+            const result = await state.reader.read();
+            if (result.done) {
+              this._networkResponseStreams.delete(streamId);
+              this._networkRequestControllers.delete(state.requestId);
+              try { state.reader.releaseLock(); } catch (_) {}
+              return { done: true };
+            }
+            state.pendingChunk = result.value instanceof Uint8Array
+              ? result.value
+              : new Uint8Array(result.value);
+            state.pendingOffset = 0;
           }
 
-          const value = result.value;
-          const bytes = value instanceof Uint8Array
-            ? value
-            : new Uint8Array(value);
+          const bytes = state.pendingChunk;
+          const start = state.pendingOffset;
+          const end = Math.min(start + 65536, bytes.byteLength);
           const chunk = bytes.buffer.slice(
-            bytes.byteOffset,
-            bytes.byteOffset + bytes.byteLength
+            bytes.byteOffset + start,
+            bytes.byteOffset + end
           );
+          state.pendingOffset = end;
+          if (end >= bytes.byteLength) {
+            state.pendingChunk = null;
+            state.pendingOffset = 0;
+          }
           return { done: false, chunk };
         } catch (error) {
           this._networkResponseStreams.delete(streamId);
@@ -4383,6 +4409,8 @@
           .filter(([, state]) => state.requestId === requestId);
         await Promise.all(matchingStreams.map(async ([streamId, state]) => {
           this._networkResponseStreams.delete(streamId);
+          state.pendingChunk = null;
+          state.pendingOffset = 0;
           try {
             await state.reader.cancel(reason);
           } catch (_) {
@@ -4604,6 +4632,8 @@
       }
       this._networkRequestControllers.clear();
       for (const state of this._networkResponseStreams.values()) {
+        state.pendingChunk = null;
+        state.pendingOffset = 0;
         Promise.resolve(state.reader.cancel(networkAbortError))
           .catch(() => {})
           .finally(() => {
