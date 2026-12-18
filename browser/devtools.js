@@ -1811,7 +1811,8 @@ var DevToolsInternal = {
       }
 
       const responseBodyAllowed = ![204, 205, 304].includes(response.status);
-      const reqres = preview.complete && typeof Response === 'function'
+      const responseCanBeRecreated = Number(response.status) >= 200 && Number(response.status) <= 599;
+      const reqres = preview.complete && responseCanBeRecreated && typeof Response === 'function'
         ? new Response(responseBodyAllowed && preview.bytes.byteLength ? preview.bytes : null, {
           status: response.status,
           statusText: response.statusText,
@@ -3156,7 +3157,7 @@ var DevToolsInternal = {
       if (text == null) {
         try {
           const size = Number(response.headers?.get?.('content-length')) || 0;
-          if (!size || size <= 16 * 1024 * 1024) text = await response.clone().text();
+          if (size > 0 && size <= 16 * 1024 * 1024) text = await response.clone().text();
         } catch(e) {}
       }
       if (text == null) return;
