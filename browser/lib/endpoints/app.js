@@ -3666,6 +3666,9 @@
       this._responseStreams = new Map();
       this._pendingResponseStreamMessages = new Map();
       this._cancelledResponseStreams = new Set();
+      this._networkRequestControllers = new Map();
+      this._networkResponseStreams = new Map();
+      this._networkResponseStreamId = 1;
       this._terminalInputHandler = null;
       this._terminalInputOwner = null;
       this._socketBridges = new Map();
