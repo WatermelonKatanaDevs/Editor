@@ -5102,7 +5102,6 @@
       };
       polyfills['timers/promises'] ||= polyfills.timers.promises;
       polyfills['dns/promises'] ||= polyfills.dns.promises;
-      polyfills['readline/promises'] ||= {};
       polyfills['path/posix'] ||= polyfills.path.posix || polyfills.path;
       polyfills['path/win32'] ||= polyfills.path.win32;
       polyfills['util/types'] = polyfills.util.types;
