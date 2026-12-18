@@ -4733,17 +4733,46 @@
         copyFile: async (sourcePath, destinationPath, flags) => fs.copyFileSync(sourcePath, destinationPath, flags),
         access: async (filePath, mode) => fs.accessSync(filePath, mode),
         realpath: async filePath => fs.realpathSync(filePath),
-        mkdtemp: async prefix => {
-          const name = String(prefix) + Math.random().toString(36).slice(2, 10);
-          fs.mkdirSync(name, { recursive: true });
-          return name;
-        }
+        mkdtemp: async (prefix, options) => fs.mkdtempSync(prefix, options)
       };
       fs.constants ||= { F_OK:0, R_OK:4, W_OK:2, X_OK:1, COPYFILE_EXCL:1, COPYFILE_FICLONE:2, COPYFILE_FICLONE_FORCE:4 };
-      fs.mkdtempSync ||= prefix => {
-        const name = String(prefix) + Math.random().toString(36).slice(2, 10);
-        fs.mkdirSync(name, { recursive: true });
-        return name;
+
+      // Match Node's mkdtemp contract: the parent must already exist, the
+      // generated directory must be unique, and collisions must be retried.
+      fs.mkdtempSync ||= function(prefix, options = {}) {
+        if (typeof prefix !== 'string' && !BufferClass.isBuffer(prefix)) {
+          throw new TypeError('The "prefix" argument must be of type string or an instance of Buffer.');
+        }
+        const prefixString = String(prefix);
+        if (!prefixString) throw new TypeError('The "prefix" argument must not be empty.');
+        const encoding = typeof options === 'string' ? options : options.encoding || 'utf8';
+        const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+        const randomBytes = new Uint8Array(6);
+        for (let attempt = 0; attempt < 128; attempt++) {
+          globalThis.crypto.getRandomValues(randomBytes);
+          let suffix = '';
+          for (const byte of randomBytes) suffix += alphabet[byte % alphabet.length];
+          const candidate = prefixString + suffix;
+          try {
+            fs.mkdirSync(candidate);
+            return encoding === 'buffer' ? BufferClass.from(candidate) : BufferClass.from(candidate).toString(encoding);
+          } catch (error) {
+            if (error.code !== 'EEXIST') throw error;
+          }
+        }
+        const error = new Error('EEXIST: too many attempts to create a unique temporary directory');
+        error.code = 'EEXIST';
+        error.syscall = 'mkdtemp';
+        error.path = prefixString;
+        throw error;
+      };
+      fs.mkdtemp = function(prefix, options, callback) {
+        if (typeof options === 'function') { callback = options; options = undefined; }
+        if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+        queueMicrotask(() => {
+          try { callback(null, fs.mkdtempSync(prefix, options)); }
+          catch (error) { callback(error); }
+        });
       };
 
       // Improve util.inspect without serializing away Maps, Sets, Errors or cycles.
