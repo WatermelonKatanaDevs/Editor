@@ -96,7 +96,7 @@ function applyTo(targetCrypto) {
     return buffer;
   };
 
-cryptoModule.randomFill = function(buffer, offset, size, callback) {
+  cryptoModule.randomFill = function(buffer, offset, size, callback) {
     if (typeof offset === 'function') {
       callback = offset;
       offset = undefined;
