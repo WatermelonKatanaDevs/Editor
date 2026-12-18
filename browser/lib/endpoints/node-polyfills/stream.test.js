@@ -58,6 +58,17 @@ test('constructors retain their intended prototype relationships', () => {
   assert.strictEqual(Duplex.prototype.end, Writable.prototype.end);
   assert.strictEqual(Duplex.prototype.destroy, Writable.prototype.destroy);
   assert.strictEqual(Readable.prototype.pipe, Stream.prototype.pipe);
+  assert.equal(typeof stream.pipeline, 'function');
+  assert.equal(typeof stream.finished, 'function');
+  assert.equal(typeof stream.promises.pipeline, 'function');
+  assert.equal(typeof stream.promises.finished, 'function');
+  assert.equal(typeof stream.addAbortSignal, 'function');
+  assert.equal(typeof stream.isDestroyed, 'function');
+  assert.equal(typeof stream.isDisturbed, 'function');
+  assert.equal(typeof stream.isErrored, 'function');
+  assert.equal(typeof stream.isReadable, 'function');
+  assert.equal(typeof stream.isWritable, 'function');
+  assert.equal(typeof stream.isFinished, 'function');
 });
 
 test('Readable.from preserves iteration and readable buffering', async () => {
@@ -218,6 +229,44 @@ test('Duplex.fromWeb composes the readable and writable adapters', async () => {
 });
 
 
+
+test('pipeline and finished utilities retain their public behavior', async () => {
+  const received = [];
+  const transform = new Transform({
+    objectMode: true,
+    transform(chunk, encoding, callback) {
+      callback(null, String(chunk).toUpperCase());
+    }
+  });
+  const destination = new Writable({
+    objectMode: true,
+    write(chunk, encoding, callback) {
+      received.push(chunk);
+      callback();
+    }
+  });
+
+  const result = await stream.promises.pipeline(
+    Readable.from(['one', 'two']),
+    transform,
+    destination
+  );
+
+  assert.strictEqual(result, destination);
+  assert.deepEqual(received, ['ONE', 'TWO']);
+
+  const writable = new Writable({
+    objectMode: true,
+    write(chunk, encoding, callback) {
+      callback();
+    }
+  });
+  const completion = stream.promises.finished(writable, { readable: false });
+  writable.end('complete');
+  await completion;
+  assert.equal(writable.writableFinished, true);
+});
+
 test('Readable.wrap retains legacy stream compatibility', async () => {
   const legacy = new EventEmitter();
   const readable = new Readable({ objectMode: true }).wrap(legacy);
@@ -231,7 +280,12 @@ test('Readable.wrap retains legacy stream compatibility', async () => {
 
 test('readable, writable, and duplex toWeb adapters remain available', async () => {
   const { ReadableStream, WritableStream } = require('node:stream/web');
+  const previousReadableStream = globalThis.ReadableStream;
+  const previousWritableStream = globalThis.WritableStream;
+  globalThis.ReadableStream = ReadableStream;
+  globalThis.WritableStream = WritableStream;
 
+  try {
   const readableWeb = Readable.toWeb(Readable.from(['readable-to-web']));
   assert.ok(readableWeb instanceof ReadableStream);
   const readableReader = readableWeb.getReader();
@@ -276,6 +330,12 @@ test('readable, writable, and duplex toWeb adapters remain available', async () 
   assert.deepEqual(await duplexReader.read(), { value: 'duplex-readable', done: false });
   assert.equal((await duplexReader.read()).done, true);
   assert.deepEqual(duplexWritten, ['duplex-writable']);
+  } finally {
+    if (previousReadableStream === undefined) delete globalThis.ReadableStream;
+    else globalThis.ReadableStream = previousReadableStream;
+    if (previousWritableStream === undefined) delete globalThis.WritableStream;
+    else globalThis.WritableStream = previousWritableStream;
+  }
 });
 
 test('stream entry point initializes in a fresh process without circular loading', () => {
