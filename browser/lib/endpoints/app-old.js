@@ -5270,9 +5270,7 @@
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
     const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
 
-    /**
-     * Helper to fetch a built-in module polyfill from available global namespaces
-     */
+    // Resolve private runtime capabilities and public built-in polyfills.
 
     // Stream compatibility layer: real readable buffering, writable queuing and backpressure.
     (function enhanceStreams() {
@@ -9457,7 +9455,8 @@
     }
 
     /**
-     * Resolves specifiers to canonical ZIP paths or built-ins
+     * Resolves specifiers to canonical ZIP paths or built-ins, including
+     * private runtime capabilities provided by the execution context.
      */
     async function lookupFileInZip(moduleSpecifier, parentDir) {
       const builtin = getBuiltinPolyfill(moduleSpecifier);
