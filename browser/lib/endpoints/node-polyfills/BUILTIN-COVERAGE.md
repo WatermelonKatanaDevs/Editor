@@ -116,7 +116,7 @@ The `deprecated` registry metadata marks the module-level deprecated entries. `n
 
 - **Implemented:** substantive behavior is present for the module's core contract; complete Node.js behavioral parity is not implied.
 - **Partially implemented:** browser-backed adapters or a limited API surface exist, but platform-specific operations, Node edge cases, or security semantics are unavailable.
-- **Unsupported-operation shim:** the module is resolvable and operations fail explicitly with `ERR_UNSUPPORTED_BUILTIN`.
+- **Unsupported-operation shim:** the module is resolvable, but unsupported calls fail explicitly. Depending on the API, the failure code is `ERR_UNSUPPORTED_BUILTIN`, `ERR_UNSUPPORTED_NODE_API`, or a module-specific code such as `ERR_DNS_UNAVAILABLE` or `ERR_DGRAM_UNAVAILABLE`.
 
 Important platform limits include virtual rather than native filesystem/network access; no OS process creation; no DNS lookup; no UDP sockets; no HTTP/2 implementation; and no native worker threads. TLS interfaces (`tls`, `https`, `_tls_common`, and `_tls_wrap`) are compatibility surfaces only: they do **not** implement encryption or certificate verification and must never be treated as secure transport.
 
