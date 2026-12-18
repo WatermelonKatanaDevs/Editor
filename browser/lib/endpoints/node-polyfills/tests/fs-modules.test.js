@@ -9,6 +9,7 @@ const polyfillDirectory = path.resolve(__dirname, '..');
 
 function createRuntimeLoader(fileBytes) {
   const moduleCache = new Map();
+  const rangeReadSizes = [];
   const files = new Map([['asset.bin', new Uint8Array(fileBytes)]]);
   const runtimeBridge = {
     domainContext: { active: null },
@@ -26,6 +27,7 @@ function createRuntimeLoader(fileBytes) {
         },
         readFileRangeSync(filePath, position, length) {
           if (!files.has(filePath)) return null;
+          rangeReadSizes.push(length);
           return files.get(filePath).slice(position, position + length);
         },
         readFileSync(filePath) {
@@ -80,12 +82,13 @@ function createRuntimeLoader(fileBytes) {
     return module.exports;
   }
 
-  return { load };
+  return { load, rangeReadSizes };
 }
 
 test('fs.ReadStream delivers binary asset bytes and closes its descriptor after end', async () => {
-  const fileBytes = Uint8Array.from([0, 1, 127, 128, 254, 255]);
-  const filesystem = createRuntimeLoader(fileBytes).load('fs');
+  const fileBytes = Uint8Array.from({ length: 150000 }, (_, index) => index % 256);
+  const loader = createRuntimeLoader(fileBytes);
+  const filesystem = loader.load('fs');
   const events = [];
   const chunks = [];
 
@@ -110,6 +113,21 @@ test('fs.ReadStream delivers binary asset bytes and closes its descriptor after 
 
   assert.deepEqual(Buffer.concat(chunks), Buffer.from(fileBytes));
   assert.deepEqual(events, ['open', 'ready', 'end', 'close']);
+  assert.ok(loader.rangeReadSizes.length > 1);
+  assert.ok(loader.rangeReadSizes.every(size => size <= 65536));
+  assert.equal(filesystem._descriptors.size, 0);
+});
+
+test('breaking from an fs.ReadStream async iterator closes its descriptor', async () => {
+  const filesystem = createRuntimeLoader(new Uint8Array(100000)).load('fs');
+  const readable = filesystem.createReadStream('/asset.bin');
+
+  for await (const chunk of readable) {
+    assert.ok(chunk.length > 0);
+    break;
+  }
+
+  assert.equal(readable.destroyed, true);
   assert.equal(filesystem._descriptors.size, 0);
 });
 
