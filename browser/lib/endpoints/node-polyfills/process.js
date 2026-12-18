@@ -121,8 +121,15 @@ setFallback(processObject, 'execPath', '/usr/bin/node');
 setFallback(processObject, 'pid', 1);
 setFallback(processObject, 'title', 'node');
 setFallback(processObject, 'arch', 'x64');
-setFallback(processObject, 'version', 'v22.0.0');
-setFallback(processObject, 'versions', { node: '22.0.0', v8: 'browser', modules: '0' });
+// Match the version used for the audited builtin compatibility baseline.
+processObject.version = 'v22.24.0';
+const processVersions = processObject.versions && typeof processObject.versions === 'object'
+  ? processObject.versions
+  : {};
+processVersions.node = '22.24.0';
+setFallback(processVersions, 'v8', 'browser');
+setFallback(processVersions, 'modules', '0');
+processObject.versions = processVersions;
 setFallback(processObject, 'release', { name: 'node' });
 setFallback(processObject, 'browser', true);
 setFallback(processObject, 'exitCode', 0);

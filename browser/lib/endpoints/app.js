@@ -582,7 +582,7 @@
     const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
     const preloadErrors = new Map(); // Key: "parentDir|specifier" -> original preload failure
 
-    // Node.js v22 public builtin compatibility registry. Entries describe both
+    // Node.js v22.24.0 public builtin compatibility registry. Entries describe both
     // the resolution rules and the implementation available in this browser runtime.
     // Prefix-only modules are intentionally omitted from module.builtinModules.
     const builtinRegistry = new Map([
@@ -650,12 +650,12 @@
       ["_http_incoming", {"asset":"_http_incoming.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["_http_outgoing", {"asset":"_http_outgoing.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["_http_server", {"asset":"_http_server.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
-      ["_stream_duplex", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["_stream_passthrough", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["_stream_readable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["_stream_transform", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["_stream_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":true}],
-      ["_stream_writable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_stream_duplex", {"asset":"_stream_duplex.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["_stream_passthrough", {"asset":"_stream_passthrough.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["_stream_readable", {"asset":"_stream_readable.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["_stream_transform", {"asset":"_stream_transform.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["_stream_wrap", {"asset":"_stream_wrap.js","prefix":"optional","implementation":"polyfill","deprecated":true}],
+      ["_stream_writable", {"asset":"_stream_writable.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["_tls_common", {"asset":"_tls_common.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["_tls_wrap", {"asset":"_tls_wrap.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
     ].map(([name, metadata]) => [name, Object.freeze({ name, ...metadata })]));
@@ -680,7 +680,8 @@
     const unsupportedBuiltinModules = new Map();
     const unsupportedBuiltinNames = new WeakMap();
 
-    function getRuntimeBridgeModule(specifier) {
+    function getRuntimeBridgeModule(specifier, parentPath) {
+      if (!String(parentPath || '').startsWith('node:')) return null;
       return runtimeBridgeModules.get(String(specifier)) || null;
     }
 
@@ -705,14 +706,14 @@
     // Resolve every special module ID before ordinary package resolution.
     // A node: request is either a registered builtin or an error; it must
     // never be interpreted as a userland package.
-    function resolveBuiltinRequest(specifier) {
+    function resolveBuiltinRequest(specifier, parentPath) {
       if (typeof specifier !== 'string') {
         const error = new TypeError('The "id" argument must be of type string.');
         error.code = 'ERR_INVALID_ARG_TYPE';
         throw error;
       }
 
-      const runtimeModule = getRuntimeBridgeModule(specifier);
+      const runtimeModule = getRuntimeBridgeModule(specifier, parentPath);
       if (runtimeModule) {
         return {
           isBuiltin: true,
@@ -947,8 +948,8 @@
     /**
      * Resolves specifiers to canonical ZIP paths or built-ins
      */
-    async function lookupFileInZip(moduleSpecifier, parentDir) {
-      const builtin = resolveBuiltinRequest(moduleSpecifier);
+    async function lookupFileInZip(moduleSpecifier, parentDir, parentPath) {
+      const builtin = resolveBuiltinRequest(moduleSpecifier, parentPath);
       if (builtin) return builtin;
 
       let targetPath = '';
@@ -1208,7 +1209,7 @@
 
     async function importModuleFrom(fileSpecifier, parentFilePath) {
       const parentDir = dirname(parentFilePath);
-      const location = await lookupFileInZip(fileSpecifier, parentDir);
+      const location = await lookupFileInZip(fileSpecifier, parentDir, parentFilePath);
 
       if (location.isBuiltin) return namespaceFromExports(location.exports);
 
@@ -1300,7 +1301,7 @@
     async function preloadModule(moduleSpecifier, currentFilePath, ancestors = new Set()) {
       await wait(0);
       const parentDir = dirname(currentFilePath);
-      const location = await lookupFileInZip(moduleSpecifier, parentDir);
+      const location = await lookupFileInZip(moduleSpecifier, parentDir, currentFilePath);
 
       // Runtime capabilities and unsupported builtins are already synchronous
       // values; only asset-backed builtins enter the dependency preload graph.
@@ -1410,7 +1411,7 @@
     function createRequireSync(currentFilePath) {
       return function requireSync(moduleSpecifier) {
         const parentDir = dirname(currentFilePath);
-        const builtin = resolveBuiltinRequest(moduleSpecifier);
+        const builtin = resolveBuiltinRequest(moduleSpecifier, currentFilePath);
 
         if (builtin) {
           if (builtin.isBuiltin) return builtin.exports;

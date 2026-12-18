@@ -13,7 +13,7 @@ const {
   Stream,
   addAbortSignal
 } = require('./_stream_shared');
-const wrapLegacyStream = require('./_stream_wrap');
+const wrapLegacyStream = require('./_stream_legacy_wrap');
 
 function maybeRead(target) {
   const state = getReadableState(target);

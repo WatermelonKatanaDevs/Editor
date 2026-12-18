@@ -1,30 +1,48 @@
 'use strict';
 
-function wrapLegacyStream(oldStream) {
-  if (!oldStream || typeof oldStream.on !== 'function') {
-    throw new TypeError('Readable.wrap() expects a legacy stream.');
-  }
+const moduleName = '_stream_wrap';
 
-  this._wrappedStream = oldStream;
+require('process').emitWarning(
+  'The _stream_wrap module is deprecated.',
+  'DeprecationWarning',
+  'DEP0125'
+);
 
-  const onData = chunk => {
-    if (!this.push(chunk)) oldStream.pause?.();
-  };
-  const onEnd = () => this.push(null);
-  const onError = error => this.destroy(error);
-  const onClose = () => {
-    if (!this.destroyed && !this._readableState.endEmitted) this.emit('close');
-  };
-
-  oldStream.on('data', onData);
-  oldStream.once('end', onEnd);
-  oldStream.on('error', onError);
-  oldStream.on('close', onClose);
-  oldStream.on('pause', () => this.emit('pause'));
-  oldStream.on('resume', () => this.emit('resume'));
-
-  this._read = () => oldStream.resume?.();
-  return this;
+function unsupported(operation) {
+  const error = new Error(
+    "The Node.js builtin '" + moduleName + "'." + operation +
+    " is unavailable in this browser runtime."
+  );
+  error.code = 'ERR_UNSUPPORTED_BUILTIN';
+  error.module = moduleName;
+  throw error;
 }
 
-module.exports = wrapLegacyStream;
+function unsupportedMethod(operation) {
+  return function() {
+    return unsupported(operation);
+  };
+}
+
+let shim;
+shim = new Proxy(function unsupportedBuiltin() {
+  return unsupported('call');
+}, {
+  get(target, property, receiver) {
+    if (property === 'then') return undefined;
+    if (property === 'default') return shim;
+    if (property === Symbol.toStringTag) return 'UnsupportedBuiltin';
+    if (property === 'name') return moduleName;
+    if (Reflect.has(target, property)) return Reflect.get(target, property, receiver);
+    if (typeof property === 'symbol') return undefined;
+    return unsupportedMethod(String(property));
+  },
+  apply() {
+    return unsupported('call');
+  },
+  construct() {
+    return unsupported('construct');
+  }
+});
+
+module.exports = shim;

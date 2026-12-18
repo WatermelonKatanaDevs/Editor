@@ -130,3 +130,11 @@ punycode.ucs2 = {
 };
 
 punycode.version = '2.1.1';
+
+
+// Match Node.js v22.24.0's runtime deprecation for the bundled Punycode module.
+require('process').emitWarning(
+  'The punycode module is deprecated. Please use a userland alternative instead.',
+  'DeprecationWarning',
+  'DEP0040'
+);
