@@ -3170,9 +3170,9 @@
             : null;
         };
         Server.prototype.close = function(callback) {
-          const ports = serverRegistry.unregister(this);
+          const ports = runtimeBridge.serverRegistry.unregister(this);
           this.listening = false;
-          try { nodeEmulator?.dispatchEvent?.('serverclose', this, ports[0] ?? null); } catch (_) {}
+          try { runtimeBridge.events.dispatch('serverclose', this, ports[0] ?? null); } catch (_) {}
           if (callback) callback();
           return this;
         };
@@ -7939,8 +7939,16 @@
       Object.setPrototypeOf(legacyFs, extractedFs);
     }
     polyfills.fs = extractedFs;
-    polyfills.net = await requireModule('net');
-    polyfills.http = await requireModule('http');
+    const extractedNet = await requireModule('net');
+    const legacyNet = polyfills.net;
+    Object.assign(extractedNet, legacyNet);
+    Object.setPrototypeOf(legacyNet, extractedNet);
+    polyfills.net = extractedNet;
+    const extractedHttp = await requireModule('http');
+    const legacyHttp = polyfills.http;
+    Object.assign(extractedHttp, legacyHttp);
+    Object.setPrototypeOf(legacyHttp, extractedHttp);
+    polyfills.http = extractedHttp;
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
