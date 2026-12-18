@@ -353,6 +353,33 @@ test('ServerResponse writes a Web Response through its inherited Writable implem
   assert.strictEqual(await webResponse.text(), 'first second');
 });
 
+test('ServerResponse streams chunks and waits for body reader demand', async () => {
+  const loader = createRuntimeLoader();
+  const { http } = assertModuleIdentities(loader);
+  let serverResponse;
+
+  const webResponse = await new Promise((resolve, reject) => {
+    serverResponse = new http.ServerResponse(resolve);
+    serverResponse.once('error', reject);
+    serverResponse.write('first');
+    serverResponse.end('second');
+  });
+
+  assert.equal(serverResponse.chunks, undefined);
+  assert.equal(serverResponse.writableFinished, false);
+
+  const reader = webResponse.body.getReader();
+  const first = await reader.read();
+  assert.equal(Buffer.from(first.value).toString(), 'first');
+
+  const second = await reader.read();
+  assert.equal(Buffer.from(second.value).toString(), 'second');
+
+  const final = await reader.read();
+  assert.equal(final.done, true);
+  assert.equal(serverResponse.writableFinished, true);
+});
+
 test('destroying a partially written ServerResponse rejects its body stream', async () => {
   const loader = createRuntimeLoader();
   const { http } = assertModuleIdentities(loader);
