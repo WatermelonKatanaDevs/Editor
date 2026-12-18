@@ -1687,6 +1687,50 @@ var DevToolsInternal = {
       return t === 'import' || /\.(?:js|mjs|cjs)$/.test(u) || t.includes('script');
     }
 
+    async function readResponsePreviewBounded(response, maxBytes = 16 * 1024 * 1024) {
+      if (!response?.body) {
+        return { bytes: new Uint8Array(0), size: 0, complete: true };
+      }
+
+      const contentLength = Number(response.headers?.get?.('content-length')) || 0;
+      if (contentLength > maxBytes) {
+        return { bytes: null, size: contentLength, complete: false };
+      }
+
+      const reader = response.body.getReader();
+      const chunks = [];
+      let totalBytes = 0;
+
+      try {
+        while (true) {
+          const result = await reader.read();
+          if (result.done) break;
+
+          const chunk = result.value instanceof Uint8Array
+            ? result.value
+            : new Uint8Array(result.value);
+          if (totalBytes + chunk.byteLength > maxBytes) {
+            totalBytes += chunk.byteLength;
+            try { await reader.cancel(); } catch (_) {}
+            return { bytes: null, size: totalBytes, complete: false };
+          }
+
+          chunks.push(chunk);
+          totalBytes += chunk.byteLength;
+        }
+
+        const bytes = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return { bytes, size: totalBytes, complete: true };
+      } finally {
+        try { reader.releaseLock(); } catch (_) {}
+      }
+    }
+
     function handleRequestStart(request,type,explicitTab) {
       const sourceTab = explicitTab || context;
       if (!sourceTab || !request) return;
@@ -1739,18 +1783,43 @@ var DevToolsInternal = {
 
       let url;
       try { url = new URL(request.url); } catch(e) { requestRecords.delete(id); return; }
-      const blob = typeof response.clone === 'function' ? await response.clone().blob() : {size:0};
-      const reqres = typeof response.clone === 'function' ? response.clone() : null;
-      const contentType = (response.headers ? response.headers.get('content-type') : '') || blob.type || 'application/octet-stream';
-      let responseText = null;
-      try {
-        if (response.__devtoolsSourceTextPromise) responseText = await response.__devtoolsSourceTextPromise;
-      } catch(e) {}
-      if (responseText == null && (isTextualContent(contentType) || looksLikeSourceForNetwork(request,type)) && blob.size <= 16 * 1024 * 1024) {
-        try { responseText = await response.clone().text(); } catch(e) {}
+      const contentType = response.headers?.get?.('content-type') || 'application/octet-stream';
+      const maxCaptureSize = 16 * 1024 * 1024;
+      const advertisedSize = Number(response.headers?.get?.('content-length')) || 0;
+      let preview = {
+        bytes: null,
+        size: advertisedSize,
+        complete: false
+      };
+
+      if (typeof response.clone === 'function' && advertisedSize <= maxCaptureSize) {
+        try {
+          preview = await readResponsePreviewBounded(response.clone(), maxCaptureSize);
+        } catch (error) {}
       }
 
-      record({id,tabId:tab.id,frameTabId:sourceTab?.id,url:url.href,origin:url.origin,method:request.method || 'GET',requestHeaders:headerObject(request.headers),status:response.status,contentType,type,size:blob.size,responseUrl:response.url || url.href,responseHeaders:headerObject(response.headers),responseText,response:reqres,pending:false,startedAt:previous.startedAt,duration:previous.startedAt != null ? Math.max(0,performance.now() - previous.startedAt) : null});
+      let responseText = null;
+      try {
+        if (response.__devtoolsSourceTextPromise) {
+          responseText = await response.__devtoolsSourceTextPromise;
+        }
+      } catch(e) {}
+      if (responseText == null &&
+          preview.complete &&
+          (isTextualContent(contentType) || looksLikeSourceForNetwork(request,type))) {
+        try { responseText = new TextDecoder('utf-8').decode(preview.bytes); } catch(e) {}
+      }
+
+      const responseBodyAllowed = ![204, 205, 304].includes(response.status);
+      const reqres = preview.complete && typeof Response === 'function'
+        ? new Response(responseBodyAllowed && preview.bytes.byteLength ? preview.bytes : null, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers
+        })
+        : null;
+
+      record({id,tabId:tab.id,frameTabId:sourceTab?.id,url:url.href,origin:url.origin,method:request.method || 'GET',requestHeaders:headerObject(request.headers),status:response.status,contentType,type,size:preview.size,responseUrl:response.url || url.href,responseHeaders:headerObject(response.headers),responseText,response:reqres,pending:false,startedAt:previous.startedAt,duration:previous.startedAt != null ? Math.max(0,performance.now() - previous.startedAt) : null});
       requestRecords.delete(id);
       } catch(e) {
         try {
