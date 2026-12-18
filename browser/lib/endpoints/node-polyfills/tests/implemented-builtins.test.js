@@ -24,6 +24,28 @@ test('crypto.pbkdf2Sync derives real keys with every supported digest', () => {
   );
 });
 
+test('crypto.pbkdf2 preserves Node defaults and supports asynchronous derivation', async () => {
+  const crypto = require('../crypto');
+
+  for (const digest of ['md5', 'sha1', 'sha256']) {
+    const expected = nativeCrypto.pbkdf2Sync('password', 'salt', 2, 40, digest);
+    const actual = await crypto.pbkdf2('password', 'salt', 2, 40, digest);
+    assert.deepStrictEqual(actual, expected);
+  }
+
+  const expectedDefault = nativeCrypto.pbkdf2Sync('password', 'salt', 1, 20, 'sha1');
+  const promiseResult = await crypto.pbkdf2('password', 'salt', 1, 20);
+  assert.deepStrictEqual(promiseResult, expectedDefault);
+
+  const callbackResult = await new Promise((resolve, reject) => {
+    crypto.pbkdf2('password', 'salt', 1, 20, (error, value) => {
+      if (error) reject(error);
+      else resolve(value);
+    });
+  });
+  assert.deepStrictEqual(callbackResult, expectedDefault);
+});
+
 test('crypto.pbkdf2Sync validates parameters and rejects unsupported algorithms', () => {
   const crypto = require('../crypto');
 
