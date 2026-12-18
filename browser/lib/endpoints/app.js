@@ -8012,6 +8012,8 @@
       ['process', 'process.js'],
       ['async_hooks', 'async_hooks.js'],
       ['domain', 'domain.js'],
+      ['net', 'net.js'],
+      ['http', 'http.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
