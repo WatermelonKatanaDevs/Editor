@@ -7728,6 +7728,7 @@
       ['http', 'http.js'],
       ['module', 'module.js'],
       ['child_process', 'child_process.js'],
+      ['fs', 'fs.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9321,6 +9322,19 @@
     polyfills.domain = await requireModule('domain');
     polyfills.module = await requireModule('module');
     polyfills.child_process = await requireModule('child_process');
+    const extractedFs = await requireModule('fs');
+    const legacyFs = polyfills.fs;
+    if (legacyFs && legacyFs !== extractedFs) {
+      Object.assign(extractedFs, legacyFs);
+      if (legacyFs.promises) {
+        const extractedPromises = extractedFs.promises || {};
+        Object.assign(extractedPromises, legacyFs.promises);
+        Object.setPrototypeOf(legacyFs.promises, extractedPromises);
+        extractedFs.promises = extractedPromises;
+      }
+      Object.setPrototypeOf(legacyFs, extractedFs);
+    }
+    polyfills.fs = extractedFs;
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
