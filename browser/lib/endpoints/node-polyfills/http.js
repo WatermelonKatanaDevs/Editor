@@ -1,11 +1,8 @@
-// Shared Node.js HTTP polyfill factory for both runtime entry points.
-// This file is loaded by the host page. Its factory source is serialized into
-// the worker or injected into the legacy iframe so the isolated runtime can
-// create its own HTTP module against its own polyfill dependencies.
-(function installNodeHttpPolyfillFactory(global) {
-  function NodeHttpPolyfillFactory() {
-    return {
-      createCore({ polyfills, activeServers, nodeEmulator }) {
+// Node.js HTTP polyfill module shared by the Worker and legacy iframe runtimes.
+
+// Runtime dependencies are supplied by the isolated Node emulator at installation time.
+
+export function createCore({ polyfills, activeServers, nodeEmulator }) {
         const module = { exports: {} };
         const exports = module.exports;
         const EventEmitter = polyfills.events;
@@ -283,9 +280,9 @@
 
         return module.exports;
 
-      },
+      }
 
-      installClient({ polyfills }) {
+export function installClient({ polyfills }) {
         const http = polyfills.http;
         const https = polyfills.https;
         const BufferClass = polyfills.buffer.Buffer;
@@ -437,9 +434,9 @@
         https.request = http.request;
         https.get = http.get;
       }
-      },
+      }
 
-      finalizeStreams({ polyfills }) {
+export function finalizeStreams({ polyfills }) {
       const http = polyfills.http;
       const stream = polyfills.stream;
       const IncomingMessage = http.IncomingMessage;
@@ -546,9 +543,9 @@
         Server.prototype.closeIdleConnections = function() {};
       }
 
-      },
+      }
 
-      installHeaderMetadata({ polyfills }) {
+export function installHeaderMetadata({ polyfills }) {
       const http = polyfills.http;
       if (http) {
         const TOKEN = new RegExp("^[!#$%&'*+.^_|~0-9A-Za-z-]+$");
@@ -601,9 +598,9 @@
         }
       }
 
-      },
+      }
 
-      validateOutgoingHeaders({ polyfills }) {
+export function validateOutgoingHeaders({ polyfills }) {
       const http = polyfills.http;
       const https = polyfills.https;
       if (!http?.request || !http.validateHeaderName || !http.validateHeaderValue) return;
@@ -653,12 +650,3 @@
       }
 
       }
-    };
-  }
-
-  Object.defineProperty(global, 'NodeHttpPolyfillFactory', {
-    configurable: true,
-    writable: true,
-    value: NodeHttpPolyfillFactory
-  });
-})(globalThis);
