@@ -189,7 +189,7 @@ test('node:test only filters sibling tests without skipping their parent suite',
 
   browserTest('unselected', () => executed.push('unselected'));
   browserTest.suite('suite with only test', async context => {
-    await context.test.only('selected child', () => executed.push('selected'));
+    await context.test('selected child', { only: true }, () => executed.push('selected'));
     await context.test('unselected child', () => executed.push('unselected child'));
   });
   browserTest('another unselected', () => executed.push('another unselected'));
