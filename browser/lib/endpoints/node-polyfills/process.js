@@ -15,6 +15,10 @@ class TerminalInput extends Readable {
 
   _read() {
     if (this._pendingRead || this.destroyed) return;
+    if (this.readableFlowing === false) {
+      if (this._readableState) this._readableState.reading = false;
+      return;
+    }
 
     const controller = new AbortController();
     this._pendingRead = controller;
