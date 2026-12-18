@@ -83,61 +83,123 @@ class TerminalOutput extends Writable {
   }
 }
 
-const processObject = globalThis.process || {};
-processObject.argv ||= ['node', 'index.js'];
-processObject.execArgv ||= [];
-processObject.execPath ||= '/usr/bin/node';
-processObject.pid ||= 1;
-processObject.title ||= 'node';
-processObject.arch ||= 'x64';
-processObject.version ||= 'v22.0.0';
-processObject.versions ||= { node: '22.0.0', v8: 'browser', modules: '0' };
-processObject.release ||= { name: 'node' };
-processObject.browser = true;
-processObject.exitCode ??= 0;
-processObject.uptime ||= () => (globalThis.performance?.now?.() || 0) / 1000;
-processObject.hrtime ||= function(previous) {
-  const nanoseconds = Math.floor((globalThis.performance?.now?.() || 0) * 1e6);
-  const current = [Math.floor(nanoseconds / 1e9), nanoseconds % 1e9];
-  if (!previous) return current;
-  let seconds = current[0] - previous[0];
-  let remainder = current[1] - previous[1];
-  if (remainder < 0) { seconds--; remainder += 1e9; }
-  return [seconds, remainder];
-};
-processObject.hrtime.bigint ||= () => BigInt(Math.floor((globalThis.performance?.now?.() || 0) * 1e6));
-processObject.memoryUsage ||= () => ({ rss:0, heapTotal:0, heapUsed:0, external:0, arrayBuffers:0 });
-processObject.cpuUsage ||= () => ({ user:0, system:0 });
-processObject.emitWarning ||= warning => console.warn(warning);
-processObject.umask ||= () => 0;
-processObject.getuid ||= () => 0;
-processObject.getgid ||= () => 0;
-processObject.geteuid ||= () => 0;
-processObject.getegid ||= () => 0;
-processObject.getgroups ||= () => [];
-processObject.exit ||= code => { processObject.exitCode = Number(code) || 0; processObject.emit?.('exit', processObject.exitCode); };
-processObject.binding ||= name => {
+function setFallback(target, property, value) {
+  if (target[property] == null) target[property] = value;
+}
+
+function setFunctionFallback(target, property, implementation) {
+  if (typeof target[property] !== 'function') {
+    target[property] = implementation;
+  }
+}
+
+function initializeEventEmitter(target) {
+  if (typeof target.on === 'function' && typeof target.emit === 'function') return;
+
+  EventEmitter.call(target);
+
+  for (const property of Object.getOwnPropertyNames(EventEmitter.prototype)) {
+    if (property === 'constructor' || typeof target[property] === 'function') continue;
+
+    Object.defineProperty(target, property, {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: EventEmitter.prototype[property]
+    });
+  }
+}
+
+const existingProcess = globalThis.process;
+const hasExistingProcess = existingProcess !== null &&
+  (typeof existingProcess === 'object' || typeof existingProcess === 'function');
+const processObject = hasExistingProcess ? existingProcess : {};
+
+setFallback(processObject, 'argv', ['node', 'index.js']);
+setFallback(processObject, 'execArgv', []);
+setFallback(processObject, 'execPath', '/usr/bin/node');
+setFallback(processObject, 'pid', 1);
+setFallback(processObject, 'title', 'node');
+setFallback(processObject, 'arch', 'x64');
+setFallback(processObject, 'version', 'v22.0.0');
+setFallback(processObject, 'versions', { node: '22.0.0', v8: 'browser', modules: '0' });
+setFallback(processObject, 'release', { name: 'node' });
+setFallback(processObject, 'browser', true);
+setFallback(processObject, 'exitCode', 0);
+
+setFunctionFallback(processObject, 'uptime', () =>
+  (globalThis.performance?.now?.() || 0) / 1000
+);
+
+if (typeof processObject.hrtime !== 'function') {
+  const hrtime = function(previous) {
+    const nanoseconds = Math.floor((globalThis.performance?.now?.() || 0) * 1e6);
+    const current = [Math.floor(nanoseconds / 1e9), nanoseconds % 1e9];
+    if (!previous) return current;
+
+    let seconds = current[0] - previous[0];
+    let remainder = current[1] - previous[1];
+    if (remainder < 0) {
+      seconds--;
+      remainder += 1e9;
+    }
+    return [seconds, remainder];
+  };
+  hrtime.bigint = () => BigInt(Math.floor((globalThis.performance?.now?.() || 0) * 1e6));
+  processObject.hrtime = hrtime;
+} else {
+  setFunctionFallback(processObject.hrtime, 'bigint', () =>
+    BigInt(Math.floor((globalThis.performance?.now?.() || 0) * 1e6))
+  );
+}
+
+setFunctionFallback(processObject, 'memoryUsage', () => ({
+  rss: 0,
+  heapTotal: 0,
+  heapUsed: 0,
+  external: 0,
+  arrayBuffers: 0
+}));
+setFunctionFallback(processObject, 'cpuUsage', () => ({ user: 0, system: 0 }));
+setFunctionFallback(processObject, 'emitWarning', warning => console.warn(warning));
+setFunctionFallback(processObject, 'umask', () => 0);
+setFunctionFallback(processObject, 'getuid', () => 0);
+setFunctionFallback(processObject, 'getgid', () => 0);
+setFunctionFallback(processObject, 'geteuid', () => 0);
+setFunctionFallback(processObject, 'getegid', () => 0);
+setFunctionFallback(processObject, 'getgroups', () => []);
+setFunctionFallback(processObject, 'binding', name => {
   const error = new Error("process.binding('" + name + "') is not supported by this browser runtime.");
   error.code = 'ERR_UNKNOWN_BUILTIN_MODULE';
   throw error;
-};
-processObject.nextTick = (callback, ...args) => queueMicrotask(() => callback(...args));
+});
 
-if (typeof processObject.on !== 'function') {
-  EventEmitter.call(processObject);
-  Object.setPrototypeOf(processObject, EventEmitter.prototype);
-}
+setFunctionFallback(processObject, 'nextTick', (callback, ...args) => {
+  if (typeof callback !== 'function') {
+    throw new TypeError('The "callback" argument must be of type function.');
+  }
+  globalThis.queueMicrotask(() => Reflect.apply(callback, undefined, args));
+});
+
+setFunctionFallback(processObject, 'exit', code => {
+  processObject.exitCode = Number(code) || 0;
+  processObject.emit?.('exit', processObject.exitCode);
+});
+
+initializeEventEmitter(processObject);
 
 if (!processObject.stdin || typeof processObject.stdin.on !== 'function') {
   processObject.stdin = new TerminalInput();
 }
-if (!processObject.stdout?.editorTerminalStream) {
+if (!processObject.stdout || typeof processObject.stdout.write !== 'function') {
   processObject.stdout = new TerminalOutput('stdout');
 }
-if (!processObject.stderr?.editorTerminalStream) {
+if (!processObject.stderr || typeof processObject.stderr.write !== 'function') {
   processObject.stderr = new TerminalOutput('stderr');
 }
 
-globalThis.process = processObject;
+if (!hasExistingProcess) {
+  globalThis.process = processObject;
+}
 
 module.exports = processObject;
