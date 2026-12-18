@@ -6827,7 +6827,12 @@
               pendingReject = undefined;
             }
           }
-        })
+        }),
+        scheduler: {
+          wait: (delay, options) =>
+            polyfills['timers/promises'].setTimeout(delay, undefined, options),
+          yield: () => polyfills['timers/promises'].setImmediate()
+        }
       };
       polyfills.string_decoder ||= {
         StringDecoder: class StringDecoder {
@@ -7027,132 +7032,6 @@
       polyfills['stream/promises'] = polyfills.stream.promises;
       polyfills['assert/strict'] = polyfills.assert.strict;
       polyfills['fs/promises'] = fs.promises;
-      polyfills['timers/promises'] ||= {
-        setTimeout: (delay, value, options = {}) => new Promise((resolve, reject) => {
-          const timer = globalThis.setTimeout(() => resolve(value), delay);
-          if (options.signal) {
-            if (options.signal.aborted) {
-              globalThis.clearTimeout(timer);
-              reject(options.signal.reason || new DOMException('Aborted', 'AbortError'));
-            } else options.signal.addEventListener('abort', () => {
-              globalThis.clearTimeout(timer);
-              reject(options.signal.reason || new DOMException('Aborted', 'AbortError'));
-            }, { once: true });
-          }
-        }),
-        setImmediate: (value, options = {}) => new Promise((resolve, reject) => {
-          const signal = options.signal;
-          let timer;
-          let settled = false;
-          const cleanup = () => signal?.removeEventListener?.('abort', onAbort);
-          const createAbortError = () => {
-            const error = new Error('The operation was aborted');
-            error.code = 'ABORT_ERR';
-            error.name = 'AbortError';
-            if (signal?.reason !== undefined) error.cause = signal.reason;
-            return error;
-          };
-          const onAbort = () => {
-            if (settled) return;
-            settled = true;
-            if (timer !== undefined) globalThis.clearTimeout(timer);
-            cleanup();
-            reject(createAbortError());
-          };
-          const onImmediate = () => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            resolve(value);
-          };
-
-          if (signal?.aborted) {
-            onAbort();
-            return;
-          }
-
-          timer = globalThis.setTimeout(onImmediate, 0);
-          signal?.addEventListener?.('abort', onAbort, { once: true });
-          if (signal?.aborted) onAbort();
-        }),
-        setInterval: (delay, value, options = {}) => ({
-          async *[Symbol.asyncIterator]() {
-            const signal = options.signal;
-            let timer;
-            let abortHandler;
-            let pendingResolve;
-            let pendingReject;
-            let notYielded = 0;
-
-            const createAbortError = () => {
-              const error = new Error('The operation was aborted');
-              error.code = 'ABORT_ERR';
-              error.name = 'AbortError';
-              if (signal?.reason !== undefined) error.cause = signal.reason;
-              return error;
-            };
-            const cleanup = () => {
-              if (abortHandler) signal?.removeEventListener?.('abort', abortHandler);
-              abortHandler = undefined;
-            };
-            const onAbort = () => {
-              if (timer !== undefined) globalThis.clearInterval(timer);
-              timer = undefined;
-              cleanup();
-              if (pendingReject) {
-                const reject = pendingReject;
-                pendingResolve = undefined;
-                pendingReject = undefined;
-                reject(createAbortError());
-              }
-            };
-
-            try {
-              if (signal?.aborted) throw createAbortError();
-
-              timer = globalThis.setInterval(() => {
-                notYielded++;
-                if (pendingResolve) {
-                  const resolve = pendingResolve;
-                  pendingResolve = undefined;
-                  pendingReject = undefined;
-                  resolve();
-                }
-              }, delay);
-
-              abortHandler = onAbort;
-              signal?.addEventListener?.('abort', abortHandler, { once: true });
-              if (signal?.aborted) onAbort();
-
-              while (true) {
-                if (signal?.aborted) throw createAbortError();
-                if (notYielded === 0) {
-                  await new Promise((resolve, reject) => {
-                    pendingResolve = resolve;
-                    pendingReject = reject;
-                    if (notYielded > 0) {
-                      pendingResolve = undefined;
-                      pendingReject = undefined;
-                      resolve();
-                    } else if (signal?.aborted) {
-                      onAbort();
-                    }
-                  });
-                }
-                while (notYielded > 0) {
-                  notYielded--;
-                  yield value;
-                }
-              }
-            } finally {
-              if (timer !== undefined) globalThis.clearInterval(timer);
-              cleanup();
-              pendingResolve = undefined;
-              pendingReject = undefined;
-            }
-          }
-        })
-      };
       polyfills['util/types'] = polyfills.util.types || {};
       polyfills['readline'] = (function() {
         const readline = {};
