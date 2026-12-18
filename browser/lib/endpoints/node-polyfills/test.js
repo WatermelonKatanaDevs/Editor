@@ -66,6 +66,7 @@ function createTestNode(kind, name, options, callback) {
     callback,
     hooks: { before: [], after: [], beforeEach: [], afterEach: [] },
     childPromises: [],
+    childNodes: [],
     completion,
     only: !!options.only,
     skip: options.skip || false,
@@ -202,6 +203,7 @@ async function runTestNode(node, ancestors = []) {
   }
 
   try {
+    await runHooks(ROOT.hooks.beforeEach, context);
     for (const suite of parentSuites) {
       await runHooks(suite.hooks.beforeEach, context);
     }
