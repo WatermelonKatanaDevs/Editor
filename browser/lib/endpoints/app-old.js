@@ -6513,16 +6513,6 @@
         }
         return format(value, 0);
       };
-      util.callbackify ||= function(fn) {
-        return function(...args) {
-          const callback = args.pop();
-          if (typeof callback !== 'function') throw new TypeError('The last argument must be a callback.');
-          let result;
-          try { result = fn.apply(this, args); } catch (error) { queueMicrotask(() => callback(error)); return; }
-          Promise.resolve(result).then(value => callback(null, value), error => callback(error));
-        };
-      };
-      util.promisify.custom ||= Symbol.for('nodejs.util.promisify.custom');
 
       // Correctly reject algorithms the browser layer cannot synchronously emulate.
       const cryptoModule = polyfills.crypto;
