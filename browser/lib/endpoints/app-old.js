@@ -225,13 +225,13 @@
     const domainStack = [];
 
     function setActiveDomain(domain) {
-      activeDomain = domain || null;
+      activeDomain = domain;
       if (globalThis.process) globalThis.process.domain = activeDomain;
     }
 
     function runInDomainScope(domain, callback, thisArg, args = []) {
       if (!domain) return Reflect.apply(callback, thisArg, args);
-      const frame = { domain, previousDomain: activeDomain };
+      const frame = { domain };
       domainStack.push(frame);
       setActiveDomain(domain);
       try {
@@ -239,8 +239,9 @@
       } finally {
         const frameIndex = domainStack.indexOf(frame);
         if (frameIndex !== -1) {
+          const previousDomain = frameIndex > 0 ? domainStack[frameIndex - 1].domain : undefined;
           domainStack.length = frameIndex;
-          setActiveDomain(frame.previousDomain);
+          setActiveDomain(previousDomain);
         }
       }
     }
@@ -8647,10 +8648,10 @@
             }
           }
           if (frameIndex === -1) {
-            if (activeDomain === this) setActiveDomain(null);
+            if (activeDomain === this) setActiveDomain(undefined);
             return;
           }
-          const previousDomain = domainStack[frameIndex].previousDomain;
+          const previousDomain = frameIndex > 0 ? domainStack[frameIndex - 1].domain : undefined;
           domainStack.length = frameIndex;
           setActiveDomain(previousDomain);
         }
@@ -8690,6 +8691,7 @@
         create() { return new Domain(); },
         Domain
       };
+      setActiveDomain(activeDomain);
       Object.defineProperty(domainModule, 'active', {
         enumerable: true,
         get() { return activeDomain; }
