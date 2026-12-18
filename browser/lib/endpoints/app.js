@@ -507,11 +507,11 @@
 
         EventEmitter.prototype.emit = function(type, ...args) {
           const handler = this._events?.[type];
-          const domain = this.domain || (this._isDomain ? null : activeDomain);
+          const domain = this.domain || null;
 
-          if (type === 'error' && domain && domain !== this) {
+          if (type === 'error' && domain && domain !== this && !handler) {
             domain._handleError(args[0], this, null, false);
-            if (!handler) return true;
+            return true;
           }
 
           if (!handler) {
@@ -533,7 +533,7 @@
               try {
                 runInDomainScope(domain, listener, this, args);
               } catch (error) {
-                domain._handleError(error, this, null, true);
+                domain._handleError(error, null, null, true);
               }
             } else {
               listener.apply(this, args);
@@ -7004,9 +7004,9 @@
 
         run(callback, ...args) {
           if (typeof callback !== 'function') throw new TypeError('The "fn" argument must be of type function.');
-          runInDomainScope(this, () => {
+          return runInDomainScope(this, () => {
             try {
-              Reflect.apply(callback, this, args);
+              return Reflect.apply(callback, this, args);
             } catch (error) {
               this._handleError(error, null, null, true);
             }
