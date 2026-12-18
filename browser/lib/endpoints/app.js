@@ -9873,9 +9873,7 @@
     const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
     const preloadErrors = new Map(); // Key: "parentDir|specifier" -> original preload failure
 
-    /**
-     * Helper to fetch a built-in module polyfill from available global namespaces
-     */
+    // Resolve private runtime capabilities and public built-in polyfills.
     // Private module IDs expose runtime-owned capabilities to extracted
     // polyfills without binding them to globals or nodeExecution's lexical scope.
     const internalRuntimeModules = new Map([
@@ -12088,9 +12086,9 @@
       globalThis.global = globalThis;
       globalThis.__hostOrigin = initialHostContext.origin;
       globalThis.__hostURL = initialHostContext.url;
-      // The existing fs/npm/module resolver implementations use the global
-      // FileSystem binding. In the Worker this must point at the proxied
-      // filesystem created above rather than the host-page object.
+      // Keep the legacy global binding for host-side integrations that have
+      // not moved behind the Node module loader. Runtime services use the
+      // filesystem capability backed by this WorkerFileSystemProxy.
       globalThis.fileSystem = fileSystem;
       globalThis.filesystem = fileSystem;
       compat.fileSystem = fileSystem;
