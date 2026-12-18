@@ -3443,12 +3443,6 @@
     extractedCrypto.applyTo(legacyCrypto);
     Object.assign(extractedCrypto, legacyCrypto);
     polyfills.crypto = extractedCrypto;
-    const extractedZlib = await requireModule('zlib');
-    const legacyZlib = polyfills.zlib;
-    Object.setPrototypeOf(legacyZlib, extractedZlib);
-    extractedZlib.applyTo(legacyZlib);
-    Object.assign(extractedZlib, legacyZlib);
-    polyfills.zlib = extractedZlib;
     polyfills.perf_hooks = await requireModule('perf_hooks');
     const extractedEvents = await requireModule('events');
     const legacyEvents = polyfills.events;
@@ -3489,6 +3483,12 @@
       Object.setPrototypeOf(legacyStream, extractedStream);
     }
     polyfills.stream = extractedStream;
+    const extractedZlib = await requireModule('zlib');
+    const legacyZlib = polyfills.zlib;
+    Object.setPrototypeOf(legacyZlib, extractedZlib);
+    extractedZlib.applyTo(legacyZlib);
+    Object.assign(extractedZlib, legacyZlib);
+    polyfills.zlib = extractedZlib;
         polyfills.process = await requireModule('process');
     polyfills.async_hooks = await requireModule('async_hooks');
     polyfills.domain = await requireModule('domain');
