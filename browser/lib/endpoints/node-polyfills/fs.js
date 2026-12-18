@@ -778,8 +778,11 @@ class ReadStream extends Readable {
 
         if (!this._opened) {
           this._opened = true;
-          this.emit('open', this.fd);
-          this.emit('ready');
+          queueMicrotask(() => {
+            if (this.destroyed) return;
+            this.emit('open', this.fd);
+            this.emit('ready');
+          });
         }
       }
 
