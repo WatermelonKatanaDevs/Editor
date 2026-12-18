@@ -87,6 +87,17 @@ function createRuntimeLoader(fileBytes) {
   return { load, rangeReadSizes, get fullReadCount() { return fullReadCount; } };
 }
 
+test('fs.statSync reads metadata without materializing the whole asset', () => {
+  const loader = createRuntimeLoader(new Uint8Array(150000));
+  const filesystem = loader.load('fs');
+
+  const stats = filesystem.statSync('/asset.bin');
+
+  assert.equal(stats.size, 150000);
+  assert.equal(stats.isFile(), true);
+  assert.equal(loader.fullReadCount, 0);
+});
+
 test('fs.ReadStream delivers binary asset bytes and closes its descriptor after end', async () => {
   const fileBytes = Uint8Array.from({ length: 150000 }, (_, index) => index % 256);
   const loader = createRuntimeLoader(fileBytes);
