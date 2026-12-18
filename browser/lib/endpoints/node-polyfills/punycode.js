@@ -1,6 +1,7 @@
 'use strict';
 
-module.exports =         const module = { exports: {} };
+module.exports = (function() {
+        const module = { exports: {} };
         const exports = module.exports;
 
         // Basic ASCII/Unicode fallback converters
