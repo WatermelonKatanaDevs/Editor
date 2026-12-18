@@ -112,6 +112,34 @@ test('Duplex autoDestroy waits for both sides to finish', async () => {
   assert.equal(duplex.destroyed, true);
 });
 
+test('Readable async iterator return destroys its source and settles pending next calls', async () => {
+  const readable = new Readable({
+    read() {},
+    autoDestroy: false
+  });
+  const iterator = readable[Symbol.asyncIterator]();
+  const pendingNext = iterator.next();
+
+  const returned = await iterator.return();
+  const pendingResult = await pendingNext;
+
+  assert.deepEqual(returned, { value: undefined, done: true });
+  assert.deepEqual(pendingResult, { value: undefined, done: true });
+  assert.equal(readable.destroyed, true);
+});
+
+test('Readable async iterator throw destroys its source without losing the error listener', async () => {
+  const readable = new Readable({
+    read() {},
+    autoDestroy: false
+  });
+  const iterator = readable[Symbol.asyncIterator]();
+  const error = new Error('iterator failed');
+
+  await assert.rejects(iterator.throw(error), error);
+  assert.equal(readable.destroyed, true);
+});
+
 test('Readable.from preserves iteration and readable buffering', async () => {
   const readable = Readable.from(['first', 'second']);
   assert.deepEqual(await collect(readable), ['first', 'second']);
