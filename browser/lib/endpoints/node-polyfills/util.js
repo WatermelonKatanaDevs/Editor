@@ -68,3 +68,25 @@ module.exports = (function() {
 
         return module.exports;
       })();
+
+const util = module.exports;
+util.promisify = function(original) {
+  if (typeof original !== 'function') {
+    throw new TypeError('The "original" argument must be of type Function.');
+  }
+  const customPromisified = original[util.promisify.custom];
+  if (customPromisified) return customPromisified;
+  return function(...args) {
+    return new Promise((resolve, reject) => {
+      original.call(this, ...args, (error, result) => {
+        if (error) reject(error);
+        else resolve(result);
+      });
+    });
+  };
+};
+util.promisify.custom = Symbol.for('nodejs.util.promisify.custom');
+util.deprecate = function(original) {
+  if (typeof original !== 'function') throw new TypeError('The "fn" argument must be of type function.');
+  return function(...args) { return original.apply(this, args); };
+};
