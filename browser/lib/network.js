@@ -622,9 +622,6 @@ class NetworkEndpoint extends EventHandler {
     return performSynchronousNetworkRequest(request, request.url);
   }
   async handleSocket(url,protocols) {
-    // Loopback URLs are virtual origins inside the emulator. They must be
-    // handled by an in-process runtime endpoint, never the host browser.
-    if (isEmulatedLoopbackRequest({ url })) return null;
     return protocols ? new originalWebSocket(url, protocols) : new originalWebSocket(url);
   }
 }
@@ -657,10 +654,6 @@ class ProxyNetworkEndpoint extends NetworkEndpoint {
     return performSynchronousNetworkRequest(request, targetProxyUrl);
   }
   async handleSocket(absoluteUrl, protocols) {
-    // A proxy cannot reach an emulated page's loopback origin. Let the
-    // in-process runtime endpoint handle it instead.
-    if (isEmulatedLoopbackRequest({ url: absoluteUrl })) return null;
-
     // Switch the HTTP proxy URL to its WebSocket endpoint using the same
     // target URL encoding as ordinary HTTP proxy requests.
     const proxyBaseUrl = this.proxy.replace(/^http/, 'ws');
