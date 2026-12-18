@@ -276,7 +276,7 @@ filesystem.readFileSync = function readFileSync(filePath, options) {
   }
 
   const encoding = normalizeEncoding(options);
-  return encoding ? bytes.toString(encoding) : bytes;
+  return encoding && encoding !== 'buffer' ? bytes.toString(encoding) : bytes;
 };
 
 filesystem.writeFileSync = function writeFileSync(filePath, data, options = {}) {
@@ -742,7 +742,7 @@ class ReadStream extends Readable {
     this.bytesRead = 0;
     this.bytesWritten = 0;
     this.fd = options.fd ?? null;
-    this.closed = false;
+    this._closed = false;
 
     this._start = Math.max(0, Number(options.start) || 0);
     this._end = options.end == null ? Infinity : Math.max(this._start, Number(options.end));
@@ -781,7 +781,7 @@ class ReadStream extends Readable {
 
       const chunkEnd = Math.min(
         this._end + 1,
-        this._start + Math.max(1, Number(size) || this.readableHighWaterMark || 65536)
+        this._start + Math.max(1, Number(size) || this._readableState?.highWaterMark || 65536)
       );
       const chunk = this._buffer.subarray(this._start, chunkEnd);
 
@@ -804,14 +804,14 @@ class ReadStream extends Readable {
       }
     }
 
-    this.closed = true;
+    this._closed = true;
     if (error && closeError) error.closeError = closeError;
     callback(error || closeError);
   }
 
   close(callback) {
     if (typeof callback === 'function') {
-      if (this.closed) queueMicrotask(callback);
+      if (this._closed) queueMicrotask(callback);
       else this.once('close', callback);
     }
 
@@ -937,25 +937,32 @@ filesystem.read = function read(fd, buffer, offset, length, position, callback) 
 
   validateCallback(callback);
 
-  scheduleCallback(callback, () => {
-    const bytesRead = filesystem.readSync(fd, buffer, offset, length, position);
-    return { bytesRead, buffer };
-  }, true);
+  queueMicrotask(() => {
+    let bytesRead;
+    try {
+      bytesRead = filesystem.readSync(fd, buffer, offset, length, position);
+    } catch (error) {
+      callback(error);
+      return;
+    }
+    callback(null, bytesRead, buffer);
+  });
 };
 
 filesystem.write = function write(fd, value, ...args) {
   const callback = args.pop();
   validateCallback(callback);
 
-  scheduleCallback(callback, () => {
-    const bytesWritten = filesystem.writeSync(fd, value, ...args);
-    return { bytesWritten, value };
-  }, true);
-
-  const callbackWrapper = callback;
-  const originalSchedule = scheduleCallback;
-  void callbackWrapper;
-  void originalSchedule;
+  queueMicrotask(() => {
+    let bytesWritten;
+    try {
+      bytesWritten = filesystem.writeSync(fd, value, ...args);
+    } catch (error) {
+      callback(error);
+      return;
+    }
+    callback(null, bytesWritten, value);
+  });
 };
 
 class FileHandle {
