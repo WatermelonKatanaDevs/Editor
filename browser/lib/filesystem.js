@@ -245,6 +245,29 @@
       return filesystem;
     }
 
+    getFileSize(path) {
+      path = this._normalize(path);
+      if (!this.provider.cache.has(path)) return null;
+      const data = this.provider.cache.get(path);
+      return data?.byteLength ?? data?.length ?? 0;
+    }
+
+    readFileRangeSync(path, position = 0, length = Infinity) {
+      path = this._normalize(path);
+      if (!this.provider.cache.has(path)) return null;
+
+      const data = this.provider.cache.get(path);
+      const start = Number(position);
+      const size = Number(length);
+      if (!Number.isInteger(start) || start < 0 ||
+          !(size === Infinity || (Number.isInteger(size) && size >= 0))) {
+        throw new RangeError('The file range must use a non-negative integer position and length.');
+      }
+
+      const end = size === Infinity ? data.byteLength : Math.min(data.byteLength, start + size);
+      return new Uint8Array(data.subarray(start, end));
+    }
+
     readFileSync(path, encoding = 'binary') {
       path = this._normalize(path);
       const data = this.provider.cache.get(path);
