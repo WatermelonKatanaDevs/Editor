@@ -148,7 +148,7 @@ class ServerResponse extends OutgoingMessage {
           const callbacks = response._pendingWriteCallbacks.splice(0);
           for (const callback of callbacks) callback();
         }
-      });
+      }, { highWaterMark: 0 });
     }
 
     this._response = new Response(body, {

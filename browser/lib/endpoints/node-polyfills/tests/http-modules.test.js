@@ -11,6 +11,27 @@ function createRuntimeLoader() {
   const moduleCache = new Map();
   const registeredServers = new Map();
   const dispatchedEvents = [];
+  const workspaceFiles = new Map();
+  const workspaceFilesystem = {
+    existsSync(filePath) {
+      return workspaceFiles.has(String(filePath).replace(/^\/+/, ''));
+    },
+    isDirectorySync() {
+      return false;
+    },
+    getFileSize(filePath) {
+      const data = workspaceFiles.get(String(filePath).replace(/^\/+/, ''));
+      return data ? data.byteLength : null;
+    },
+    readFileRangeSync(filePath, position = 0, length = Infinity) {
+      const data = workspaceFiles.get(String(filePath).replace(/^\/+/, ''));
+      if (!data) return null;
+      return data.subarray(position, length === Infinity ? data.byteLength : position + length);
+    },
+    readFileSync(filePath) {
+      return workspaceFiles.get(String(filePath).replace(/^\/+/, '')) || null;
+    }
+  };
   const domainContext = {
     active: null,
     bindPromiseHandler(domain, callback) {
@@ -30,6 +51,11 @@ function createRuntimeLoader() {
   };
 
   const runtimeBridge = {
+    fileSystem: {
+      instance: workspaceFilesystem,
+      rootfolder: '',
+      cwd: '/'
+    },
     domainContext,
     serverRegistry: {
       register(port, server) {
@@ -97,7 +123,10 @@ function createRuntimeLoader() {
     load,
     runtimeBridge,
     registeredServers,
-    dispatchedEvents
+    dispatchedEvents,
+    setFile(filePath, data) {
+      workspaceFiles.set(String(filePath).replace(/^\/+/, ''), Buffer.from(data));
+    }
   };
 }
 
@@ -404,6 +433,35 @@ test('ServerResponse streams large assets across repeated backpressure cycles', 
 
   assert.equal(actual.length, expected.length);
   assert.deepEqual(actual, expected);
+});
+
+test('filesystem ReadStream pipes a complete large asset through ServerResponse', async () => {
+  const loader = createRuntimeLoader();
+  const { http } = assertModuleIdentities(loader);
+  const filesystem = loader.load('fs');
+  const expected = Buffer.alloc(768 * 1024);
+
+  for (let index = 0; index < expected.length; index++) {
+    expected[index] = (index * 17 + 93) & 0xff;
+  }
+  loader.setFile('/large-asset.js', expected);
+
+  let responseStream;
+  const webResponsePromise = new Promise((resolve, reject) => {
+    responseStream = new http.ServerResponse(resolve);
+    responseStream.once('error', reject);
+  });
+  const source = filesystem.createReadStream('/large-asset.js', { highWaterMark: 65536 });
+  source.once('error', error => responseStream.destroy(error));
+  source.pipe(responseStream);
+
+  const webResponse = await webResponsePromise;
+  const actual = Buffer.from(await webResponse.arrayBuffer());
+
+  assert.equal(actual.length, expected.length);
+  assert.deepEqual(actual, expected);
+  assert.equal(source.closed, true);
+  assert.equal(filesystem._descriptors.size, 0);
 });
 
 test('destroying a partially written ServerResponse rejects its body stream', async () => {
