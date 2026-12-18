@@ -8,21 +8,44 @@
       this.ensureRunner = typeof ensureRunner === 'function' ? ensureRunner : null;
       this.runner = null;
       this.boundConsole = null;
+      this.boundTerminalWrite = null;
+      this.pendingInput = null;
+      this.defaultInputType = input?.type || 'text';
+      this.defaultInputPlaceholder = input?.placeholder || '';
       this.console = new BrowserConsole(output, {
         urlCache: {}
       });
-      send?.addEventListener('click', () => this.run());
-      input?.addEventListener('keydown', e => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
+
+      this.onSendClick = () => this.run();
+      this.onInputKeyDown = event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
           this.run();
         }
-      });
+      };
+
+      send?.addEventListener('click', this.onSendClick);
+      input?.addEventListener('keydown', this.onInputKeyDown);
     }
+
     attach(runner) {
-      if (this.runner && this.boundConsole) this.runner.removeEventListener?.('console', this.boundConsole);
+      if (this.runner) {
+        if (this.runner !== runner && this.pendingInput) {
+          this.cancelInput(this.pendingInput.requestId);
+        }
+        if (this.boundConsole) {
+          this.runner.removeEventListener?.('console', this.boundConsole);
+        }
+        if (this.boundTerminalWrite) {
+          this.runner.removeEventListener?.('terminalwrite', this.boundTerminalWrite);
+        }
+        this.runner.setTerminalInputHandler?.(null, this);
+      }
+
       this.runner = runner;
       this.boundConsole = null;
+      this.boundTerminalWrite = null;
+
       if (runner) {
         this.boundConsole = (method, args) => {
           if (method === 'error') this.console.error(...args || []);
@@ -30,44 +53,141 @@
           else if (method === 'logText') this.console.logText(...args || []);
           else this.console.log(...args || []);
         };
+        this.boundTerminalWrite = (stream, text) => this.write(text, stream);
+
         runner.addEventListener?.('console', this.boundConsole);
+        runner.addEventListener?.('terminalwrite', this.boundTerminalWrite);
+        runner.setTerminalInputHandler?.(this, this);
+      }
+
+      this.updatePrompt();
+    }
+
+    write(text, stream = 'stdout') {
+      const value = String(text ?? '');
+      if (!value) return;
+      if (stream === 'stderr') this.console.error(value);
+      else this.console.logText(value);
+    }
+
+    requestInput(options = {}) {
+      if (!this.input) {
+        return Promise.reject(new Error('The editor terminal input control is unavailable.'));
+      }
+      if (this.pendingInput) {
+        return Promise.reject(new Error('The editor terminal already has an active input request.'));
+      }
+
+      return new Promise((resolve, reject) => {
+        this.pendingInput = {
+          requestId: options.requestId,
+          resolve,
+          reject,
+          echo: options.echo !== false
+        };
+
+        this.input.value = '';
+        this.input.type = options.password ? 'password' : this.defaultInputType;
+        this.input.placeholder = options.password
+          ? 'Enter password and press Enter'
+          : 'Enter a response and press Enter';
+        if (this.prompt) this.prompt.textContent = options.password ? 'Password:' : '>';
+        this.input.focus();
+      });
+    }
+
+    cancelInput(requestId) {
+      const pending = this.pendingInput;
+      if (!pending || (requestId != null && pending.requestId !== requestId)) return false;
+
+      this.pendingInput = null;
+      this.restoreInput();
+      const error = new Error('The terminal input request was cancelled.');
+      error.name = 'AbortError';
+      error.code = 'ABORT_ERR';
+      pending.reject(error);
+      return true;
+    }
+
+    restoreInput() {
+      if (this.input) {
+        this.input.type = this.defaultInputType;
+        this.input.placeholder = this.defaultInputPlaceholder;
       }
       this.updatePrompt();
     }
-    async runCommand(cmd) {
-      cmd = String(cmd || '').trim();
+
+    async runCommand(command) {
+      const cmd = String(command || '').trim();
       if (!cmd) return;
+
       this.console.add(this.console.styledSpan('$ ' + cmd, 'log-command'));
       try {
         if (!this.runner && this.ensureRunner) await this.ensureRunner();
-        if (!this.runner) throw new Error('Node runtime setup completed without attaching a runtime.');
+        if (!this.runner) {
+          throw new Error('Node runtime setup completed without attaching a runtime.');
+        }
         return await this.runner.terminalCommand(cmd);
       } finally {
         this.updatePrompt();
       }
     }
+
     async run() {
-      const cmd = this.input?.value.trim();
-      if (!cmd) return;
+      if (this.pendingInput) {
+        const pending = this.pendingInput;
+        const answer = String(this.input?.value ?? '');
+        if (this.input) this.input.value = '';
+        this.pendingInput = null;
+        this.restoreInput();
+        if (pending.echo) this.write(answer + '\n');
+        pending.resolve(answer);
+        return;
+      }
+
+      const command = this.input?.value.trim();
+      if (!command) return;
       this.input.value = '';
+
       try {
-        await this.runCommand(cmd);
-      } catch (e) {
-        this.console.error(e?.message || e);
+        await this.runCommand(command);
+      } catch (error) {
+        this.console.error(error?.message || error);
       }
     }
+
     updatePrompt() {
-      if (this.prompt) this.prompt.textContent = this.runner?.cwd ? `${this.runner.cwd} $` : '$';
+      if (this.pendingInput) return;
+      if (this.prompt) {
+        this.prompt.textContent = this.runner?.cwd
+          ? this.runner.cwd + ' $'
+          : '$';
+      }
     }
+
     clear() {
       this.console.clear();
     }
+
     dispose() {
-      if (this.runner && this.boundConsole) this.runner.removeEventListener?.('console', this.boundConsole);
+      this.cancelInput();
+      if (this.runner) {
+        if (this.boundConsole) {
+          this.runner.removeEventListener?.('console', this.boundConsole);
+        }
+        if (this.boundTerminalWrite) {
+          this.runner.removeEventListener?.('terminalwrite', this.boundTerminalWrite);
+        }
+        this.runner.setTerminalInputHandler?.(null, this);
+      }
+      this.send?.removeEventListener('click', this.onSendClick);
+      this.input?.removeEventListener('keydown', this.onInputKeyDown);
       this.boundConsole = null;
+      this.boundTerminalWrite = null;
       this.runner = null;
     }
   }
+
   window.NodeConsoleTerminal = NodeConsoleTerminal;
   window.NodeTerminal = NodeConsoleTerminal;
 })();
