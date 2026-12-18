@@ -16,12 +16,17 @@
     return "/" + out.join("/");
   }
 
-  const nodeExecution =   function nodeExecution(boot = {}) {
+  const nodeExecution =   async function nodeExecution(boot = {}) {
     const nodeEmulator = boot.nodeEmulator || {};
-    const httpPolyfillModule = boot.httpPolyfillModule;
-    if (!httpPolyfillModule || typeof httpPolyfillModule.createCore !== 'function') {
-      throw new Error('The Node HTTP polyfill module was not loaded.');
-    }
+    const httpPolyfillModuleUrl = String(boot.httpPolyfillModuleUrl || '');
+    if (!httpPolyfillModuleUrl) throw new Error('The Node HTTP module URL was not supplied.');
+    const fetchRuntimeAsset = globalThis.fetch?.bind(globalThis);
+    if (!fetchRuntimeAsset) throw new Error('The runtime cannot fetch built-in Node modules.');
+    const moduleCache = new Map();
+    const specifierMap = new Map();
+    const preloadErrors = new Map();
+    const builtinModulePaths = new Map();
+    const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
     const rpc = boot.rpc || (async () => { throw new Error("Worker RPC is not available"); });
 
     globalThis.global = globalThis;
@@ -1910,7 +1915,10 @@
       /**
        * http
        */
-      polyfills.http = httpPolyfillModule.createCore({ polyfills, activeServers, nodeEmulator });
+      const httpModuleLocation = await preloadModule('http', '/index.js');
+      polyfills.http = executeModuleSync(httpModuleLocation.resolvedPath);
+      const httpPolyfillHooks = polyfills.http[Symbol.for('watermelonkatanadevs.httpPolyfillHooks')];
+      if (!httpPolyfillHooks) throw new Error('The HTTP module did not expose its runtime hooks.');
 
       /**
        * https
@@ -6133,7 +6141,7 @@
         };
       }
 
-      httpPolyfillModule.installClient({ polyfills });
+      httpPolyfillHooks.installClient({ polyfills });
     })();
 
 
@@ -6146,7 +6154,7 @@
       // module.createRequire must use the same resolver and cache as ordinary require().
       polyfills.module ||= {};
       polyfills.module.createRequire = filename => createRequireSync(polyfills.path.resolve(filename));
-      polyfills.module.isBuiltin = specifier => !!getBuiltinPolyfill(String(specifier).replace(/^node:/, ''));
+      polyfills.module.isBuiltin = specifier => isHttpBuiltinSpecifier(specifier) || !!getBuiltinPolyfill(String(specifier).replace(/^node:/, ''));
       polyfills.module.builtinModules = Object.keys(polyfills);
       polyfills.module.syncBuiltinESMExports ||= function() {};
       polyfills.module.Module ||= class Module {
@@ -8377,7 +8385,7 @@
 
 
     // Route HTTP message objects through the shared stream implementation.
-    httpPolyfillModule.finalizeStreams({ polyfills });
+    httpPolyfillHooks.finalizeStreams({ polyfills });
 
     // Match Node's POSIX path edge cases and querystring result semantics.
     (function finalizePathAndQuerystring() {
@@ -8878,7 +8886,7 @@
         }
       };
 
-      httpPolyfillModule.installHeaderMetadata({ polyfills });
+      httpPolyfillHooks.installHeaderMetadata({ polyfills });
     })();
 
 
@@ -9040,7 +9048,7 @@
 
 
     // Apply Node HTTP header validation to outgoing ClientRequest instances too.
-    httpPolyfillModule.validateOutgoingHeaders({ polyfills });
+    httpPolyfillHooks.validateOutgoingHeaders({ polyfills });
 
     // Finish Node Buffer typed-array conversion and integer read/write methods.
     (function completeBufferNumerics() {
@@ -9219,14 +9227,16 @@
 
     // --- Node Module Resolver System ---
 
-    const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
-    const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
-    const preloadErrors = new Map(); // Key: "parentDir|specifier" -> original preload failure
-
     /**
      * Helper to fetch a built-in module polyfill from available global namespaces
      */
+    function isHttpBuiltinSpecifier(specifier) {
+      return String(specifier).replace(/^node:/, '') === 'http';
+    }
+
     function getBuiltinPolyfill(specifier) {
+      // HTTP is a file-backed built-in and must pass through the module loader.
+      if (isHttpBuiltinSpecifier(specifier)) return null;
       // Strip optional 'node:' prefix (e.g. 'node:path' -> 'path')
       const cleanSpecifier = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
 
@@ -9356,6 +9366,14 @@
      * Resolves specifiers to canonical ZIP paths or built-ins
      */
     async function lookupFileInZip(moduleSpecifier, parentDir) {
+      if (isHttpBuiltinSpecifier(moduleSpecifier)) {
+        return {
+          isBuiltinAsset: true,
+          url: httpPolyfillModuleUrl,
+          resolvedPath: '/__node_builtins__/http.cjs'
+        };
+      }
+
       const builtin = getBuiltinPolyfill(moduleSpecifier);
       if (builtin) {
         return { isBuiltin: true, exports: builtin };
@@ -9710,7 +9728,6 @@
     /**
      * Phase 1: Pre-loader (Asynchronous Depth-First Pre-fetching)
      */
-    var wait = t=>new Promise(r=>setTimeout(r,t));
     async function preloadModule(moduleSpecifier, currentFilePath) {
       await wait(0);
       //console.logText(moduleSpecifier,currentFilePath);
@@ -9727,6 +9744,10 @@
       const mapKey = `${parentDir}|${moduleSpecifier}`;
       specifierMap.set(mapKey, resolvedPath);
       preloadErrors.delete(mapKey);
+      if (location.isBuiltinAsset) {
+        builtinModulePaths.set('http', resolvedPath);
+        builtinModulePaths.set('node:http', resolvedPath);
+      }
 
       if (moduleCache.has(resolvedPath)) {
         return location;
@@ -9747,7 +9768,16 @@
         return location;
       }
 
-      const rawSource = filesystem.readFileSync(location.zipPath, 'utf8');
+      let rawSource;
+      if (location.isBuiltinAsset) {
+        const response = await fetchRuntimeAsset(location.url);
+        if (!response.ok) throw new Error(`Failed to load built-in module '${moduleSpecifier}' (${response.status}).`);
+        rawSource = await response.text();
+        builtinModulePaths.set('http', resolvedPath);
+        builtinModulePaths.set('node:http', resolvedPath);
+      } else {
+        rawSource = filesystem.readFileSync(location.zipPath, 'utf8');
+      }
       const moduleIsESM = await isESModulePath(resolvedPath);
 
       // Reserve module container
@@ -9787,9 +9817,9 @@
         const parentDir = dirname(currentFilePath);
 
         // 1. Built-in polyfills check
-        const builtin = getBuiltinPolyfill(moduleSpecifier);
-        if (builtin) {
-          return builtin;
+        if (!isHttpBuiltinSpecifier(moduleSpecifier)) {
+          const builtin = getBuiltinPolyfill(moduleSpecifier);
+          if (builtin) return builtin;
         }
 
         // 2. Direct specifier map lookup
@@ -9804,7 +9834,13 @@
           return executeModuleSync(resolvedPath);
         }
 
-        // 3. Fallback direct match search
+        // 3. File-backed built-ins are preloaded once and can be required dynamically.
+        const builtinPath = builtinModulePaths.get(String(moduleSpecifier).replace(/^node:/, ''));
+        if (builtinPath && moduleCache.has(builtinPath)) {
+          return executeModuleSync(builtinPath);
+        }
+
+        // 4. Fallback direct match search
         if (moduleCache.has(moduleSpecifier)) {
           return executeModuleSync(moduleSpecifier);
         }
@@ -11453,10 +11489,8 @@
   
       try {
         if (config.enableESModules !== false) loadModuleParserRuntime(config);
-        if (!config.httpPolyfillModuleUrl) throw new Error('The Node HTTP polyfill module URL was not supplied.');
-        const httpPolyfillModule = await import(config.httpPolyfillModuleUrl);
         const fn = new Function(`return (${config.nodeExecution});`)();
-        fn({
+        await fn({
           
           nodeEmulator,
           rpc: hostRpc,
@@ -11465,7 +11499,7 @@
           currentPageUrl: config.currentPageUrl,
           baseOrigin: config.baseOrigin,
           location: compat.__nodeLocation,
-          httpPolyfillModule
+          httpPolyfillModuleUrl: config.httpPolyfillModuleUrl
         });
 
         // nodeExecution installs its runtime APIs directly on `global`.
