@@ -4063,30 +4063,35 @@
 
       if (state.queue.length) {
         const chunk = state.queue.shift();
+        const controller = state.controller;
         state.waitingPull = false;
         try {
-          state.controller.enqueue(chunk);
+          controller.enqueue(chunk);
           this.worker?.postMessage({
             type: 'rpcStreamAck',
             streamId: state.streamId
           });
         } catch (error) {
           this._cancelResponseStream(state, error);
-          try { state.controller.error(error); } catch (_) {}
+          try { controller.error(error); } catch (_) {}
         }
         return;
       }
 
       if (state.error) {
         state.waitingPull = false;
-        try { state.controller.error(state.error); } catch (_) {}
+        const controller = state.controller;
+        state.controller = null;
+        try { controller.error(state.error); } catch (_) {}
         this._cleanupResponseStream(state);
         return;
       }
 
       if (state.ended) {
         state.waitingPull = false;
-        try { state.controller.close(); } catch (_) {}
+        const controller = state.controller;
+        state.controller = null;
+        try { controller.close(); } catch (_) {}
         this._cleanupResponseStream(state);
       }
     }
@@ -4099,7 +4104,8 @@
     _cancelResponseStream(state, reason) {
       if (state.cancelled) return;
       state.cancelled = true;
-      const needsWorkerCancellation = !state.ended && !state.error;
+      const needsWorkerCancellation = !state.ended && !state.error &&
+        !!this.worker && !this._destroyed;
       state.queue.length = 0;
       state.controller = null;
       this._cleanupResponseStream(state);
@@ -4107,7 +4113,7 @@
       if (!needsWorkerCancellation) return;
       this._cancelledResponseStreams.add(state.streamId);
       try {
-        this.worker?.postMessage({
+        this.worker.postMessage({
           type: 'rpcStreamCancel',
           streamId: state.streamId,
           reason: String(reason?.message || reason || '')
