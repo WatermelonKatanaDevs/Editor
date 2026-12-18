@@ -1786,24 +1786,29 @@ var DevToolsInternal = {
       const contentType = response.headers?.get?.('content-type') || 'application/octet-stream';
       const maxCaptureSize = 16 * 1024 * 1024;
       const advertisedSize = Number(response.headers?.get?.('content-length')) || 0;
-      let preview = {
-        bytes: null,
-        size: advertisedSize,
-        complete: false
-      };
-
-      if (typeof response.clone === 'function' && advertisedSize <= maxCaptureSize) {
-        try {
-          preview = await readResponsePreviewBounded(response.clone(), maxCaptureSize);
-        } catch (error) {}
-      }
-
       let responseText = null;
       try {
         if (response.__devtoolsSourceTextPromise) {
           responseText = await response.__devtoolsSourceTextPromise;
         }
       } catch(e) {}
+
+      let preview = {
+        bytes: null,
+        size: advertisedSize,
+        complete: false
+      };
+      if (responseText != null) {
+        const bytes = new TextEncoder().encode(responseText);
+        preview = { bytes, size: bytes.byteLength, complete: true };
+      } else if (!response.__devtoolsSourceTextPromise &&
+                 typeof response.clone === 'function' &&
+                 advertisedSize <= maxCaptureSize) {
+        try {
+          preview = await readResponsePreviewBounded(response.clone(), maxCaptureSize);
+        } catch (error) {}
+      }
+
       if (responseText == null &&
           preview.complete &&
           (isTextualContent(contentType) || looksLikeSourceForNetwork(request,type))) {
