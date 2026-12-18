@@ -344,6 +344,10 @@ module.exports = (function() {
 // Apply the fuller workspace filesystem API to the runtime's original fs object.
 // Runtime modules and early bootstrap closures retain that object, so this is an
 // additive adapter rather than a replacement filesystem instance.
+
+// Apply the fuller workspace filesystem API to the runtime's original fs object.
+// Runtime modules and early bootstrap closures retain that object, so this is an
+// additive adapter rather than a replacement filesystem instance.
 function applyTo(targetFs) {
   if (!targetFs || typeof targetFs !== 'object') {
     throw new TypeError('A runtime filesystem object is required.');
@@ -514,6 +518,15 @@ function applyTo(targetFs) {
         const root = String(runtimeBridge.fileSystem.rootfolder).replace(/^\/+|\/+$/g, '');
         return root && virtual !== root && !virtual.startsWith(root + '/') ? root + '/' + virtual : virtual;
       };
+      function createFSError(code, syscall, input) {
+        const error = new Error(code + ': ' + syscall + ", '" + input + "'");
+        error.code = code;
+        error.syscall = syscall;
+        error.path = input;
+        error.errno = code === 'ENOENT' ? -2 : (code === 'EEXIST' ? -17 : -1);
+        return error;
+      }
+
       const originalExistsSync = fs.existsSync.bind(fs);
       fs.existsSync = function(filePath) {
         try {
@@ -655,7 +668,7 @@ function applyTo(targetFs) {
       };
 
       fs.mkdirSync = function(dirPath, options = {}) {
-        const underlying = underlyingFS();
+        const underlying = getUnderlyingFS();
         const physical = resolvePhysicalPath(dirPath);
         if (underlying.existsSync(physical) || underlying.isDirectorySync?.(physical)) {
           if (options.recursive && underlying.isDirectorySync?.(physical)) return undefined;
@@ -670,7 +683,7 @@ function applyTo(targetFs) {
         return undefined;
       };
       fs.unlinkSync = function(filePath) {
-        const underlying = underlyingFS();
+        const underlying = getUnderlyingFS();
         const physical = resolvePhysicalPath(filePath);
         if (underlying.isDirectorySync?.(physical)) throw createFSError('EISDIR', 'unlink', filePath);
         if (!underlying.existsSync(physical)) throw createFSError('ENOENT', 'unlink', filePath);
