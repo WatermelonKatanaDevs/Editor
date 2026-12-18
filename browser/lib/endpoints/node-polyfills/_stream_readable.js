@@ -48,7 +48,10 @@ function emitEndIfReady(target) {
 
   defer(() => {
     if (!target.destroyed) target.emit('end');
-    if (target._writableOptions?.autoDestroy && target._writableState?.finished) target.destroy();
+
+    const autoDestroy = target._readableOptions?.autoDestroy ||
+      (target._writableOptions?.autoDestroy && target._writableState?.finished);
+    if (autoDestroy && !target.destroyed) target.destroy();
   });
 }
 
