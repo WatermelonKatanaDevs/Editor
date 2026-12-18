@@ -21,10 +21,43 @@ function createUnsupportedReporter(name) {
   return reporter;
 }
 
-module.exports = {
-  dot: createUnsupportedReporter('dot'),
-  junit: createUnsupportedReporter('junit'),
-  spec: createUnsupportedReporter('spec'),
-  tap: createUnsupportedReporter('tap'),
-  lcov: createUnsupportedReporter('lcov')
-};
+let dot;
+let junit;
+let tap;
+
+Object.defineProperties(module.exports, {
+  dot: {
+    configurable: true,
+    enumerable: true,
+    get() {
+      dot ??= createUnsupportedReporter('dot');
+      return dot;
+    }
+  },
+  junit: {
+    configurable: true,
+    enumerable: true,
+    get() {
+      junit ??= createUnsupportedReporter('junit');
+      return junit;
+    }
+  },
+  spec: {
+    configurable: true,
+    enumerable: true,
+    value: createUnsupportedReporter('spec')
+  },
+  tap: {
+    configurable: true,
+    enumerable: true,
+    get() {
+      tap ??= createUnsupportedReporter('tap');
+      return tap;
+    }
+  },
+  lcov: {
+    configurable: true,
+    enumerable: true,
+    value: createUnsupportedReporter('lcov')
+  }
+});
