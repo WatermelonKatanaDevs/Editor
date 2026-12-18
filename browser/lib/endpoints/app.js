@@ -4085,10 +4085,12 @@
     }
 
     _cancelResponseStream(state, reason) {
-      if (state.cancelled || state.ended || state.error) return;
+      if (state.cancelled) return;
       state.cancelled = true;
       this._cancelledResponseStreams.add(state.streamId);
       this._cleanupResponseStream(state);
+
+      if (state.ended || state.error) return;
       try {
         this.worker?.postMessage({
           type: 'rpcStreamCancel',
