@@ -2675,6 +2675,7 @@
     let runtime = null;
     let pendingHostContext = null;
     let nextHostRequestId = 1;
+    let nextNetworkRequestId = 1;
     const hostRequests = new Map();
 
     function applyWorkerHostContext(context) {
@@ -3248,13 +3249,45 @@
       );
       const network = {
         request: async (url, baseOrigin, data, type) => {
-          const result = await hostRpc('network.request', { url, baseOrigin, data, type });
-          if (!result) return null;
-          return new Response(result.body, {
-            status: result.status,
-            statusText: result.statusText,
-            headers: result.headers || []
-          });
+          const requestId = nextNetworkRequestId++;
+          const signal = data?.signal;
+          if (signal?.aborted) {
+            throw signal.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+          }
+
+          const requestData = { ...(data || {}) };
+          delete requestData.signal;
+
+          const cancelRequest = () => {
+            hostRpc('network.cancelRequest', { requestId }).catch(() => {});
+          };
+          signal?.addEventListener('abort', cancelRequest, { once: true });
+
+          try {
+            const result = await hostRpc('network.request', {
+              requestId,
+              url,
+              baseOrigin,
+              data: requestData,
+              type
+            });
+            if (signal?.aborted) {
+              throw signal.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+            }
+            if (!result) return null;
+            return new Response(result.body, {
+              status: result.status,
+              statusText: result.statusText,
+              headers: result.headers || []
+            });
+          } catch (error) {
+            if (signal?.aborted) {
+              throw signal.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+            }
+            throw error;
+          } finally {
+            signal?.removeEventListener('abort', cancelRequest);
+          }
         },
         dispatchEvent: (name, ...args) => postEvent('network', name, ...args)
       };
@@ -3952,10 +3985,36 @@
         return true;
       }
       if (method === 'network.request') {
-        const response = await this.network.request(payload.url, payload.baseOrigin, payload.data || {}, payload.type || 'fetch');
-        if (!response) return null;
-        const body = await response.arrayBuffer();
-        return { status: response.status, statusText: response.statusText, headers: Array.from(response.headers.entries()), body };
+        const requestId = payload?.requestId;
+        const controller = new AbortController();
+        this._networkRequestControllers ||= new Map();
+        if (requestId != null) this._networkRequestControllers.set(requestId, controller);
+
+        try {
+          const requestData = { ...(payload.data || {}), signal: controller.signal };
+          const response = await this.network.request(
+            payload.url,
+            payload.baseOrigin,
+            requestData,
+            payload.type || 'fetch'
+          );
+          if (!response) return null;
+          const body = await response.arrayBuffer();
+          return {
+            status: response.status,
+            statusText: response.statusText,
+            headers: Array.from(response.headers.entries()),
+            body
+          };
+        } finally {
+          if (requestId != null) this._networkRequestControllers.delete(requestId);
+        }
+      }
+      if (method === 'network.cancelRequest') {
+        const controller = this._networkRequestControllers?.get(payload?.requestId);
+        if (!controller) return false;
+        controller.abort(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' }));
+        return true;
       }
       if (method === 'npm.run') {
         const npm = this._getNpmManager();
