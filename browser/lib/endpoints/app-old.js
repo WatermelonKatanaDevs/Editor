@@ -8095,6 +8095,7 @@
       ['path', 'path.js'],
       ['punycode', 'punycode.js'],
       ['util', 'util.js'],
+      ['url', 'url.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9265,6 +9266,9 @@
     const extractedUtil = await requireModule('util');
     Object.assign(polyfills.util, extractedUtil);
     polyfills.util = extractedUtil;
+    const extractedUrl = await requireModule('url');
+    Object.assign(polyfills.url, extractedUrl);
+    polyfills.url = extractedUrl;
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
