@@ -8009,29 +8009,7 @@
 
       // These modules require host capabilities that a web worker cannot provide.
       // Export explicit errors instead of allowing a misleading partial implementation.
-      function unsupportedModuleError(moduleName, operation) {
-        const error = new Error(moduleName + (operation ? '.' + operation : '') + ' is unavailable in the browser runtime.');
-        error.code = 'ERR_UNSUPPORTED_NODE_API';
-        error.module = moduleName;
-        return error;
-      }
-      polyfills.async_hooks ||= {
-        createHook() { throw unsupportedModuleError('async_hooks', 'createHook'); },
-        executionAsyncId() { return currentAsyncResource?.asyncId() || 0; },
-        triggerAsyncId() { return currentAsyncResource?.triggerAsyncId() || 0; },
-        executionAsyncResource() { return currentAsyncResource || globalThis; },
-        AsyncLocalStorage: class AsyncLocalStorage {
-          constructor() { throw unsupportedModuleError('async_hooks', 'AsyncLocalStorage'); }
-        },
-        AsyncResource
-      };
-      
-      
-      
-      
-      
-
-
+      // async_hooks is provided by the extracted module.
       // Native V8 heap/serialization and WASI runtimes cannot be emulated here.
       
       
