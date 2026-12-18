@@ -3019,6 +3019,26 @@
         }
         return Array.from(entries);
       }
+      getFileSize(path) {
+        const normalized = this._normalize(path);
+        if (!this._files.has(normalized)) return null;
+        return this._files.get(normalized).byteLength;
+      }
+      readFileRangeSync(path, position = 0, length = Infinity) {
+        const normalized = this._normalize(path);
+        if (!this._files.has(normalized)) return null;
+
+        const data = this._files.get(normalized);
+        const start = Number(position);
+        const size = Number(length);
+        if (!Number.isInteger(start) || start < 0 ||
+            !(size === Infinity || (Number.isInteger(size) && size >= 0))) {
+          throw new RangeError('The file range must use a non-negative integer position and length.');
+        }
+
+        const end = size === Infinity ? data.byteLength : Math.min(data.byteLength, start + size);
+        return data.slice(start, end);
+      }
       readFileSync(path, encoding) {
         const normalized = this._normalize(path);
         if (this._directories.has(normalized) && !this._files.has(normalized)) {
