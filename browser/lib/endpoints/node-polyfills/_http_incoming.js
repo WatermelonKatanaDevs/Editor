@@ -2,6 +2,7 @@
 
 const EventEmitter = require('events');
 const Stream = require('stream');
+const BufferClass = require('buffer').Buffer;
 
 class IncomingMessage extends Stream.Readable {
   _read() {}
@@ -34,9 +35,11 @@ class IncomingMessage extends Stream.Readable {
 
     // The browser transport constructs the request before the application has
     // attached data/end listeners. Defer delivery to preserve that ordering.
-    const payload = body !== null && body !== undefined
-      ? (typeof body === 'object' ? JSON.stringify(body) : String(body))
-      : null;
+    const payload = body === null || body === undefined
+      ? null
+      : (body instanceof ArrayBuffer || ArrayBuffer.isView(body) || BufferClass.isBuffer(body)
+        ? BufferClass.from(body)
+        : (typeof body === 'object' ? JSON.stringify(body) : String(body)));
 
     if (!deferBodyEnd) {
       setTimeout(() => {
