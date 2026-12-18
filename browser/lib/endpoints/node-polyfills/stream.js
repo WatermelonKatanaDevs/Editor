@@ -411,7 +411,7 @@ module.exports = (function() {
 const appliedStreamTargets = new WeakSet();
 
 function applyTo(targetStream, BufferClass = require('buffer').Buffer) {
-  if (!targetStream || typeof targetStream !== 'object') {
+  if (!targetStream || (typeof targetStream !== 'object' && typeof targetStream !== 'function')) {
     throw new TypeError('A stream compatibility target is required.');
   }
   if (appliedStreamTargets.has(targetStream)) return targetStream;
