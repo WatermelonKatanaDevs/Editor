@@ -4449,6 +4449,11 @@
       this._filesystemFlushUnsubscribe?.();
       this._filesystemFlushUnsubscribe = null;
       this._filesystemPathRevisions.clear();
+      this._failResponseStreams(new Error('Node emulator destroyed'));
+      for (const controller of this._networkRequestControllers?.values() || []) {
+        controller.abort(Object.assign(new Error('Node emulator destroyed'), { name: 'AbortError' }));
+      }
+      this._networkRequestControllers?.clear();
       try { window.__nodeEmulatorInstances?.delete(this); } catch (_) {}
       for (const [, pending] of this._rpcPending) pending.reject(new Error('Node emulator destroyed'));
       this._rpcPending.clear();
