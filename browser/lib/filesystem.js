@@ -265,7 +265,7 @@
       }
 
       const end = size === Infinity ? data.byteLength : Math.min(data.byteLength, start + size);
-      return new Uint8Array(data.subarray(start, end));
+      return data.subarray(start, end);
     }
 
     readFileSync(path, encoding = 'binary') {
