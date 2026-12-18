@@ -39,6 +39,7 @@ module.exports = {
   request: http.request,
   get: http.get,
   IncomingMessage: http.IncomingMessage,
+  OutgoingMessage: http.OutgoingMessage,
   ServerResponse: http.ServerResponse,
   METHODS: http.METHODS,
   STATUS_CODES: http.STATUS_CODES,
