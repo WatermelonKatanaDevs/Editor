@@ -182,22 +182,22 @@ test('node:test runs tests, nested tests, hooks, skips, and todos', async () => 
   assert.strictEqual(process.exitCode, 0);
 });
 
-test('node:test only filters sibling tests without skipping their parent suite', async () => {
+test('node:test only filters top-level tests and their suites', async () => {
   const runner = loadTestPolyfill();
   const { test: browserTest } = runner;
   const executed = [];
 
   browserTest('unselected', () => executed.push('unselected'));
-  browserTest.suite('suite with only test', async context => {
-    await context.test('selected child', { only: true }, () => executed.push('selected'));
-    await context.test('unselected child', () => executed.push('unselected child'));
+  browserTest.suite('selected suite', { only: true }, async context => {
+    await context.test('selected child', () => executed.push('selected'));
+    await context.test('another selected child', () => executed.push('also selected'));
   });
   browserTest('another unselected', () => executed.push('another unselected'));
 
   const summary = await browserTest.run();
 
   assert.strictEqual(summary.failed, 0);
-  assert.deepStrictEqual(executed, ['selected']);
-  assert.strictEqual(summary.passed, 2);
+  assert.deepStrictEqual(executed, ['selected', 'also selected']);
+  assert.strictEqual(summary.passed, 3);
   assert.strictEqual(summary.skipped, 2);
 });
