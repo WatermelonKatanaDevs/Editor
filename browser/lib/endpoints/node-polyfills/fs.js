@@ -255,7 +255,7 @@ filesystem.readFileSync = function readFileSync(filePath, options) {
     const physicalPath = resolvePhysicalPath(filePath);
 
     if (underlying.isDirectorySync?.(physicalPath)) {
-      throw createFSError('EISDIR', 'open', filePath, 'EISDIR: illegal operation on a directory, read');
+      throw createFSError('EISDIR', 'open', filePath, 'illegal operation on a directory, read');
     }
 
     raw = underlying.readFileSync(physicalPath, 'binary');
@@ -351,6 +351,7 @@ filesystem.appendFileSync = function appendFileSync(filePath, data, options = {}
 };
 
 filesystem.mkdirSync = function mkdirSync(dirPath, options = {}) {
+  options ||= {};
   const underlying = getUnderlyingFS();
   const physicalPath = resolvePhysicalPath(dirPath);
   const recursive = !!options.recursive;
@@ -477,6 +478,7 @@ filesystem.unlinkSync = function unlinkSync(filePath) {
 };
 
 filesystem.rmdirSync = function rmdirSync(dirPath, options = {}) {
+  options ||= {};
   const underlying = getUnderlyingFS();
   const physicalPath = resolvePhysicalPath(dirPath);
 
@@ -507,6 +509,7 @@ filesystem.rmdirSync = function rmdirSync(dirPath, options = {}) {
 };
 
 filesystem.rmSync = function rmSync(targetPath, options = {}) {
+  options ||= {};
   if (!filesystem.existsSync(targetPath)) {
     if (options.force) return;
     throw createFSError('ENOENT', 'rm', targetPath, 'no such file or directory, rm');
@@ -642,6 +645,9 @@ filesystem.readSync = function readSync(fd, buffer, offset = 0, length, position
 
   const bytes = BufferClass.from(filesystem.readFileSync(descriptor.path));
   const start = position == null ? descriptor.position : Number(position);
+  if (!Number.isInteger(start) || start < 0) {
+    throw new RangeError('The "position" argument is out of range.');
+  }
   const count = Math.max(0, Math.min(targetLength, bytes.length - start));
 
   buffer.set(bytes.subarray(start, start + count), targetOffset);
@@ -691,7 +697,7 @@ filesystem.writeSync = function writeSync(fd, value, offset, length, position) {
     updateDescriptorPosition = true;
   }
 
-  if (!Number.isFinite(filePosition) || filePosition < 0) {
+  if (!Number.isInteger(filePosition) || filePosition < 0) {
     throw new RangeError('The "position" argument is out of range.');
   }
 
@@ -1202,7 +1208,7 @@ filesystem.watchFile = function watchFile(filePath, options, listener) {
 };
 
 filesystem.cpSync = function cpSync(sourcePath, destinationPath, options = {}) {
-  if (typeof options === 'number') options = {};
+  if (typeof options === 'number' || options == null) options = {};
 
   function copyEntry(source, destination) {
     if (typeof options.filter === 'function' && !options.filter(source, destination)) return;
