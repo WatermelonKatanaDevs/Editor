@@ -49,9 +49,15 @@ function emitEndIfReady(target) {
   defer(() => {
     if (!target.destroyed) target.emit('end');
 
-    const autoDestroy = target._readableOptions?.autoDestroy ||
-      (target._writableOptions?.autoDestroy && target._writableState?.finished);
-    if (autoDestroy && !target.destroyed) target.destroy();
+    const autoDestroy =
+      target._readableOptions?.autoDestroy ||
+      target._writableOptions?.autoDestroy;
+    const readableFinished = !target._readableState || target._readableState.endEmitted;
+    const writableFinished = !target._writableState || target._writableState.finished;
+
+    if (autoDestroy && readableFinished && writableFinished && !target.destroyed) {
+      target.destroy();
+    }
   });
 }
 
