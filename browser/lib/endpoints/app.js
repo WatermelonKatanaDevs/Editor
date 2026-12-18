@@ -3486,7 +3486,6 @@
     polyfills.domain = await requireModule('domain');
     polyfills.module = await requireModule('module');
     polyfills.child_process = await requireModule('child_process');
-    await requireModule('fs');
     const extractedNet = await requireModule('net');
     const legacyNet = polyfills.net;
     const bootstrapSocket = legacyNet.Socket;
