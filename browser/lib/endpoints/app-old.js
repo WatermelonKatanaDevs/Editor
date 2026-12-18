@@ -6169,7 +6169,11 @@
           if (typeof callback !== 'function') throw new TypeError('The last argument must be a callback.');
           let result;
           try { result = fn.apply(this, args); } catch (error) { queueMicrotask(() => callback(error)); return; }
-          Promise.resolve(result).then(value => callback(null, value), error => callback(error));
+          Promise.resolve(result).then(value => callback(null, value), reason => {
+            const error = reason || new Error('Promise was rejected with a falsy value.');
+            if (error !== reason) error.reason = reason;
+            callback(error);
+          });
         };
       };
       util.promisify = util.promisify || function(fn) {
