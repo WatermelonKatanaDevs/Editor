@@ -6244,7 +6244,6 @@
         const options = config.options === undefined ? {} : config.options;
         const strict = config.strict === undefined ? true : config.strict;
         const allowPositionals = config.allowPositionals === undefined ? !strict : config.allowPositionals;
-        const allowNegative = config.allowNegative === undefined ? false : config.allowNegative;
         const includeTokens = config.tokens === undefined ? false : config.tokens;
       
         const invalidType = (name, expected, received) => {
@@ -6262,7 +6261,6 @@
         if (!options || typeof options !== 'object' || Array.isArray(options)) invalidType('options', 'of type object', options);
         if (typeof strict !== 'boolean') invalidType('strict', 'of type boolean', strict);
         if (typeof allowPositionals !== 'boolean') invalidType('allowPositionals', 'of type boolean', allowPositionals);
-        if (typeof allowNegative !== 'boolean') invalidType('allowNegative', 'of type boolean', allowNegative);
         if (typeof includeTokens !== 'boolean') invalidType('tokens', 'of type boolean', includeTokens);
       
         const definitions = Object.create(null);
@@ -6338,22 +6336,13 @@
           positionals.push(value);
           if (includeTokens) tokens.push({ kind: 'positional', index, value });
         };
-        const parseOption = (name, rawName, index, inlineValue, optionValue, negated = false) => {
+        const parseOption = (name, rawName, index, inlineValue, optionValue) => {
           const definition = definitions[name];
           if (!definition && strict) throw unknownOption(rawName);
       
           const type = definition?.type || (inlineValue ? 'string' : 'boolean');
-          if (negated && definition && type !== 'boolean' && strict) {
-            throw unknownOption(rawName);
-          }
-      
           let value;
-          if (negated) {
-            if (inlineValue) {
-              throw parseError('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `${optionLabel(name, rawName.replace(/^--no-/, '--'), definition)} does not take an argument`);
-            }
-            value = false;
-          } else if (type === 'boolean') {
+          if (type === 'boolean') {
             if (inlineValue) {
               throw parseError('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `${optionLabel(name, rawName, definition)} does not take an argument`);
             }
@@ -6384,13 +6373,10 @@
           setValue(name, definition, value);
           if (includeTokens) {
             const token = { kind: 'option', name, rawName, index };
-            if (negated) {
-              token.value = undefined;
-              token.inlineValue = undefined;
-            } else if (type === 'string' && inlineValue) {
+            if (type === 'string' && inlineValue) {
               token.value = value;
               token.inlineValue = true;
-            } else if (type === 'string' && !negated) {
+            } else if (type === 'string') {
               token.value = value;
               token.inlineValue = false;
             }
@@ -6415,12 +6401,7 @@
             let name = rawName.slice(2);
             const inlineValue = equals !== -1;
             const optionValue = inlineValue ? arg.slice(equals + 1) : undefined;
-            let negated = false;
-            if (allowNegative && !inlineValue && name.startsWith('no-')) {
-              name = name.slice(3);
-              negated = true;
-            }
-            const result = parseOption(name, rawName, index, inlineValue, optionValue, negated);
+            const result = parseOption(name, rawName, index, inlineValue, optionValue);
             if (result.consumed) index++;
             continue;
           }
