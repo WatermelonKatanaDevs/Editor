@@ -7,7 +7,7 @@ const BufferClass = require('buffer').Buffer;
 const { createWebHeaders } = require('_http_common');
 const { IncomingMessage } = require('_http_incoming');
 const { OutgoingMessage } = require('_http_outgoing');
-const { globalAgent } = require('_http_agent');
+const agentModule = require('_http_agent');
 
 const domainContext = runtimeBridge.domainContext;
 
@@ -33,7 +33,7 @@ class ClientRequest extends OutgoingMessage {
     this.path = requestURL.pathname + requestURL.search;
     this.protocol = requestURL.protocol;
     this.host = requestURL.host;
-    this.agent = options.agent || globalAgent;
+    this.agent = options.agent || agentModule.globalAgent;
     this.reusedSocket = false;
     this._requestChunks = [];
     this._abortController = new AbortController();
