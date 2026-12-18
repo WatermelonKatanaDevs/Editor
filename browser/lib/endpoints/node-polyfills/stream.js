@@ -1,13 +1,12 @@
 'use strict';
 
-const { defer, createStreamError, addAbortSignal } = require('./_stream_shared');
+const { Stream, defer, createStreamError, addAbortSignal } = require('./_stream_shared');
 const Readable = require('./_stream_readable');
 const Writable = require('./_stream_writable');
 const Duplex = require('./_stream_duplex');
 const Transform = require('./_stream_transform');
 const PassThrough = require('./_stream_passthrough');
 
-const Stream = Readable.Stream;
 
 function pipeline() {
   const input = Array.from(arguments);
