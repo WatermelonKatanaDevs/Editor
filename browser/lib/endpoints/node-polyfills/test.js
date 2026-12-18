@@ -253,6 +253,7 @@ async function runTestNode(node, ancestors = []) {
     }
     if (node.kind === 'suite') {
       const previousSuite = activeSuite;
+      let suiteError = null;
       activeSuite = node;
       try {
         if (node.callback) await node.callback(context);
@@ -260,10 +261,17 @@ async function runTestNode(node, ancestors = []) {
         if (node.childPromises.length) {
           result.children.push(...await Promise.all(node.childPromises));
         }
+      } catch (error) {
+        suiteError = error;
       } finally {
         activeSuite = previousSuite;
+        try {
+          await runHooks(node.hooks.after, context);
+        } catch (error) {
+          if (!suiteError) suiteError = error;
+        }
       }
-      await runHooks(node.hooks.after, context);
+      if (suiteError) throw suiteError;
     } else if (node.callback) {
       const previousSuite = activeSuite;
       if (node.parent && node.parent.kind === 'suite') activeSuite = node.parent;
