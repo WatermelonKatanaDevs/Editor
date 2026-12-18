@@ -15,7 +15,7 @@ let runPromise = null;
 let runStarted = false;
 let runFinished = false;
 let autoRunScheduled = false;
-let hasOnlyTests = false;
+let hasOnlyRootTests = false;
 let nextTestId = 1;
 
 class TestControl extends Error {
@@ -100,7 +100,7 @@ function hasOnlyInTree(node) {
 }
 
 function shouldRunNode(node, ancestors) {
-  if (!hasOnlyTests) return true;
+  if (!hasOnlyRootTests) return true;
   return node.only || ancestors.some(ancestor => ancestor.only) ||
     hasOnlyInTree(node);
 }
@@ -154,8 +154,6 @@ function registerNestedTest(parent, ancestors, kind, name, options, callback) {
   const node = createTestNode(kind, normalized.name, normalized.options, normalized.callback);
   node.parent = parent;
   parent.childNodes.push(node);
-  if (node.only) hasOnlyTests = true;
-
   const promise = runTestNode(node, [...ancestors, ...(parent.kind === 'suite' ? [parent] : [])]);
   parent.childPromises.push(promise);
   return promise;
@@ -397,8 +395,6 @@ function registerTest(kind, name, options, callback) {
   const node = createTestNode(kind, normalized.name, normalized.options, normalized.callback);
   node.parent = activeSuite || ROOT;
 
-  if (node.only) hasOnlyTests = true;
-
   if (activeSuite) {
     activeSuite.childNodes.push(node);
     const ancestors = getAncestorSuites(activeSuite);
@@ -408,6 +404,7 @@ function registerTest(kind, name, options, callback) {
   }
 
   ROOT.tests.push(node);
+  if (node.only) hasOnlyRootTests = true;
   scheduleAutoRun();
 
   if (runFinished) {
