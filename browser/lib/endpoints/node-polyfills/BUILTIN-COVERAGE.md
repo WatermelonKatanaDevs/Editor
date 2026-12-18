@@ -136,7 +136,7 @@ The following files are private implementation/test support, not public Node bui
 
 - `_stream_shared.js` — shared stream state, encoding, and destruction helpers.
 - `_stream_legacy_wrap.js` — legacy stream adapter used by Readable.
-- `stream.test.js` and `tests/http-modules.test.js` — local test files.
+- `tests/stream-modules.test.js`, `tests/http-modules.test.js`, and `tests/tls-modules.test.js` — local test files.
 
 ## Audit method and upstream sources
 
