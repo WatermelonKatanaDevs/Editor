@@ -1772,7 +1772,7 @@
       // ==========================================
       // 2. HANDLE STANDARD HTTP/EXPRESS TRAFFIC
       // ==========================================
-      return await new Promise(async resolve => {
+      return await new Promise((resolve, reject) => {
         const method = request.method || 'GET';
         const headers = request.headers || {};
         let body = null;
@@ -1782,17 +1782,26 @@
           else if (typeof Uint8Array !== 'undefined' && request.body instanceof Uint8Array) body = new TextDecoder().decode(request.body);
           else body = String(request.body);
         }
-        
+
         const requestPath = urlObj.pathname + urlObj.search;
         const req = new httpModule.IncomingMessage(requestPath, method, headers, body);
+        const res = new httpModule.ServerResponse(resolve);
 
-        // When Express handles the response and calls res.end(), resolve the fetch Promise
-        const res = new httpModule.ServerResponse((result) => {
-          resolve(result);
+        // Stream and application errors must reject the transport request instead
+        // of leaving the host waiting for a response that can no longer complete.
+        req.once('error', reject);
+        res.once('error', reject);
+        res.once('close', () => {
+          if (!res.writableFinished) {
+            reject(new Error('HTTP response closed before it finished.'));
+          }
         });
-        
-        // Emit standard request to the Express app
-        server.emit('request', req, res);
+
+        try {
+          server.emit('request', req, res);
+        } catch (error) {
+          reject(error);
+        }
       });
     };
 
