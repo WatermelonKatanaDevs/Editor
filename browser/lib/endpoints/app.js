@@ -3588,6 +3588,9 @@
       this.loadError = null;
       this._rpcId = 1;
       this._rpcPending = new Map();
+      this._responseStreams = new Map();
+      this._pendingResponseStreamMessages = new Map();
+      this._cancelledResponseStreams = new Set();
       this._terminalInputHandler = null;
       this._terminalInputOwner = null;
       this._socketBridges = new Map();
