@@ -8096,6 +8096,7 @@
       ['punycode', 'punycode.js'],
       ['util', 'util.js'],
       ['url', 'url.js'],
+      ['crypto', 'crypto.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9269,6 +9270,9 @@
     const extractedUrl = await requireModule('url');
     Object.assign(polyfills.url, extractedUrl);
     polyfills.url = extractedUrl;
+    const extractedCrypto = await requireModule('crypto');
+    Object.assign(polyfills.crypto, extractedCrypto);
+    polyfills.crypto = extractedCrypto;
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
