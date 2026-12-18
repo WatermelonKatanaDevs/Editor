@@ -5019,6 +5019,9 @@
             const signal = options.signal;
             let timer;
             let abortHandler;
+            let pendingResolve;
+            let pendingReject;
+            let notYielded = 0;
 
             const createAbortError = () => {
               const error = new Error('The operation was aborted');
@@ -5027,49 +5030,64 @@
               if (signal?.reason !== undefined) error.cause = signal.reason;
               return error;
             };
-
-            const waitForInterval = () => new Promise((resolve, reject) => {
-              let settled = false;
-              const cleanup = () => {
-                if (abortHandler) signal?.removeEventListener?.('abort', abortHandler);
-                abortHandler = undefined;
-              };
-              const onTimeout = () => {
-                if (settled) return;
-                settled = true;
-                timer = undefined;
-                cleanup();
-                resolve();
-              };
-              const onAbort = () => {
-                if (settled) return;
-                settled = true;
-                if (timer !== undefined) globalThis.clearTimeout(timer);
-                timer = undefined;
-                cleanup();
+            const cleanup = () => {
+              if (abortHandler) signal?.removeEventListener?.('abort', abortHandler);
+              abortHandler = undefined;
+            };
+            const onAbort = () => {
+              if (timer !== undefined) globalThis.clearInterval(timer);
+              timer = undefined;
+              cleanup();
+              if (pendingReject) {
+                const reject = pendingReject;
+                pendingResolve = undefined;
+                pendingReject = undefined;
                 reject(createAbortError());
-              };
-
-              abortHandler = onAbort;
-              if (signal?.aborted) {
-                onAbort();
-                return;
               }
-
-              timer = globalThis.setTimeout(onTimeout, delay);
-              signal?.addEventListener?.('abort', onAbort, { once: true });
-              if (signal?.aborted) onAbort();
-            });
+            };
 
             try {
+              if (signal?.aborted) throw createAbortError();
+
+              timer = globalThis.setInterval(() => {
+                notYielded++;
+                if (pendingResolve) {
+                  const resolve = pendingResolve;
+                  pendingResolve = undefined;
+                  pendingReject = undefined;
+                  resolve();
+                }
+              }, delay);
+
+              abortHandler = onAbort;
+              signal?.addEventListener?.('abort', abortHandler, { once: true });
+              if (signal?.aborted) onAbort();
+
               while (true) {
                 if (signal?.aborted) throw createAbortError();
-                await waitForInterval();
-                yield value;
+                if (notYielded === 0) {
+                  await new Promise((resolve, reject) => {
+                    pendingResolve = resolve;
+                    pendingReject = reject;
+                    if (notYielded > 0) {
+                      pendingResolve = undefined;
+                      pendingReject = undefined;
+                      resolve();
+                    } else if (signal?.aborted) {
+                      onAbort();
+                    }
+                  });
+                }
+                while (notYielded > 0) {
+                  notYielded--;
+                  yield value;
+                }
               }
             } finally {
-              if (timer !== undefined) globalThis.clearTimeout(timer);
-              if (abortHandler) signal?.removeEventListener?.('abort', abortHandler);
+              if (timer !== undefined) globalThis.clearInterval(timer);
+              cleanup();
+              pendingResolve = undefined;
+              pendingReject = undefined;
             }
           }
         })
@@ -5325,6 +5343,9 @@
             const signal = options.signal;
             let timer;
             let abortHandler;
+            let pendingResolve;
+            let pendingReject;
+            let notYielded = 0;
 
             const createAbortError = () => {
               const error = new Error('The operation was aborted');
@@ -5333,49 +5354,64 @@
               if (signal?.reason !== undefined) error.cause = signal.reason;
               return error;
             };
-
-            const waitForInterval = () => new Promise((resolve, reject) => {
-              let settled = false;
-              const cleanup = () => {
-                if (abortHandler) signal?.removeEventListener?.('abort', abortHandler);
-                abortHandler = undefined;
-              };
-              const onTimeout = () => {
-                if (settled) return;
-                settled = true;
-                timer = undefined;
-                cleanup();
-                resolve();
-              };
-              const onAbort = () => {
-                if (settled) return;
-                settled = true;
-                if (timer !== undefined) globalThis.clearTimeout(timer);
-                timer = undefined;
-                cleanup();
+            const cleanup = () => {
+              if (abortHandler) signal?.removeEventListener?.('abort', abortHandler);
+              abortHandler = undefined;
+            };
+            const onAbort = () => {
+              if (timer !== undefined) globalThis.clearInterval(timer);
+              timer = undefined;
+              cleanup();
+              if (pendingReject) {
+                const reject = pendingReject;
+                pendingResolve = undefined;
+                pendingReject = undefined;
                 reject(createAbortError());
-              };
-
-              abortHandler = onAbort;
-              if (signal?.aborted) {
-                onAbort();
-                return;
               }
-
-              timer = globalThis.setTimeout(onTimeout, delay);
-              signal?.addEventListener?.('abort', onAbort, { once: true });
-              if (signal?.aborted) onAbort();
-            });
+            };
 
             try {
+              if (signal?.aborted) throw createAbortError();
+
+              timer = globalThis.setInterval(() => {
+                notYielded++;
+                if (pendingResolve) {
+                  const resolve = pendingResolve;
+                  pendingResolve = undefined;
+                  pendingReject = undefined;
+                  resolve();
+                }
+              }, delay);
+
+              abortHandler = onAbort;
+              signal?.addEventListener?.('abort', abortHandler, { once: true });
+              if (signal?.aborted) onAbort();
+
               while (true) {
                 if (signal?.aborted) throw createAbortError();
-                await waitForInterval();
-                yield value;
+                if (notYielded === 0) {
+                  await new Promise((resolve, reject) => {
+                    pendingResolve = resolve;
+                    pendingReject = reject;
+                    if (notYielded > 0) {
+                      pendingResolve = undefined;
+                      pendingReject = undefined;
+                      resolve();
+                    } else if (signal?.aborted) {
+                      onAbort();
+                    }
+                  });
+                }
+                while (notYielded > 0) {
+                  notYielded--;
+                  yield value;
+                }
               }
             } finally {
-              if (timer !== undefined) globalThis.clearTimeout(timer);
-              if (abortHandler) signal?.removeEventListener?.('abort', abortHandler);
+              if (timer !== undefined) globalThis.clearInterval(timer);
+              cleanup();
+              pendingResolve = undefined;
+              pendingReject = undefined;
             }
           }
         })
