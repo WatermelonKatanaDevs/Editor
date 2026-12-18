@@ -8092,6 +8092,7 @@
     ]);
     const builtinModuleAssets = new Map([
       ['querystring', 'querystring.js'],
+      ['path', 'path.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -8140,6 +8141,10 @@
       const cleanSpecifier = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
       const internalModule = internalRuntimeModules.get(cleanSpecifier);
       if (internalModule) return internalModule;
+
+      // Asset-backed built-ins must use the CommonJS module cache rather than
+      // the bootstrap's temporary inline compatibility implementation.
+      if (builtinModuleAssets.has(cleanSpecifier)) return null;
 
       if (typeof polyfills !== 'undefined' && polyfills[cleanSpecifier]) {
         return polyfills[cleanSpecifier];
@@ -9251,6 +9256,9 @@
         throw error;
       }
     };
+
+    // Replace the bootstrap fallback with the shared asset-backed module instance.
+    polyfills.path = await requireModule('path');
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
