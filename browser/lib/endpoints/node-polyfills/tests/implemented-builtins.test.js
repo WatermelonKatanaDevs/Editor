@@ -141,12 +141,17 @@ test('node:test runs tests, nested tests, hooks, skips, and todos', async () => 
     lifecycle.push('sync');
   });
 
-  browserTest('nested test', async context => {
+  browserTest.suite('nested suite', async context => {
+    browserTest.before(() => lifecycle.push('suite before'));
+    browserTest.after(() => lifecycle.push('suite after'));
+    browserTest.beforeEach(() => lifecycle.push('suite beforeEach'));
+    browserTest.afterEach(() => lifecycle.push('suite afterEach'));
+
     await context.test('child test', child => {
       child.assert.ok(true);
       lifecycle.push('child');
     });
-    lifecycle.push('parent');
+    await context.test('second child', () => lifecycle.push('second child'));
   });
 
   browserTest.skip('skipped test', () => {
@@ -177,7 +182,11 @@ test('node:test runs tests, nested tests, hooks, skips, and todos', async () => 
   assert.strictEqual(lifecycle[0], 'before');
   assert.strictEqual(lifecycle[lifecycle.length - 1], 'after');
   assert.ok(lifecycle.includes('child'));
-  assert.ok(lifecycle.includes('parent'));
+  assert.ok(lifecycle.includes('second child'));
+  assert.ok(lifecycle.indexOf('suite before') < lifecycle.indexOf('child'));
+  assert.ok(lifecycle.indexOf('suite after') > lifecycle.indexOf('second child'));
+  assert.ok(lifecycle.includes('suite beforeEach'));
+  assert.ok(lifecycle.includes('suite afterEach'));
   assert.ok(output.join('').includes('TAP version 13'));
   assert.strictEqual(process.exitCode, 0);
 });
