@@ -2782,128 +2782,7 @@
         return module.exports;
       })();
 
-      /**
-       * diagnostics_channel (lightweight Node-compatible diagnostics channels)
-       *
-       * Express 5's router optionally uses tracingChannel() to publish lifecycle
-       * events. The browser runtime does not provide Node's AsyncLocalStorage,
-       * but it can still expose the channel contract. With no subscribers,
-       * router's shouldTrace() fast path stays disabled and request handling
-       * behaves normally.
-       */
-      polyfills.diagnostics_channel = (function() {
-        const channels = new Map();
-        const tracingEvents = ['start', 'end', 'asyncStart', 'asyncEnd', 'error'];
 
-        function channel(name) {
-          const key = typeof name === 'symbol' ? name : String(name);
-          if (channels.has(key)) return channels.get(key);
-          const listeners = new Set();
-          const result = {
-            name,
-            get hasSubscribers() { return listeners.size > 0; },
-            publish(message) {
-              for (const listener of [...listeners]) {
-                try { listener(message, name); }
-                catch (error) { setTimeout(() => { throw error; }, 0); }
-              }
-            },
-            subscribe(listener) {
-              if (typeof listener !== 'function') throw new TypeError('A diagnostics channel subscriber must be a function.');
-              listeners.add(listener);
-              return this;
-            },
-            unsubscribe(listener) {
-              listeners.delete(listener);
-              return this;
-            },
-            // AsyncLocalStorage-backed store propagation is not available in
-            // this browser runtime. Preserve the invocation contract so
-            // diagnostics consumers can still observe synchronous events.
-            runStores(context, callback, thisArg, ...args) {
-              this.publish(context);
-              return typeof callback === 'function' ? callback.apply(thisArg, args) : undefined;
-            },
-            bindStore() { return this; },
-            unbindStore() { return this; }
-          };
-          channels.set(key, result);
-          return result;
-        }
-
-        function tracingChannel(name) {
-          const result = { name };
-          for (const event of tracingEvents) result[event] = channel(String(name) + '.' + event);
-          result.subscribe = subscribers => {
-            if (!subscribers || typeof subscribers !== 'object') return result;
-            for (const event of tracingEvents) if (typeof subscribers[event] === 'function') result[event].subscribe(subscribers[event]);
-            return result;
-          };
-          result.unsubscribe = subscribers => {
-            if (!subscribers || typeof subscribers !== 'object') return result;
-            for (const event of tracingEvents) if (typeof subscribers[event] === 'function') result[event].unsubscribe(subscribers[event]);
-            return result;
-          };
-          Object.defineProperty(result, 'hasSubscribers', {
-            enumerable: true,
-            get: () => tracingEvents.some(event => result[event].hasSubscribers)
-          });
-          result.traceSync = (callback, context = {}, thisArg, ...args) => {
-            if (!result.hasSubscribers) return callback.apply(thisArg, args);
-            try {
-              const value = result.start.runStores(context, callback, thisArg, ...args);
-              context.result = value;
-              result.end.publish(context);
-              return value;
-            } catch (error) {
-              context.error = error;
-              result.error.publish(context);
-              result.end.publish(context);
-              throw error;
-            }
-          };
-          result.tracePromise = (callback, context = {}, thisArg, ...args) => {
-            if (!result.hasSubscribers) return callback.apply(thisArg, args);
-            let value;
-            try { value = result.start.runStores(context, callback, thisArg, ...args); }
-            catch (error) {
-              context.error = error;
-              result.error.publish(context);
-              result.end.publish(context);
-              throw error;
-            }
-            if (!value || typeof value.then !== 'function') {
-              result.end.publish(context);
-              return value;
-            }
-            result.asyncStart.publish(context);
-            return Promise.resolve(value).then(
-              resolved => {
-                context.result = resolved;
-                result.asyncEnd.publish(context);
-                result.end.publish(context);
-                return resolved;
-              },
-              error => {
-                context.error = error;
-                result.error.publish(context);
-                result.asyncEnd.publish(context);
-                result.end.publish(context);
-                throw error;
-              }
-            );
-          };
-          return result;
-        }
-
-        return {
-          channel,
-          hasSubscribers(name) { return channel(name).hasSubscribers; },
-          subscribe(name, listener) { channel(name).subscribe(listener); },
-          unsubscribe(name, listener) { channel(name).unsubscribe(listener); },
-          tracingChannel
-        };
-      })();
 
     }
 
@@ -6715,93 +6594,6 @@
       if (fs.realpath) fs.realpath.native = fs.realpath;
       if (fs.realpathSync) fs.realpathSync.native = fs.realpathSync;
 
-      // diagnostics_channel is available in both runtime generations.
-      {
-        const channelCache = new Map();
-        class Channel {
-          constructor(name) { this.name = name; this._subscribers = new Set(); }
-          get hasSubscribers() { return this._subscribers.size > 0; }
-          subscribe(callback) {
-            if (typeof callback !== 'function') throw new TypeError('The subscriber must be a function.');
-            this._subscribers.add(callback);
-          }
-          unsubscribe(callback) { return this._subscribers.delete(callback); }
-          publish(message) {
-            for (const subscriber of [...this._subscribers]) subscriber(message, this.name);
-          }
-          bindStore(store, transform) {
-            if (!this._stores) this._stores = new Map();
-            this._stores.set(store, transform || (value => value));
-          }
-          unbindStore(store) { return this._stores?.delete(store) || false; }
-          runStores(context, callback, ...args) {
-            return callback.apply(context, args);
-          }
-        }
-        const channel = name => {
-          const key = String(name);
-          if (!channelCache.has(key)) channelCache.set(key, new Channel(key));
-          return channelCache.get(key);
-        };
-        polyfills.diagnostics_channel = {
-          Channel, channel,
-          hasSubscribers: name => channel(name).hasSubscribers,
-          subscribe: (name, callback) => channel(name).subscribe(callback),
-          unsubscribe: (name, callback) => channel(name).unsubscribe(callback),
-          tracingChannel(name) {
-            const prefix = typeof name === 'string' ? name : name.name;
-            const channels = {
-              start: channel(prefix + '.start'),
-              end: channel(prefix + '.end'),
-              asyncStart: channel(prefix + '.asyncStart'),
-              asyncEnd: channel(prefix + '.asyncEnd'),
-              error: channel(prefix + '.error'),
-              asyncError: channel(prefix + '.asyncError')
-            };
-            channels.traceSync = function(callback, context = {}) {
-              channels.start.publish(context);
-              try {
-                const result = callback(context);
-                channels.end.publish(context);
-                return result;
-              } catch (error) {
-                channels.error.publish({ ...context, error });
-                channels.end.publish(context);
-                throw error;
-              }
-            };
-            channels.tracePromise = function(callback, context = {}) {
-              channels.start.publish(context);
-              channels.asyncStart.publish(context);
-              let result;
-              try { result = callback(context); }
-              catch (error) {
-                channels.error.publish({ ...context, error });
-                channels.asyncError.publish({ ...context, error });
-                channels.asyncEnd.publish(context);
-                channels.end.publish(context);
-                return Promise.reject(error);
-              }
-              return Promise.resolve(result).then(
-                value => {
-                  channels.asyncEnd.publish(context);
-                  channels.end.publish(context);
-                  return value;
-                },
-                error => {
-                  channels.error.publish({ ...context, error });
-                  channels.asyncError.publish({ ...context, error });
-                  channels.asyncEnd.publish(context);
-                  channels.end.publish(context);
-                  throw error;
-                }
-              );
-            };
-            return channels;
-          }
-        };
-      }
-
       // These modules require host capabilities that a web worker cannot provide.
       // Export explicit errors instead of allowing a misleading partial implementation.
       function unsupportedModuleError(moduleName, operation) {
@@ -8880,7 +8672,8 @@
       ['assert/strict', 'assert/strict.js'],
       ['string_decoder', 'string_decoder.js'],
       ['timers', 'timers.js'],
-      ['timers/promises', 'timers/promises.js']
+      ['timers/promises', 'timers/promises.js'],
+      ['diagnostics_channel', 'diagnostics_channel.js']
     ]);
     if (polyfills.module) {
       const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
