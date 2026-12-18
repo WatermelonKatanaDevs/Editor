@@ -1245,19 +1245,28 @@ delete module.exports.applyTo;
           let cancelResult;
           try { cancelResult = reader.cancel(error); }
           catch (cancelError) { destroyError ||= cancelError; }
-          Promise.resolve(cancelResult).catch(cancelError => {
+
+          const destroyDomain = runtimeBridge.domainContext.active;
+          const onCancelError = bindPromiseHandler(cancelError => {
             destroyError ||= cancelError;
-          }).then(() => {
+          }, destroyDomain);
+          const onRelease = bindPromiseHandler(() => {
             try { release(); }
             catch (releaseError) { destroyError ||= releaseError; }
-          }).then(() => {
+          }, destroyDomain);
+          const onComplete = bindPromiseHandler(() => {
             if (destroyError) {
               if (this._readableState) this._readableState.errorEmitted = true;
               this.emit('error', destroyError);
             }
             this.emit('close');
             callback?.(destroyError || undefined);
-          });
+          }, destroyDomain);
+
+          Promise.resolve(cancelResult)
+            .catch(onCancelError)
+            .then(onRelease)
+            .then(onComplete);
           return this;
         };
         if (options.signal) {
@@ -1283,27 +1292,49 @@ delete module.exports.applyTo;
           writer.releaseLock();
         };
         writable._write = function(chunk, encoding, callback) {
-          Promise.resolve().then(() => writer.write(chunk)).then(
-            () => callback(),
-            error => callback(error)
-          );
+          const callbackDomain = runtimeBridge.domainContext.active;
+          const write = bindPromiseHandler(() => writer.write(chunk), callbackDomain);
+          const onSuccess = bindPromiseHandler(() => callback(), callbackDomain);
+          const onError = bindPromiseHandler(error => callback(error), callbackDomain);
+          Promise.resolve().then(write).then(onSuccess, onError);
         };
         writable._final = function(callback) {
-          Promise.resolve().then(() => writer.close()).then(
-            () => { releaseWriter(); callback(); },
-            error => { try { releaseWriter(); } catch (_) {} callback(error); }
-          );
+          const callbackDomain = runtimeBridge.domainContext.active;
+          const closeWriter = bindPromiseHandler(() => writer.close(), callbackDomain);
+          const onSuccess = bindPromiseHandler(() => {
+            releaseWriter();
+            callback();
+          }, callbackDomain);
+          const onError = bindPromiseHandler(error => {
+            try { releaseWriter(); } catch (_) {}
+            callback(error);
+          }, callbackDomain);
+          Promise.resolve().then(closeWriter).then(onSuccess, onError);
         };
         const originalDestroy = writable.destroy;
         writable.destroy = function(error, callback) {
           if (closed) return originalDestroy.call(this, error, callback);
           closed = true;
-          Promise.resolve().then(() => writer.abort(error)).catch(abortError => {
+
+          const destroyDomain = runtimeBridge.domainContext.active;
+          const abortWriter = bindPromiseHandler(() => writer.abort(error), destroyDomain);
+          const onAbortError = bindPromiseHandler(abortError => {
             if (!error) error = abortError;
-          }).then(() => {
+          }, destroyDomain);
+          const releaseWriterLock = bindPromiseHandler(() => {
             try { writer.releaseLock(); }
             catch (releaseError) { if (!error) error = releaseError; }
-          }).then(() => originalDestroy.call(this, error, callback));
+          }, destroyDomain);
+          const finishDestroy = bindPromiseHandler(
+            () => originalDestroy.call(this, error, callback),
+            destroyDomain
+          );
+
+          Promise.resolve()
+            .then(abortWriter)
+            .catch(onAbortError)
+            .then(releaseWriterLock)
+            .then(finishDestroy);
           return this;
         };
         if (options.signal) {
