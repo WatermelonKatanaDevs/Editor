@@ -2751,8 +2751,22 @@ window.__editorInitPromise = (async function () {
         }
       });
       state.nodeEmulator = emulator;
-      emulator.addEventListener?.('filesystemchange', () => {
-        state.fileManager?.refresh?.();
+      emulator.addEventListener?.('filesystemchange', change => {
+        const changedPaths = change?.type === 'move'
+          ? [change.source, change.destination]
+          : [change?.path];
+        const isEditorMetadataChange = changedPaths.length > 0 && changedPaths.every(value => {
+          const path = String(value || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          return path === '.editor' || path.startsWith('.editor/');
+        });
+        // Internal editor metadata is already persisted by its owning action.
+        // Treating cache writes to .editor/project.json as project edits causes
+        // saveProjectCache -> filesystemchange -> markDirty -> saveProjectCache.
+        if (isEditorMetadataChange) {
+          updateStatus();
+          return;
+        }
+        state.fileManager?.refresh?.({deferDuringInlineEdit:true});
         state.markDirty?.();
         updateStatus();
       });

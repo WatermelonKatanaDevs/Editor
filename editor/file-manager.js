@@ -153,6 +153,7 @@
       this.selectedNode = null;
       this.errorToast = null;
       this.errorToastTimer = null;
+      this.pendingRefresh = false;
       this.selectedNodes = new Set();
       this.selectionAnchor = null;
       this.collapsedPaths = new Set();
@@ -408,9 +409,16 @@
     }
     refresh(options = {}) {
       const notify = options !== false && options.notify !== false;
+      const deferDuringInlineEdit = options !== false && options.deferDuringInlineEdit === true;
+      if (deferDuringInlineEdit && this.tree?.querySelector('.tree-inline-input')) {
+        this.pendingRefresh = true;
+        return false;
+      }
+      this.pendingRefresh = false;
       this.buildTree();
       this.render();
       if (notify) this.onChange();
+      return true;
     }
     render() {
       const container = this.tree;
@@ -928,6 +936,7 @@
         if (!commit || !value) {
           row.dataset.done = '1';
           row.remove();
+          if (this.pendingRefresh) this.refresh();
           return;
         }
         const base = this.targetBase(target);
@@ -941,8 +950,12 @@
         }
         row.dataset.done = '1';
         row.remove();
-        if (kind === 'file') await this.createFile(target, value);
-        else await this.createFolder(target, value);
+        try {
+          if (kind === 'file') await this.createFile(target, value);
+          else await this.createFolder(target, value);
+        } finally {
+          if (this.pendingRefresh) this.refresh();
+        }
       };
       input.addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); finish(true); }
@@ -987,6 +1000,7 @@
         restored.textContent = node.name + (node.isDir ? '/' : '');
         if (input.isConnected) input.replaceWith(restored);
         li.classList.remove('tree-inline-name');
+        if (this.pendingRefresh) this.refresh();
       };
       const finish = async commit => {
         if (finishing || !input.isConnected) return;
@@ -1167,7 +1181,7 @@
         }
         if (!this.fs.moveSync(oldPath, newPath)) throw new Error('Could not move "' + oldPath + '" to "' + newPath + '".');
         movedMain = true;
-        await this.fs.flush?.();
+        await this.fs.flushPersistence?.();
       } catch (error) {
         if (movedMain) {
           finishMove();
@@ -1176,7 +1190,7 @@
         if (movedCompanions.length) {
           try {
             for (const companion of movedCompanions.reverse()) this.fs.moveSync(companion.next, companion.old);
-            await this.fs.flush?.();
+            await this.fs.flushPersistence?.();
           } catch (rollbackError) {
             throw new Error((error?.message || error) + ' The associated project data could not be restored: ' + (rollbackError?.message || rollbackError));
           }

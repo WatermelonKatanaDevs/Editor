@@ -17,6 +17,44 @@ function base64ToText(base64) {
     return new TextDecoder('utf-8').decode(bytes);
   } catch (e) { return atob(base64); }
 }
+
+async function readResponseTextBounded(response, maxBytes = 16 * 1024 * 1024) {
+  if (!response?.body) return '';
+  const contentLength = Number(response.headers?.get?.('content-length')) || 0;
+  if (contentLength > maxBytes) return null;
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+
+      const chunk = result.value instanceof Uint8Array
+        ? result.value
+        : new Uint8Array(result.value);
+      if (totalBytes + chunk.byteLength > maxBytes) {
+        try { await reader.cancel(); } catch (_) {}
+        return null;
+      }
+
+      chunks.push(chunk);
+      totalBytes += chunk.byteLength;
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  } finally {
+    try { reader.releaseLock(); } catch (_) {}
+  }
+}
 window.textToBase64 = textToBase64;
 window.base64ToText = base64ToText;
 
@@ -392,8 +430,15 @@ class Network extends EventHandler {
       response.request_type = type;
       if (type === 'import' || type === 'script[src]' || type === 'link[rel=stylesheet]' || type === 'link[rel="stylesheet"]') {
         try {
-          Object.defineProperty(response,'__devtoolsSourceTextPromise',{value:response.clone().text().catch(()=>null),configurable:true});
-        } catch(e) {}
+          const contentLength = Number(response.headers.get('content-length')) || 0;
+          const sourceTextPromise = contentLength > 16 * 1024 * 1024
+            ? Promise.resolve(null)
+            : readResponseTextBounded(response.clone(), 16 * 1024 * 1024).catch(() => null);
+          Object.defineProperty(response, '__devtoolsSourceTextPromise', {
+            value: sourceTextPromise,
+            configurable: true
+          });
+        } catch (error) {}
       }
     }
     this.dispatchEvent('requestend',response,request,type);
@@ -501,13 +546,26 @@ class Network extends EventHandler {
     var responseError = null;
     var firstFallbackResponse = null;
     var lastResponse = null;
+    var selectedResponse = null;
+    var responses = [];
     var lastError = null;
+
+    const cancelResponseBody = response => {
+      if (!response?.body || response.bodyUsed) return;
+      try {
+        const cancellation = response.body.cancel();
+        cancellation?.catch?.(() => {});
+      } catch (_) {}
+    };
+
     for (var i = 0; i < endpointList.length; i++) {
       var endp = endpointList[i];
       if (endp?.enabled == false) continue;
       try {
         var response = await callback.call(this, endp);
         if (!response) continue;
+        responses.push(response);
+
         // Default-error endpoints provide a last-resort response. Keep their
         // response, but do not let them short-circuit the endpoint chain, even
         // when the caller's response filter would otherwise accept an HTTP error.
@@ -515,22 +573,30 @@ class Network extends EventHandler {
           responseError = response;
           continue;
         }
+
         // A later successful endpoint always wins over an earlier HTML error
         // page. Keep only the first eligible fallback while continuing the
         // chain so endpoint priority remains deterministic.
-        if (filter(response)) return response;
+        if (filter(response)) {
+          selectedResponse = response;
+          break;
+        }
         if (!firstFallbackResponse && fallbackFilter && fallbackFilter(response)) {
           firstFallbackResponse = response;
         }
         lastResponse = response;
-      } catch (e) {
-        console.log('[networkRequest] Endpoint error:', e && e.message || e);
-        lastError = e;
+      } catch (error) {
+        console.log('[networkRequest] Endpoint error:', error && error.message || error);
+        lastError = error;
       }
     }
-    if (firstFallbackResponse || responseError || lastResponse) {
-      return firstFallbackResponse || responseError || lastResponse;
+
+    selectedResponse = selectedResponse || firstFallbackResponse || responseError || lastResponse || null;
+    for (const response of new Set(responses)) {
+      if (response !== selectedResponse) cancelResponseBody(response);
     }
+
+    if (selectedResponse) return selectedResponse;
     if (lastError) throw lastError;
   }
 }
