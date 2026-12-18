@@ -70,7 +70,8 @@ function emitReadable(target) {
     state.emittedReadable = false;
     if (target.destroyed) return;
     if (state.length > 0 || state.ended) target.emit('readable');
-    emitEndIfReady(target);
+    // A readable listener is not itself consumption. Keep EOF pending until
+    // read() drains the stream or flowing mode flushes it.
   });
 }
 
@@ -213,10 +214,7 @@ Readable.prototype.push = function push(chunk, encoding) {
     this.readable = false;
 
     if (state.flowing === true) defer(() => flushReadable(this));
-    else {
-      emitReadable(this);
-      emitEndIfReady(this);
-    }
+    else emitReadable(this);
 
     return false;
   }
