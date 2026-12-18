@@ -803,9 +803,9 @@
       return shim;
     }
 
-    // process.getBuiltinModule() is synchronous, while polyfill source assets
-    // remain lazily fetched. Return an asset-backed builtin only after it has
-    // entered the module cache; unsupported registry entries return their shim.
+    // Builtin polyfill assets are preloaded before user code starts. Keep
+    // this path synchronous and return the exact exports object from the
+    // canonical module cache; unsupported entries share require()'s memoized shim.
     function getBuiltinModuleExports(specifier) {
       if (typeof specifier !== 'string') {
         const error = new TypeError('The "id" argument must be of type string.');
