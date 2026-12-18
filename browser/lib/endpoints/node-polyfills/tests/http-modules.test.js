@@ -370,11 +370,11 @@ test('Server lifecycle continues to use the runtime registry and bridge events',
 
 test('worker and legacy loaders expose each internal HTTP module as an asset-backed builtin', () => {
   const workerSource = fs.readFileSync(
-    path.resolve(polyfillDirectory, '../../app.js'),
+    path.resolve(polyfillDirectory, '../app.js'),
     'utf8'
   );
   const legacySource = fs.readFileSync(
-    path.resolve(polyfillDirectory, '../../app-old.js'),
+    path.resolve(polyfillDirectory, '../app-old.js'),
     'utf8'
   );
 
