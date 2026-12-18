@@ -195,13 +195,20 @@ filesystem.statSync = function statSync(filePath) {
   const underlying = getUnderlyingFS();
   const physicalPath = resolvePhysicalPath(filePath);
   const directory = !!underlying.isDirectorySync?.(physicalPath);
-  const data = directory ? null : underlying.readFileSync(physicalPath, 'binary');
+  let size = directory ? 0 : underlying.getFileSize?.(physicalPath);
 
-  if (!directory && data == null) {
+  if (!directory && size == null) {
+    const data = underlying.readFileSync(physicalPath, 'binary');
+    if (data == null) {
+      throw createFSError('ENOENT', 'stat', filePath, 'no such file or directory, stat');
+    }
+    size = data.byteLength ?? data.length ?? 0;
+  }
+
+  if (!directory && size == null) {
     throw createFSError('ENOENT', 'stat', filePath, 'no such file or directory, stat');
   }
 
-  const size = data == null ? 0 : (data.byteLength ?? data.length ?? 0);
   const modifiedAt = underlying.getModifiedTime?.(physicalPath) || Date.now();
   const modifiedTime = new Date(modifiedAt);
   const timestamp = modifiedTime.getTime();
@@ -643,14 +650,26 @@ filesystem.readSync = function readSync(fd, buffer, offset = 0, length, position
     throw new RangeError('The "length" argument is out of range.');
   }
 
-  const bytes = BufferClass.from(filesystem.readFileSync(descriptor.path));
   const start = position == null ? descriptor.position : Number(position);
   if (!Number.isInteger(start) || start < 0) {
     throw new RangeError('The "position" argument is out of range.');
   }
-  const count = Math.max(0, Math.min(targetLength, bytes.length - start));
 
-  buffer.set(bytes.subarray(start, start + count), targetOffset);
+  const underlying = getUnderlyingFS();
+  const raw = typeof underlying.readFileRangeSync === 'function'
+    ? underlying.readFileRangeSync(resolvePhysicalPath(descriptor.path), start, targetLength)
+    : filesystem.readFileSync(descriptor.path);
+  if (raw == null) {
+    throw createFSError('ENOENT', 'read', descriptor.path, 'no such file or directory, read');
+  }
+
+  const bytes = BufferClass.from(raw);
+  const source = typeof underlying.readFileRangeSync === 'function'
+    ? bytes
+    : bytes.subarray(start);
+  const count = Math.max(0, Math.min(targetLength, source.length));
+
+  buffer.set(source.subarray(0, count), targetOffset);
   if (position == null) descriptor.position += count;
 
   return count;
@@ -742,7 +761,7 @@ filesystem.ftruncateSync = function ftruncateSync(fd, length = 0) {
 class ReadStream extends Readable {
   constructor(filePath, options = {}) {
     super({
-      highWaterMark: options.highWaterMark || 65536,
+      highWaterMark: options.highWaterMark ?? 65536,
       encoding: options.encoding,
       autoDestroy: true
     });
@@ -752,29 +771,35 @@ class ReadStream extends Readable {
     this.bytesWritten = 0;
     this.fd = options.fd ?? null;
     this._closed = false;
+    this.closed = false;
 
     this._start = Math.max(0, Number(options.start) || 0);
     this._end = options.end == null ? Infinity : Math.max(this._start, Number(options.end));
+    this._position = this._start;
+    this._fileSize = null;
     this._autoClose = options.autoClose !== false;
-    this._buffer = null;
     this._opened = false;
+
+    this.once('close', () => {
+      this.closed = true;
+    });
   }
 
   _read(size) {
     if (this.destroyed) return;
 
     try {
-      if (this._buffer === null) {
-        if (this.fd == null) {
-          this.fd = filesystem.openSync(this.path, 'r');
-        } else {
-          getDescriptor(this.fd, 'read');
-        }
+      if (this.fd == null) {
+        this.fd = filesystem.openSync(this.path, 'r');
+      } else {
+        getDescriptor(this.fd, 'read');
+      }
 
-        this._buffer = BufferClass.from(filesystem.readFileSync(this.path));
+      if (this._fileSize === null) {
+        this._fileSize = filesystem.fstatSync(this.fd).size;
         this._end = this._end === Infinity
-          ? this._buffer.length - 1
-          : Math.min(this._end, this._buffer.length - 1);
+          ? this._fileSize - 1
+          : Math.min(this._end, this._fileSize - 1);
 
         if (!this._opened) {
           this._opened = true;
@@ -786,20 +811,33 @@ class ReadStream extends Readable {
         }
       }
 
-      if (this._start > this._end) {
+      if (this._position > this._end) {
         this.push(null);
         return;
       }
 
-      const chunkEnd = Math.min(
-        this._end + 1,
-        this._start + Math.max(1, Number(size) || this._readableState?.highWaterMark || 65536)
+      const requestedSize = Math.max(
+        1,
+        Number(size) || this._readableState?.highWaterMark || 65536
       );
-      const chunk = this._buffer.subarray(this._start, chunkEnd);
+      const bytesToRead = Math.min(requestedSize, this._end - this._position + 1);
+      const buffer = BufferClass.alloc(bytesToRead);
+      const bytesRead = filesystem.readSync(
+        this.fd,
+        buffer,
+        0,
+        bytesToRead,
+        this._position
+      );
 
-      this._start = chunkEnd;
-      this.bytesRead += chunk.length;
-      this.push(chunk);
+      if (bytesRead === 0) {
+        this.push(null);
+        return;
+      }
+
+      this._position += bytesRead;
+      this.bytesRead += bytesRead;
+      this.push(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
     } catch (error) {
       this.destroy(error);
     }
@@ -823,7 +861,7 @@ class ReadStream extends Readable {
 
   close(callback) {
     if (typeof callback === 'function') {
-      if (this._closed) queueMicrotask(callback);
+      if (this.closed) queueMicrotask(callback);
       else this.once('close', callback);
     }
 
@@ -831,7 +869,6 @@ class ReadStream extends Readable {
     return this;
   }
 }
-
 filesystem.ReadStream = ReadStream;
 
 filesystem.createReadStream = function createReadStream(filePath, options = {}) {
@@ -899,6 +936,10 @@ filesystem.createWriteStream = function createWriteStream(filePath, options = {}
   output.path = filePath;
   output.fd = fd;
   output.bytesWritten = 0;
+  output.closed = false;
+  output.once('close', () => {
+    output.closed = true;
+  });
 
   output.close = function close(callback) {
     if (typeof callback === 'function') {
@@ -912,6 +953,7 @@ filesystem.createWriteStream = function createWriteStream(filePath, options = {}
 
   if (openError) queueMicrotask(() => output.destroy(openError));
   else queueMicrotask(() => {
+    if (output.destroyed) return;
     output.emit('open', fd);
     output.emit('ready');
   });
