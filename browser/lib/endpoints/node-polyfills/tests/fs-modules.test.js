@@ -20,9 +20,16 @@ function createRuntimeLoader(fileBytes) {
         isDirectorySync() {
           return false;
         },
+        getFileSize(filePath) {
+          return filePath === 'asset.bin' ? fileBytes.byteLength : null;
+        },
+        readFileRangeSync(filePath, position, length) {
+          if (filePath !== 'asset.bin') return null;
+          return fileBytes.slice(position, position + length);
+        },
         readFileSync(filePath) {
           if (filePath !== 'asset.bin') return null;
-          return fileBytes;
+          throw new Error('ReadStream should use bounded range reads.');
         }
       }
     }
