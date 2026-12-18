@@ -74,6 +74,25 @@ test('constructors retain their intended prototype relationships', () => {
   assert.equal(typeof stream.isFinished, 'function');
 });
 
+test('Readable autoDestroy closes the stream after its end event', async () => {
+  let destroyCalled = false;
+  const readable = new Readable({
+    autoDestroy: true,
+    read() {
+      this.push(null);
+    },
+    destroy(error, callback) {
+      destroyCalled = true;
+      callback(error);
+    }
+  });
+
+  await collect(readable);
+  await new Promise(resolve => readable.once('close', resolve));
+  assert.equal(destroyCalled, true);
+  assert.equal(readable.destroyed, true);
+});
+
 test('Readable.from preserves iteration and readable buffering', async () => {
   const readable = Readable.from(['first', 'second']);
   assert.deepEqual(await collect(readable), ['first', 'second']);
