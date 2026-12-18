@@ -1,102 +1,111 @@
 'use strict';
 
-module.exports = (function() {
-        const module = { exports: {} };
-        const exports = module.exports;
-        const EventEmitter = require('events');
-        const net = require('net');
+const net = require('net');
 
-        if (!net) {
-          throw new Error("[Polyfill Error] 'net' module must be defined before 'tls'");
-        }
+if (!net) {
+  throw new Error("[Polyfill Error] 'net' module must be defined before 'tls'");
+}
 
-        /**
-         * Simulated TLS SecurePair / TLSSocket wrapper extending net.Socket
-         */
-        class TLSSocket extends net.Socket {
-          constructor(socket, options = {}) {
-            super(options);
-            this.encrypted = true;
-            this.authorized = false;
-            this.authorizationError = 'ERR_TLS_VALIDATION_UNAVAILABLE';
-            if (socket) {
-              this.remoteAddress = socket.remoteAddress;
-              this.remotePort = socket.remotePort;
-            }
-          }
+/**
+ * Browser-runtime TLS compatibility layer.
+ *
+ * The browser runtime does not provide TLS handshakes, encrypted sockets, or
+ * certificate parsing and validation. These classes preserve the TLS-facing
+ * API shape over the simulated net socket/server; they do not provide actual
+ * TLS security. Metadata methods therefore return unavailable placeholders,
+ * and authorization is never reported as successful.
+ */
 
-          getPeerCertificate(detailed) { return {}; }
+/**
+ * Simulated TLS SecurePair / TLSSocket wrapper extending net.Socket.
+ */
+class TLSSocket extends net.Socket {
+  constructor(socket, options = {}) {
+    super(options);
+    // Compatibility marker only; this browser socket does not encrypt data.
+    this.encrypted = true;
+    this.authorized = false;
+    this.authorizationError = 'ERR_TLS_VALIDATION_UNAVAILABLE';
+    if (socket) {
+      this.remoteAddress = socket.remoteAddress;
+      this.remotePort = socket.remotePort;
+    }
+  }
 
-          getCipher() { return null; }
+  getPeerCertificate(detailed) { return {}; }
 
-          getProtocol() { return null; }
+  getCipher() { return null; }
 
-          getEphemeralKeyInfo() { return null; }
+  getProtocol() { return null; }
 
-          getFinished() { return undefined; }
+  getEphemeralKeyInfo() { return null; }
 
-          getPeerFinished() { return undefined; }
+  getFinished() { return undefined; }
 
-          getSharedSigalgs() { return []; }
+  getPeerFinished() { return undefined; }
 
-          getSession() { return null; }
+  getSharedSigalgs() { return []; }
 
-          getTLSTicket() { return null; }
+  getSession() { return null; }
 
-          getX509Certificate() { return undefined; }
+  getTLSTicket() { return null; }
 
-          isSessionReused() { return false; }
+  getX509Certificate() { return undefined; }
 
-          exportKeyingMaterial() {
-            const error = new Error('TLS keying material is unavailable in the simulated browser socket.');
-            error.code = 'ERR_TLS_UNAVAILABLE';
-            throw error;
-          }
+  isSessionReused() { return false; }
 
-          negotiatedProtocol() { return null; }
-        }
+  exportKeyingMaterial() {
+    const error = new Error('TLS keying material is unavailable in the simulated browser socket.');
+    error.code = 'ERR_TLS_UNAVAILABLE';
+    throw error;
+  }
 
-        /**
-         * Simulated TLS Server extending net.Server
-         */
-        class TLSServer extends net.Server {
-          constructor(options, connectionListener) {
-            if (typeof options === 'function') {
-              connectionListener = options;
-              options = {};
-            }
-            super(connectionListener);
-            this.secure = true;
-          }
-        }
+  negotiatedProtocol() { return null; }
+}
 
-        exports.TLSSocket = TLSSocket;
-        exports.Server = TLSServer;
+/**
+ * Simulated TLS Server extending net.Server.
+ */
+class TLSServer extends net.Server {
+  constructor(options, connectionListener) {
+    if (typeof options === 'function') {
+      connectionListener = options;
+      options = {};
+    }
+    super(connectionListener);
+    // Compatibility marker only; this server does not perform TLS handshakes.
+    this.secure = true;
+  }
+}
 
-        exports.createServer = function(options, connectionListener) {
-          if (typeof options === 'function') {
-            connectionListener = options;
-            options = {};
-          }
-          return new TLSServer(options, connectionListener);
-        };
+function createServer(options, connectionListener) {
+  if (typeof options === 'function') {
+    connectionListener = options;
+    options = {};
+  }
+  return new TLSServer(options, connectionListener);
+}
 
-        exports.connect = function(port, host, options, cb) {
-          if (typeof host === 'function') {
-            cb = host;
-            host = undefined;
-            options = {};
-          } else if (typeof options === 'function') {
-            cb = options;
-            options = {};
-          }
-          const socket = new TLSSocket(null, options);
-          socket.connect(port, host, cb);
-          return socket;
-        };
+function connect(port, host, options, cb) {
+  if (typeof host === 'function') {
+    cb = host;
+    host = undefined;
+    options = {};
+  } else if (typeof options === 'function') {
+    cb = options;
+    options = {};
+  }
 
-        exports.CLIENT_RENEG_LIMIT = 3;
-        exports.DEFAULT_ECDH_CURVE = 'auto';
+  const socket = new TLSSocket(null, options);
+  socket.connect(port, host, cb);
+  return socket;
+}
 
-        return module.exports;
-      })();
+module.exports = {
+  TLSSocket,
+  Server: TLSServer,
+  createServer,
+  connect,
+  CLIENT_RENEG_LIMIT: 3,
+  DEFAULT_ECDH_CURVE: 'auto'
+};
