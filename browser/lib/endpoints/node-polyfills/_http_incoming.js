@@ -8,7 +8,7 @@ class IncomingMessage extends Stream.Readable {
   _read() {}
 
   constructor(url, method = 'GET', headers = {}, body = null, deferBodyEnd = false) {
-    super();
+    super({ autoDestroy: true });
 
     this.url = url || '/';
     this.method = method.toUpperCase();
