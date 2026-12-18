@@ -656,8 +656,8 @@
       ["_stream_transform", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_stream_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":true}],
       ["_stream_writable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["_tls_common", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["_tls_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_tls_common", {"asset":"_tls_common.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["_tls_wrap", {"asset":"_tls_wrap.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
     ].map(([name, metadata]) => [name, Object.freeze({ name, ...metadata })]));
 
     // Node freezes Module.builtinModules after deriving it from the public
