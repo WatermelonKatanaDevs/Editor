@@ -144,6 +144,7 @@ class ServerResponse extends OutgoingMessage {
       if (this.socket) this.socket.writable = false;
 
       const body = BufferClass.concat(this.chunks);
+      this.chunks.length = 0;
       const response = new Response(
         isBodyAllowed(this.statusCode) && body.length > 0 ? body : null,
         {
