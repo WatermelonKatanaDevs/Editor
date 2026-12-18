@@ -135,10 +135,10 @@
     });
     const fileSystemCapability = Object.freeze({
       get instance() {
-        return nodeEmulator.filesystem || globalThis.fileSystem || null;
+        return nodeEmulator.filesystem || null;
       },
       get rootfolder() {
-        return String(nodeEmulator.rootfolder || rootfolder || '').replace(/^\/+|\/+$/g, '');
+        return String(nodeEmulator.rootfolder || '').replace(/^\/+|\/+$/g, '');
       },
       get cwd() {
         return String(nodeEmulator.cwd || '/');
