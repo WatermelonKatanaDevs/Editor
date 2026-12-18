@@ -37,6 +37,7 @@
           this.min = this.count ? Math.min(this.min, sample) : sample;
           this.max = Math.max(this.max, sample);
           this.count++;
+          if (sample > 0xffffffff) this.exceeds++;
           this.sum += sample;
           const delta = sample - this.mean;
           this.mean += delta / this.count;
@@ -58,6 +59,7 @@
           this.sum = 0;
           this._m2 = 0;
           this._lastDelta = null;
+          this.exceeds = 0;
         }
         percentile(percentile) {
           if (!this._values.length) return 0;
@@ -77,6 +79,10 @@
           return result;
         }
         get percentileBigIntMap() { return this.percentilesBigInt; }
+        get minBigInt() { return BigInt(Math.max(0, Math.floor(this.min))); }
+        get maxBigInt() { return BigInt(Math.max(0, Math.floor(this.max))); }
+        get meanBigInt() { return BigInt(Math.max(0, Math.floor(this.mean))); }
+        get stddevBigInt() { return BigInt(Math.max(0, Math.floor(this.stddev))); }
       }
 
       class PerformanceObserver {
@@ -175,10 +181,55 @@
         PerformanceEntry: globalThis.PerformanceEntry,
         PerformanceMark: globalThis.PerformanceMark,
         PerformanceMeasure: globalThis.PerformanceMeasure,
-        monitorEventLoopDelay() {
-          const error = new Error('monitorEventLoopDelay() is unavailable in the browser runtime.');
-          error.code = 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM';
-          throw error;
+        monitorEventLoopDelay(options = {}) {
+          const resolution = options?.resolution === undefined ? 10 : options.resolution;
+          if (!Number.isInteger(resolution) || resolution < 1 || resolution > 0x7fffffff) {
+            const error = new RangeError(
+              'The \"resolution\" option must be an integer between 1 and 2147483647.'
+            );
+            error.code = 'ERR_OUT_OF_RANGE';
+            throw error;
+          }
+
+          const histogram = new Histogram();
+          const resolutionNanoseconds = resolution * 1e6;
+          let enabled = false;
+          let timer = null;
+          let expected = 0;
+
+          const sample = () => {
+            if (!enabled) return;
+
+            const current = now() * 1e6;
+            histogram.record(Math.max(0, current - expected));
+            expected = current + resolutionNanoseconds;
+            timer = globalThis.setTimeout(sample, resolution);
+          };
+
+          histogram.enable = function enable() {
+            if (enabled) return true;
+            enabled = true;
+            expected = now() * 1e6 + resolutionNanoseconds;
+            timer = globalThis.setTimeout(sample, resolution);
+            return true;
+          };
+
+          histogram.disable = function disable() {
+            if (!enabled) return false;
+            enabled = false;
+            if (timer !== null) globalThis.clearTimeout(timer);
+            timer = null;
+            return true;
+          };
+
+          const resetHistogram = histogram.reset.bind(histogram);
+          histogram.reset = function reset() {
+            resetHistogram();
+            if (enabled) expected = now() * 1e6 + resolutionNanoseconds;
+            return histogram;
+          };
+
+          return histogram;
         },
         createHistogram: options => new Histogram(options),
         constants: {
