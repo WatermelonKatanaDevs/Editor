@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 
+const shared = require('./_stream_shared');
 const InternalReadable = require('./_stream_readable');
 const InternalWritable = require('./_stream_writable');
 const InternalDuplex = require('./_stream_duplex');
@@ -42,6 +43,8 @@ test('public and internal entry points expose the same constructors', () => {
   assert.strictEqual(Transform, InternalTransform);
   assert.strictEqual(PassThrough, InternalPassThrough);
   assert.strictEqual(Readable.prototype.wrap, wrapLegacyStream);
+  assert.strictEqual(Stream, stream);
+  assert.strictEqual(Stream, shared.Stream);
   assert.strictEqual(Stream, InternalReadable.Stream);
   assert.strictEqual(Stream, InternalWritable.Stream);
   assert.strictEqual(Stream, InternalDuplex.Stream);
@@ -286,50 +289,50 @@ test('readable, writable, and duplex toWeb adapters remain available', async () 
   globalThis.WritableStream = WritableStream;
 
   try {
-  const readableWeb = Readable.toWeb(Readable.from(['readable-to-web']));
-  assert.ok(readableWeb instanceof ReadableStream);
-  const readableReader = readableWeb.getReader();
-  assert.deepEqual(await readableReader.read(), { value: 'readable-to-web', done: false });
-  assert.equal((await readableReader.read()).done, true);
+    const readableWeb = Readable.toWeb(Readable.from(['readable-to-web']));
+    assert.ok(readableWeb instanceof ReadableStream);
+    const readableReader = readableWeb.getReader();
+    assert.deepEqual(await readableReader.read(), { value: 'readable-to-web', done: false });
+    assert.equal((await readableReader.read()).done, true);
 
-  const written = [];
-  const writable = new Writable({
-    objectMode: true,
-    write(chunk, encoding, callback) {
-      written.push(chunk);
-      callback();
-    }
-  });
-  const writableWeb = Writable.toWeb(writable);
-  assert.ok(writableWeb instanceof WritableStream);
-  const writer = writableWeb.getWriter();
-  await writer.write('writable-to-web');
-  await writer.close();
-  assert.deepEqual(written, ['writable-to-web']);
+    const written = [];
+    const writable = new Writable({
+      objectMode: true,
+      write(chunk, encoding, callback) {
+        written.push(chunk);
+        callback();
+      }
+    });
+    const writableWeb = Writable.toWeb(writable);
+    assert.ok(writableWeb instanceof WritableStream);
+    const writer = writableWeb.getWriter();
+    await writer.write('writable-to-web');
+    await writer.close();
+    assert.deepEqual(written, ['writable-to-web']);
 
-  const duplexWritten = [];
-  const duplex = new Duplex({
-    objectMode: true,
-    read() {
-      this.push('duplex-readable');
-      this.push(null);
-    },
-    write(chunk, encoding, callback) {
-      duplexWritten.push(chunk);
-      callback();
-    }
-  });
-  const pair = Duplex.toWeb(duplex);
-  assert.ok(pair.readable instanceof ReadableStream);
-  assert.ok(pair.writable instanceof WritableStream);
+    const duplexWritten = [];
+    const duplex = new Duplex({
+      objectMode: true,
+      read() {
+        this.push('duplex-readable');
+        this.push(null);
+      },
+      write(chunk, encoding, callback) {
+        duplexWritten.push(chunk);
+        callback();
+      }
+    });
+    const pair = Duplex.toWeb(duplex);
+    assert.ok(pair.readable instanceof ReadableStream);
+    assert.ok(pair.writable instanceof WritableStream);
 
-  const duplexReader = pair.readable.getReader();
-  const duplexWriter = pair.writable.getWriter();
-  await duplexWriter.write('duplex-writable');
-  await duplexWriter.close();
-  assert.deepEqual(await duplexReader.read(), { value: 'duplex-readable', done: false });
-  assert.equal((await duplexReader.read()).done, true);
-  assert.deepEqual(duplexWritten, ['duplex-writable']);
+    const duplexReader = pair.readable.getReader();
+    const duplexWriter = pair.writable.getWriter();
+    await duplexWriter.write('duplex-writable');
+    await duplexWriter.close();
+    assert.deepEqual(await duplexReader.read(), { value: 'duplex-readable', done: false });
+    assert.equal((await duplexReader.read()).done, true);
+    assert.deepEqual(duplexWritten, ['duplex-writable']);
   } finally {
     if (previousReadableStream === undefined) delete globalThis.ReadableStream;
     else globalThis.ReadableStream = previousReadableStream;
