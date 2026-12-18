@@ -216,6 +216,12 @@
       runInScope(domain, callback, thisArg, args = []) {
         return runInDomainScope(domain, callback, thisArg, args);
       },
+      bindPromiseHandler(domain, callback) {
+        if (typeof callback !== 'function') return callback;
+        return function(...args) {
+          return runInDomainScope(domain, callback, this, args);
+        };
+      },
       invokeCallback(domain, callback, thisArg, args, emitter = null, bound = null, thrown = true) {
         return invokeDomainCallback(domain, callback, thisArg, args, emitter, bound, thrown);
       },
@@ -356,7 +362,7 @@
         ENV_SETTINGS.PWD = target;
         if (nodeEmulator.npm) nodeEmulator.npm.rootfolder = getRuntimeRootFolder();
       },
-      nextTick: (cb, ...args) => Promise.resolve().then(() => cb(...args)),
+      nextTick: (cb, ...args) => queueMicrotask(() => cb(...args)),
       stdout: { write: (msg) => console.log(msg) },
       stderr: { write: (msg) => console.error(msg) },
       platform: 'browser'
