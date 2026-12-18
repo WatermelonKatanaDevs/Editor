@@ -513,9 +513,9 @@
 
         EventEmitter.prototype.emit = function(type, ...args) {
           const handler = this._events?.[type];
-          const domain = this.domain || null;
+          const domain = this._isDomain ? null : (this.domain || null);
 
-          if (type === 'error' && domain && domain !== this && !handler) {
+          if (type === 'error' && domain && !handler) {
             domain._handleError(args[0], this, null, false);
             return true;
           }
@@ -535,15 +535,8 @@
 
           const listeners = typeof handler === 'function' ? [handler] : [...handler];
           for (const listener of listeners) {
-            if (domain && domain !== this) {
-              try {
-                runInDomainScope(domain, listener, this, args);
-              } catch (error) {
-                domain._handleError(error, null, null, true);
-              }
-            } else {
-              listener.apply(this, args);
-            }
+            if (domain) runInDomainScope(domain, listener, this, args);
+            else listener.apply(this, args);
           }
           return true;
         };
@@ -6574,13 +6567,7 @@
 
         run(callback, ...args) {
           if (typeof callback !== 'function') throw new TypeError('The "fn" argument must be of type function.');
-          return runInDomainScope(this, () => {
-            try {
-              return Reflect.apply(callback, this, args);
-            } catch (error) {
-              this._handleError(error, null, null, true);
-            }
-          }, this);
+          return runInDomainScope(this, callback, this, args);
         }
 
         _handleError(error, emitter = null, bound = null, thrown = false) {
@@ -6591,13 +6578,7 @@
             if (error.domainThrown === undefined) error.domainThrown = !!thrown;
           }
 
-          if (this.listenerCount('error') === 0) {
-            if (this.domain && this.domain !== this) {
-              this.domain._handleError(error, this, bound, thrown);
-              return;
-            }
-            throw error;
-          }
+          if (this.listenerCount('error') === 0) throw error;
 
           runInDomainScope(this, () => this.emit('error', error), this);
         }
