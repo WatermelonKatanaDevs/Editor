@@ -7721,6 +7721,7 @@
       ['zlib', 'zlib.js'],
       ['perf_hooks', 'perf_hooks.js'],
       ['events', 'events.js'],
+      ['stream', 'stream.js'],
       ['process', 'process.js'],
       ['async_hooks', 'async_hooks.js'],
       ['domain', 'domain.js'],
@@ -9317,6 +9318,13 @@
       });
     }
     polyfills.events = extractedEvents;
+    const extractedStream = await requireModule('stream');
+    const legacyStream = polyfills.stream;
+    if (legacyStream && legacyStream !== extractedStream) {
+      Object.assign(extractedStream, legacyStream);
+      Object.setPrototypeOf(legacyStream, extractedStream);
+    }
+    polyfills.stream = extractedStream;
     polyfills.process = await requireModule('process');
     polyfills.async_hooks = await requireModule('async_hooks');
     polyfills.domain = await requireModule('domain');
