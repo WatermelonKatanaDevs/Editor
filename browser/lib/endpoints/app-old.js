@@ -8622,11 +8622,11 @@
 
         run(callback, ...args) {
           if (typeof callback !== 'function') throw new TypeError('The "fn" argument must be of type function.');
-          return runInDomainScope(this, () => {
+          runInDomainScope(this, () => {
             try {
-              return Reflect.apply(callback, this, args);
+              Reflect.apply(callback, this, args);
             } catch (error) {
-              return this._handleError(error, null, null, true);
+              this._handleError(error, null, null, true);
             }
           }, this);
         }
@@ -8648,7 +8648,7 @@
             throw error;
           }
 
-          return runInDomainScope(this, () => this.emit('error', error), this);
+          runInDomainScope(this, () => this.emit('error', error), this);
         }
       }
 
