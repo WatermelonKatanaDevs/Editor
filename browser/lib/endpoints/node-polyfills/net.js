@@ -56,7 +56,7 @@ module.exports = (function() {
             const wsUrl = `${protocol}//${this.remoteAddress}:${this.remotePort}`;
 
             // Instantiate our InterceptableWebSocket
-            this._ws = new globalThis.WebSocket(wsUrl, 'tcp-tunnel');
+            this._ws = runtimeBridge.network.createWebSocket(wsUrl, 'tcp-tunnel');
             this._ws.binaryType = 'arraybuffer'; // Crucial for raw byte streams
             const bindDomainCallback = callback => this.domain ? this.domain.bind(callback) : callback;
 
@@ -101,7 +101,7 @@ module.exports = (function() {
             this.bytesWritten += chunk.length;
             this._resetTimeout();
             
-            if (this._ws && this._ws.readyState === globalThis.WebSocket.OPEN) {
+            if (this._ws && runtimeBridge.network.isWebSocketOpen(this._ws)) {
               this._ws.send(chunk);
               if (callback) callback();
             } else {
@@ -162,7 +162,7 @@ module.exports = (function() {
               if (pending.callback) pending.callback(error || new Error('Socket closed before the write completed.'));
             }
             const result = super.destroy(error, callback);
-            if (socket && socket.readyState !== globalThis.WebSocket.CLOSED) socket.close();
+            if (socket && !runtimeBridge.network.isWebSocketClosed(socket)) socket.close();
             return result;
           }
         }

@@ -587,3 +587,8 @@ function applyTo(targetCrypto) {
 }
 
 module.exports.applyTo = applyTo;
+
+
+// Apply crypto compatibility to this module's own exports.
+applyTo(module.exports);
+delete module.exports.applyTo;

@@ -607,3 +607,8 @@ function applyTo(BufferClass) {
 }
 
 module.exports.applyTo = applyTo;
+
+
+// Complete the exported Buffer constructor before other Node modules consume it.
+applyTo(module.exports.Buffer);
+delete module.exports.applyTo;

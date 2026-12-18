@@ -326,3 +326,8 @@ function applyTo(targetZlib) {
 }
 
 module.exports.applyTo = applyTo;
+
+
+// Apply zlib compatibility to this module's own exports.
+applyTo(module.exports);
+delete module.exports.applyTo;

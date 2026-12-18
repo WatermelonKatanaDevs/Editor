@@ -453,3 +453,195 @@ module.exports = (function() {
       }
     
 })();
+
+
+// Native-fetch-backed HTTP client transport belongs to the HTTP module.
+const HTTP_MODULE = module.exports;
+const HTTP_STREAM = require('stream');
+const HTTP_BUFFER = require('buffer').Buffer;
+const HTTP_EVENT_EMITTER = require('events');
+
+class ClientRequest extends HTTP_STREAM.Writable {
+  constructor(requestURL, options, method, headers, callback) {
+    super({ highWaterMark: options.highWaterMark });
+    this._requestURL = requestURL;
+    this._requestOptions = options;
+    this.method = method;
+    this.path = requestURL.pathname + requestURL.search;
+    this.protocol = requestURL.protocol;
+    this.host = requestURL.host;
+    this._requestHeaders = headers;
+    this.headersSent = false;
+    this.agent = options.agent || HTTP_MODULE.globalAgent;
+    this.reusedSocket = false;
+    this._requestChunks = [];
+    this._abortController = new AbortController();
+    this._sent = false;
+    this.res = null;
+    if (typeof callback === 'function') this.once('response', callback);
+  }
+
+  setHeader(name, value) {
+    this._requestHeaders.set(name, Array.isArray(value) ? value.join(', ') : String(value));
+    return this;
+  }
+  getHeader(name) { return this._requestHeaders.get(name); }
+  getHeaders() { return Object.fromEntries(this._requestHeaders.entries()); }
+  getHeaderNames() { return Array.from(this._requestHeaders.keys()); }
+  hasHeader(name) { return this._requestHeaders.has(name); }
+  removeHeader(name) { this._requestHeaders.delete(name); }
+  flushHeaders() { this.headersSent = true; return this; }
+  setNoDelay() { return this; }
+  setSocketKeepAlive() { return this; }
+  setTimeout(milliseconds, callback) {
+    if (callback) this.once('timeout', callback);
+    if (this._timeout) globalThis.clearTimeout(this._timeout);
+    if (milliseconds > 0) this._timeout = globalThis.setTimeout(() => this.emit('timeout'), milliseconds);
+    return this;
+  }
+  abort() { this.destroy(new Error('The request was aborted.')); }
+  destroy(error) {
+    this._abortController.abort(error);
+    return super.destroy(error);
+  }
+  _write(chunk, encoding, callback) {
+    this._requestChunks.push(HTTP_BUFFER.from(chunk));
+    callback();
+  }
+  _final(callback) {
+    if (this._sent) { callback(); return; }
+    this._sent = true;
+    const requestURL = this._requestURL;
+    const options = this._requestOptions;
+    const method = this.method;
+    const body = this._requestChunks.length ? HTTP_BUFFER.concat(this._requestChunks) : undefined;
+    const init = {
+      method,
+      headers: this._requestHeaders,
+      body: method === 'GET' || method === 'HEAD' ? undefined : body,
+      signal: this._abortController.signal,
+      credentials: options.credentials || 'same-origin',
+      redirect: options.redirect || 'follow'
+    };
+    let requestPromise;
+    try { requestPromise = globalThis.fetch(requestURL.href, init); }
+    catch (error) { callback(error); return; }
+    this.headersSent = true;
+    callback();
+
+    Promise.resolve(requestPromise).then(response => {
+      const incoming = new HTTP_MODULE.IncomingMessage(
+        requestURL.pathname + requestURL.search,
+        method,
+        Object.fromEntries(response.headers.entries()),
+        null,
+        true
+      );
+      incoming.statusCode = response.status;
+      incoming.statusMessage = response.statusText;
+      incoming.headers = Object.fromEntries(response.headers.entries());
+      incoming.rawHeaders = [];
+      for (const [name, value] of response.headers.entries()) incoming.rawHeaders.push(name, value);
+      incoming.httpVersion = '1.1';
+      incoming.httpVersionMajor = 1;
+      incoming.httpVersionMinor = 1;
+      incoming.complete = false;
+      incoming.url = requestURL.pathname + requestURL.search;
+      incoming.method = method;
+      incoming.headersSent = false;
+      incoming.connection = this.socket || new HTTP_EVENT_EMITTER();
+      incoming.socket = incoming.connection;
+      this.res = incoming;
+      this.emit('response', incoming);
+      if (!response.body) {
+        incoming.complete = true;
+        incoming.push(null);
+        return;
+      }
+      const bodyStream = HTTP_STREAM.Readable.fromWeb(response.body);
+      bodyStream.on('data', chunk => incoming.push(chunk));
+      bodyStream.once('end', () => { incoming.complete = true; incoming.push(null); });
+      bodyStream.once('error', error => incoming.destroy(error));
+    }).catch(error => {
+      if (!this.destroyed) this.emit('error', error);
+    });
+  }
+}
+
+function createClientRequest(urlValue, requestOptions = {}, callback) {
+  const options = { ...requestOptions };
+  const baseURL = globalThis.__hostURL || globalThis.__hostOrigin || 'http://127.0.0.1/';
+  let requestURL;
+  if (urlValue instanceof URL) requestURL = new URL(urlValue.href);
+  else if (typeof urlValue === 'string') requestURL = new URL(urlValue, baseURL);
+  else {
+    const protocol = options.protocol || (options.port === 443 ? 'https:' : 'http:');
+    const hostname = options.hostname || options.host || '127.0.0.1';
+    const authority = hostname + (options.port ? ':' + options.port : '');
+    requestURL = new URL((options.path || '/') + (options.search || ''), protocol + '//' + authority);
+  }
+  if (options.path && urlValue instanceof URL) requestURL = new URL(options.path, requestURL);
+  if (options.pathname || options.search) {
+    requestURL.pathname = options.pathname || requestURL.pathname;
+    if (options.search !== undefined) requestURL.search = options.search;
+  }
+  const method = String(options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (options.auth && !headers.has('authorization')) {
+    headers.set('authorization', 'Basic ' + btoa(String(options.auth)));
+  }
+  return new ClientRequest(requestURL, options, method, headers, callback);
+}
+
+HTTP_MODULE.Agent ||= class Agent {
+  constructor(options = {}) {
+    this.options = options;
+    this.maxSockets = options.maxSockets || Infinity;
+  }
+  destroy() {}
+  getName(options) {
+    return (options.host || options.hostname || 'localhost') + ':' + (options.port || 80);
+  }
+};
+HTTP_MODULE.globalAgent ||= new HTTP_MODULE.Agent();
+HTTP_MODULE.ClientRequest = ClientRequest;
+HTTP_MODULE.request = function(urlValue, options, callback) {
+  if (typeof urlValue === 'function') {
+    callback = urlValue;
+    urlValue = undefined;
+    options = {};
+  } else if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  if (urlValue && typeof urlValue === 'object' && !(urlValue instanceof URL)) {
+    options = { ...urlValue, ...(options || {}) };
+    urlValue = undefined;
+  }
+  return createClientRequest(urlValue, options || {}, callback);
+};
+HTTP_MODULE.get = function(...args) {
+  const request = HTTP_MODULE.request(...args);
+  request.end();
+  return request;
+};
+
+(function validateOutgoingHttpHeaders() {
+  if (!HTTP_MODULE.validateHeaderName || !HTTP_MODULE.validateHeaderValue) return;
+  const marker = Symbol.for('watermelonkatanadevs.httpHeaderValidation');
+  const originalSetHeader = ClientRequest.prototype.setHeader;
+  ClientRequest.prototype.setHeader = function(name, value) {
+    HTTP_MODULE.validateHeaderName(name);
+    HTTP_MODULE.validateHeaderValue(name, value);
+    return originalSetHeader.call(this, name, value);
+  };
+  ClientRequest.prototype.appendHeader ||= function(name, value) {
+    HTTP_MODULE.validateHeaderName(name);
+    HTTP_MODULE.validateHeaderValue(name, value);
+    const existing = this.getHeader(name);
+    return this.setHeader(name, existing === undefined
+      ? value
+      : (Array.isArray(existing) ? existing.concat(value) : [existing].concat(value)));
+  };
+  ClientRequest.prototype[marker] = true;
+})();

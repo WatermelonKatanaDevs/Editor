@@ -69,3 +69,12 @@ module.exports = (function() {
 
         return module.exports;
       })();
+
+
+// HTTPS uses the same ClientRequest implementation and agent as HTTP.
+const HTTP_MODULE = require('http');
+module.exports.Agent = HTTP_MODULE.Agent;
+module.exports.globalAgent = HTTP_MODULE.globalAgent;
+module.exports.ClientRequest = HTTP_MODULE.ClientRequest;
+module.exports.request = HTTP_MODULE.request;
+module.exports.get = HTTP_MODULE.get;
