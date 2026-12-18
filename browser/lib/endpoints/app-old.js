@@ -18,7 +18,7 @@
     return "/" + out.join("/");
   }
 
-  function nodeExecution(boot = {}) {
+  async function nodeExecution(boot = {}) {
     const moduleAssetBaseUrl = String(boot.moduleAssetBaseUrl || '');
     const fetchModuleAsset = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
     window.__hostOrigin = String(boot.hostOrigin || window.top.location.origin);
@@ -9302,6 +9302,11 @@
         if (!context) throw new Error('Node runtime context could not be created.');
         this.context = context;
         this.context.nodeEmulator = this;
+        const runtimeReady = context.__nodeExecutionReady;
+        if (!runtimeReady || typeof runtimeReady.then !== 'function') {
+          throw new Error('Node runtime initialization did not provide a readiness promise.');
+        }
+        await runtimeReady;
         if (!this.filesystem) {
           if (!this.source) throw new Error('No filesystem source was provided to the Node runtime.');
           this.filesystem = await FileSystem.create(this.source, { sync: this.fileSystemSync });
@@ -9337,7 +9342,7 @@
           if (emulatorScript) moduleAssetBaseUrl = new URL('node-polyfills/', emulatorScript).href;
         }
         const boot = { moduleAssetBaseUrl };
-        script.textContent = `(${nodeExecution.toString()})(${JSON.stringify(boot)})`;
+        script.textContent = `window.__nodeExecutionReady = Promise.resolve((${nodeExecution.toString()})(${JSON.stringify(boot)}));`;
         doc.body.appendChild(script);
         return true;
       };
