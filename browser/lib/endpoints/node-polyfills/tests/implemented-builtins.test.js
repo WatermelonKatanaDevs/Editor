@@ -172,8 +172,8 @@ test('node:test runs tests, nested tests, hooks, skips, and todos', async () => 
     },
     {
       ok: true,
-      tests: 5,
-      passed: 3,
+      tests: 6,
+      passed: 4,
       failed: 0,
       skipped: 1,
       todo: 1
