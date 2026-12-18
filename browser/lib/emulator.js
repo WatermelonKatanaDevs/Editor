@@ -4799,6 +4799,11 @@
               this._mock = null;
               this._serverFrameBuffer = new Uint8Array(0);
               this._connectAbortController = new AbortController();
+              this._pageEmulator = pageEmulator;
+              if (!this._pageEmulator?.registerWebSocket(this)) {
+                this.close(1001, 'Page context is no longer active');
+                return;
+              }
               this._init(this.url, protocols);
             }
 
@@ -4841,19 +4846,34 @@
               }
             }
 
-            _setupFailure(error) {
+            unregisterFromPage() {
+              this._pageEmulator?.unregisterWebSocket(this);
+              this._pageEmulator = null;
+            }
+
+            dispatchClose(code, reason, wasClean = true) {
               if (this.readyState === OriginalWebSocket.CLOSED) return;
               this.readyState = OriginalWebSocket.CLOSED;
+              this.unregisterFromPage();
+              const event = new CloseEvent('close', {
+                code: code || 1000,
+                reason: reason || '',
+                wasClean
+              });
+              this.dispatchEvent(event);
+              if (this.onclose) this.onclose(event);
+            }
+
+            _setupFailure(error) {
+              if (this.readyState === OriginalWebSocket.CLOSED) return;
               const errorEvent = new Event('error');
               this.dispatchEvent(errorEvent);
               if (this.onerror) this.onerror(errorEvent);
-              const closeEvent = new CloseEvent('close', {
-                code: 1006,
-                reason: error && error.message ? String(error.message).slice(0, 123) : 'WebSocket connection failed',
-                wasClean: false
-              });
-              this.dispatchEvent(closeEvent);
-              if (this.onclose) this.onclose(closeEvent);
+              this.dispatchClose(
+                1006,
+                error && error.message ? String(error.message).slice(0, 123) : 'WebSocket connection failed',
+                false
+              );
             }
 
             _setupReal(wsInstance) {
@@ -4874,12 +4894,8 @@
                 this.dispatchEvent(new MessageEvent('message', { data: e.data }));
                 if (this.onmessage) this.onmessage(e);
               };
-              this._ws.onclose = (e) => {
-                this.readyState = OriginalWebSocket.CLOSED;
-                this.dispatchEvent(new CloseEvent('close', {
-                  code: e.code, reason: e.reason, wasClean: e.wasClean
-                }));
-                if (this.onclose) this.onclose(e);
+              this._ws.onclose = e => {
+                this.dispatchClose(e.code, e.reason, e.wasClean);
               };
               this._ws.onerror = (e) => {
                 this.dispatchEvent(new Event('error'));
@@ -4914,15 +4930,7 @@
               };
 
               mockBackend._onClose = (code, reason) => {
-                if (this.readyState === OriginalWebSocket.CLOSED) return;
-                this.readyState = OriginalWebSocket.CLOSED;
-                const evt = new CloseEvent('close', {
-                  code: code || 1000,
-                  reason: reason || '',
-                  wasClean: true
-                });
-                this.dispatchEvent(evt);
-                if (this.onclose) this.onclose(evt);
+                this.dispatchClose(code, reason, true);
               };
             }
 
@@ -5171,14 +5179,7 @@
                 this._mock.closeClient(code || 1000, reason || '');
               } else {
                 if (this._connectAbortController) this._connectAbortController.abort();
-                this.readyState = OriginalWebSocket.CLOSED;
-                const event = new CloseEvent('close', {
-                  code: code || 1000,
-                  reason: reason || '',
-                  wasClean: true
-                });
-                this.dispatchEvent(event);
-                if (this.onclose) this.onclose(event);
+                this.dispatchClose(code || 1000, reason || '', true);
               }
             }
           }
@@ -6792,6 +6793,8 @@
       this.network = createPageNetwork(network);
       this.workers = new Map();
       this.nextWorkerId = 0;
+      this.webSockets = new Set();
+      this.documentTransitionDepth = 0;
 
       this.parent = false;
       this.children = [];
@@ -6804,6 +6807,7 @@
     remove() {
       if (this.__removed) return;
       this.__removed = true;
+      this.closeWebSockets(1001, 'Page context was destroyed');
 
       for (const workerRecord of this.workers?.values?.() || []) {
         try { workerRecord?.instance?.terminate?.(); } catch (_) {}
@@ -6843,6 +6847,28 @@
       this.iframe = null;
     }
 
+    registerWebSocket(socket) {
+      if (!socket || this.__removed || this.documentTransitionDepth > 0) return false;
+      this.webSockets.add(socket);
+      return true;
+    }
+
+    unregisterWebSocket(socket) {
+      this.webSockets.delete(socket);
+    }
+
+    closeWebSockets(code = 1001, reason = 'Page context was destroyed') {
+      const sockets = Array.from(this.webSockets);
+      this.webSockets.clear();
+      for (const socket of sockets) {
+        try {
+          socket.close(code, reason);
+        } catch (error) {
+          console.error('[Browser Emulator] Could not close a page WebSocket during teardown:', error);
+        }
+      }
+    }
+
     addChild(page) {
       if (this.__removed || !page || page.__removed || page === this) return page;
       if (page.parent === this && this.children.includes(page)) return page;
@@ -6858,37 +6884,43 @@
     async setDocument(rawHtml, processHtml = true, baseUrlOverride = null) {
       if (this.__removed) return;
 
-      // A document replacement discards every nested browsing context from
-      // the previous document. Release those PageEmulators before preprocessHtml
-      // creates the child frames belonging to the new document.
-      for (const child of (this.children || []).slice()) {
-        this.sendEvent('iframe-remove', { iframe: child.iframe, page: child, reason: 'document-replaced' });
-        if (this.children?.includes(child)) child.remove();
-      }
+      this.documentTransitionDepth++;
+      this.closeWebSockets(1001, 'Document was replaced');
+      try {
+        // A document replacement discards every nested browsing context from
+        // the previous document. Release those PageEmulators before preprocessHtml
+        // creates the child frames belonging to the new document.
+        for (const child of (this.children || []).slice()) {
+          this.sendEvent('iframe-remove', { iframe: child.iframe, page: child, reason: 'document-replaced' });
+          if (this.children?.includes(child)) child.remove();
+        }
 
-      // Keep the exact source supplied to the emulator. DevTools Sources uses
-      // this as the iframe's Original document, including dynamically-created
-      // frames whose source was fetched after the parent page loaded.
-      this.rawDocument = String(rawHtml ?? '');
-      const finalHtml = await sandboxSource(rawHtml,this,processHtml,baseUrlOverride);
-      if (this.__removed || !this.iframe) return;
+        // Keep the exact source supplied to the emulator. DevTools Sources uses
+        // this as the iframe's Original document, including dynamically-created
+        // frames whose source was fetched after the parent page loaded.
+        this.rawDocument = String(rawHtml ?? '');
+        const finalHtml = await sandboxSource(rawHtml,this,processHtml,baseUrlOverride);
+        if (this.__removed || !this.iframe) return;
 
-      // Use the native srcdoc setter exactly once. Assigning it twice starts
-      // two separate iframe navigations and can leave a stale browsing context.
-      const iframe = this.iframe;
-      iframe.removeAttribute('src');
-      iframe.removeAttribute('srcdoc');
+        // Use the native srcdoc setter exactly once. Assigning it twice starts
+        // two separate iframe navigations and can leave a stale browsing context.
+        const iframe = this.iframe;
+        iframe.removeAttribute('src');
+        iframe.removeAttribute('srcdoc');
 
-      let srcdocSetter = null;
-      for (let prototype = Object.getPrototypeOf(iframe); prototype && !srcdocSetter; prototype = Object.getPrototypeOf(prototype)) {
-        const descriptor = Object.getOwnPropertyDescriptor(prototype, 'srcdoc');
-        if (typeof descriptor?.set === 'function') srcdocSetter = descriptor.set;
-      }
+        let srcdocSetter = null;
+        for (let prototype = Object.getPrototypeOf(iframe); prototype && !srcdocSetter; prototype = Object.getPrototypeOf(prototype)) {
+          const descriptor = Object.getOwnPropertyDescriptor(prototype, 'srcdoc');
+          if (typeof descriptor?.set === 'function') srcdocSetter = descriptor.set;
+        }
 
-      if (srcdocSetter) {
-        Reflect.apply(srcdocSetter, iframe, [finalHtml]);
-      } else {
-        iframe.setAttribute('srcdoc', finalHtml);
+        if (srcdocSetter) {
+          Reflect.apply(srcdocSetter, iframe, [finalHtml]);
+        } else {
+          iframe.setAttribute('srcdoc', finalHtml);
+        }
+      } finally {
+        this.documentTransitionDepth = Math.max(0, this.documentTransitionDepth - 1);
       }
     }
 
