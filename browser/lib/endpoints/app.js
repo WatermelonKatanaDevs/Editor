@@ -579,6 +579,7 @@
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
     const modulePreloadPromises = new Map(); // Canonical path -> in-flight dependency preload
+    const modulePreloadWaits = new Map(); // Canonical path -> dependencies whose preloads it awaits
     const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
     const preloadErrors = new Map(); // Key: "parentDir|specifier" -> original preload failure
     const builtinAssetDependencies = new Map(); // Key: "parent builtin|relative specifier" -> asset location
@@ -1408,11 +1409,20 @@
     }
 
     /**
-     * Phase 1: Pre-loader (Asynchronous Depth-First Pre-fetching)
+     * Phase 1: Pre-loader (Asynchronous dependency pre-fetching)
      */
-    var wait = t=>new Promise(r=>setTimeout(r,t));
+    function hasModulePreloadWaitPath(startPath, targetPath, visited = new Set()) {
+      if (startPath === targetPath) return true;
+      if (visited.has(startPath)) return false;
+      visited.add(startPath);
+
+      for (const nextPath of modulePreloadWaits.get(startPath) || []) {
+        if (hasModulePreloadWaitPath(nextPath, targetPath, visited)) return true;
+      }
+      return false;
+    }
+
     async function preloadModule(moduleSpecifier, currentFilePath, ancestors = new Set()) {
-      await wait(0);
       const parentDir = dirname(currentFilePath);
       const location = await lookupFileInZip(moduleSpecifier, parentDir, currentFilePath);
 
@@ -1431,7 +1441,27 @@
 
       const pendingPreload = modulePreloadPromises.get(resolvedPath);
       if (pendingPreload) {
-        await pendingPreload;
+        // Parallel dependency traversal can encounter a cycle through sibling
+        // branches (A -> B and B -> A). The target's module cache entry has
+        // already been reserved, so do not await a preload that is waiting on
+        // this module in return.
+        const waitingModulePath = String(currentFilePath || '');
+        if (waitingModulePath && hasModulePreloadWaitPath(resolvedPath, waitingModulePath)) {
+          return location;
+        }
+
+        let waitingDependencies = modulePreloadWaits.get(waitingModulePath);
+        if (!waitingDependencies) {
+          waitingDependencies = new Set();
+          modulePreloadWaits.set(waitingModulePath, waitingDependencies);
+        }
+        waitingDependencies.add(resolvedPath);
+        try {
+          await pendingPreload;
+        } finally {
+          waitingDependencies.delete(resolvedPath);
+          if (waitingDependencies.size === 0) modulePreloadWaits.delete(waitingModulePath);
+        }
         return location;
       }
 
@@ -1497,7 +1527,7 @@
         moduleCache.set(resolvedPath, cachedEntry);
 
         const childSpecifiers = extractRequireSpecifiers(rawSource);
-        for (const childSpecifier of childSpecifiers) {
+        await Promise.all(childSpecifiers.map(async childSpecifier => {
           const childKey = `${dirname(resolvedPath)}|${childSpecifier}`;
           try {
             await preloadModule(childSpecifier, resolvedPath, nextAncestors);
@@ -1507,7 +1537,7 @@
             // later synchronous require reports it without attempting a fetch.
             preloadErrors.set(childKey, error);
           }
-        }
+        }));
       })();
 
       modulePreloadPromises.set(resolvedPath, preloadPromise);
@@ -2461,10 +2491,12 @@
           // process.getBuiltinModule() is synchronous by contract. Load each
           // implemented builtin asset into the shared module cache before any
           // user code can call it; the getter itself never fetches or awaits.
-          for (const entry of builtinRegistry.values()) {
-            if (entry.implementation !== 'polyfill') continue;
-            await preloadModule(`node:${entry.name}`, entryFile);
-          }
+          const builtinEntries = [...builtinRegistry.values()].filter(
+            entry => entry.implementation === 'polyfill'
+          );
+          await Promise.all(
+            builtinEntries.map(entry => preloadModule(`node:${entry.name}`, entryFile))
+          );
 
           // Execute the already-preloaded process polyfill before user code so
           // the existing global process object receives getBuiltinModule().
