@@ -111,7 +111,7 @@ const Network = Object.fromEntries(
       throw unsupportedBuiltin('inspector.Network.' + method);
     }
   ])
-));
+);
 
 const NetworkResources = {
   put() {
