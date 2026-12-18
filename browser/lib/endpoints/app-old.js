@@ -7593,6 +7593,7 @@
       ['perf_hooks', 'perf_hooks.js'],
       ['events', 'events.js'],
       ['stream', 'stream.js'],
+      ['buffer', 'buffer.js'],
       ['process', 'process.js'],
       ['async_hooks', 'async_hooks.js'],
       ['domain', 'domain.js'],
@@ -8809,6 +8810,11 @@
       Object.setPrototypeOf(legacyStream, extractedStream);
     }
     polyfills.stream = extractedStream;
+    const extractedBuffer = await requireModule('buffer');
+    const legacyBuffer = polyfills.buffer;
+    if (legacyBuffer && legacyBuffer !== extractedBuffer) Object.assign(extractedBuffer, legacyBuffer);
+    polyfills.buffer = extractedBuffer;
+    if (!globalThis.Buffer && extractedBuffer.Buffer) globalThis.Buffer = extractedBuffer.Buffer;
     polyfills.process = await requireModule('process');
     polyfills.async_hooks = await requireModule('async_hooks');
     polyfills.domain = await requireModule('domain');
