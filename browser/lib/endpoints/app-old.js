@@ -5100,7 +5100,6 @@
         ReadableStreamDefaultReader: globalThis.ReadableStreamDefaultReader,
         WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
       };
-      polyfills['stream/consumers'] ||= {};
       polyfills['timers/promises'] ||= polyfills.timers.promises;
       polyfills['dns/promises'] ||= polyfills.dns.promises;
       polyfills['readline/promises'] ||= {};
@@ -8624,6 +8623,10 @@
       };
       polyfills['stream/consumers'] = {
         buffer: consume,
+        bytes: async readable => {
+          const data = await consume(readable);
+          return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        },
         arrayBuffer: async readable => {
           const bytes = await consume(readable);
           return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
