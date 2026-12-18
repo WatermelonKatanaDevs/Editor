@@ -11200,8 +11200,8 @@
           .find(src => /\/lib\/endpoints\/app\.js(?:[?#]|$)/.test(src));
         if (emulatorScript) {
           moduleParserUrls = {
-            acorn: new URL('../external/acorn.js', emulatorScript).href,
-            astring: new URL('../external/astring.js', emulatorScript).href
+            acorn: new URL('../../external/acorn.js', emulatorScript).href,
+            astring: new URL('../../external/astring.js', emulatorScript).href
           };
           if (!moduleAssetBaseUrl) {
             moduleAssetBaseUrl = new URL('node-polyfills/', emulatorScript).href;
