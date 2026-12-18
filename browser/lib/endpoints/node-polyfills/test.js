@@ -68,6 +68,7 @@ function createTestNode(kind, name, options, callback) {
     hooks: { before: [], after: [], beforeEach: [], afterEach: [] },
     childPromises: [],
     childNodes: [],
+    beforePromise: null,
     completion,
     only: !!options.only,
     skip: options.skip || false,
@@ -191,6 +192,16 @@ async function runHooks(hooks, context) {
   for (const hook of hooks) await hook(context);
 }
 
+function ensureSuiteBeforeHooks(suite) {
+  if (!suite.beforePromise) {
+    suite.beforePromise = runHooks(
+      suite.hooks.before,
+      createContext(suite, getAncestorSuites(suite))
+    );
+  }
+  return suite.beforePromise;
+}
+
 async function runTestNode(node, ancestors = []) {
   const startedAt = Date.now();
   const parentSuites = ancestors;
@@ -231,6 +242,9 @@ async function runTestNode(node, ancestors = []) {
   }
 
   try {
+    for (const suite of parentSuites) {
+      await ensureSuiteBeforeHooks(suite);
+    }
     if (node.kind === 'test') {
       await runHooks(ROOT.hooks.beforeEach, context);
       for (const suite of parentSuites) {
@@ -238,11 +252,11 @@ async function runTestNode(node, ancestors = []) {
       }
     }
     if (node.kind === 'suite') {
-      await runHooks(node.hooks.before, context);
       const previousSuite = activeSuite;
       activeSuite = node;
       try {
         if (node.callback) await node.callback(context);
+        await ensureSuiteBeforeHooks(node);
         if (node.childPromises.length) {
           result.children.push(...await Promise.all(node.childPromises));
         }
