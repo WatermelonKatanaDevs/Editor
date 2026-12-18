@@ -8108,6 +8108,7 @@
       ['crypto', 'crypto.js'],
       ['zlib', 'zlib.js'],
       ['perf_hooks', 'perf_hooks.js'],
+      ['events', 'events.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9288,6 +9289,27 @@
     Object.assign(polyfills.zlib, extractedZlib);
     polyfills.zlib = extractedZlib;
     polyfills.perf_hooks = await requireModule('perf_hooks');
+    const extractedEvents = await requireModule('events');
+    const legacyEvents = polyfills.events;
+    if (legacyEvents && legacyEvents !== extractedEvents) {
+      for (const key of Reflect.ownKeys(legacyEvents.prototype)) {
+        if (key === 'constructor') continue;
+        const descriptor = Object.getOwnPropertyDescriptor(legacyEvents.prototype, key);
+        if (descriptor?.configurable) delete legacyEvents.prototype[key];
+      }
+      Object.setPrototypeOf(legacyEvents.prototype, extractedEvents.prototype);
+      for (const key of Reflect.ownKeys(legacyEvents)) {
+        if (['length', 'name', 'prototype', 'arguments', 'caller'].includes(key)) continue;
+        const descriptor = Object.getOwnPropertyDescriptor(legacyEvents, key);
+        if (descriptor?.configurable) delete legacyEvents[key];
+      }
+      Object.setPrototypeOf(legacyEvents, extractedEvents);
+      Object.defineProperty(legacyEvents, Symbol.hasInstance, {
+        configurable: true,
+        value: instance => instance instanceof extractedEvents
+      });
+    }
+    polyfills.events = extractedEvents;
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
