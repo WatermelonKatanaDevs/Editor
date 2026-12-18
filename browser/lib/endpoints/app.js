@@ -8222,6 +8222,7 @@
     const builtinModuleAssets = new Map([
       ['querystring', 'querystring.js'],
       ['path', 'path.js'],
+      ['punycode', 'punycode.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9775,6 +9776,7 @@
 
     // Replace the bootstrap fallback with the shared asset-backed module instance.
     polyfills.path = await requireModule('path');
+    polyfills.punycode = await requireModule('punycode');
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
