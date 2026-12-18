@@ -1931,11 +1931,12 @@
 
         onClientClose: function(code = 1000, reason = "") {
           if (mockBackend._closed) return;
-          const reasonText = String(reason || "");
+          let reasonText = String(reason || "");
           const encoder = new TextEncoder();
           let reasonBytes = encoder.encode(reasonText);
           while (reasonBytes.byteLength > 123 && reasonText.length) {
-            reasonBytes = encoder.encode(reasonText.slice(0, -1));
+            reasonText = reasonText.slice(0, -1);
+            reasonBytes = encoder.encode(reasonText);
           }
           const payload = new Uint8Array(2 + reasonBytes.byteLength);
           payload[0] = (Number(code) >>> 8) & 0xff;
@@ -4460,7 +4461,7 @@
         _onServerData: null,
         _onClose: null,
         onClientMessage: data => this._sendWorkerRpc('socket.clientMessage', { socketId, data }),
-        closeClient: (code, reason) => { this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {}); },
+        onClientClose: (code, reason) => { this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {}); },
         sendToClient: data => this._sendWorkerRpc('socket.sendToClient', { socketId, data }).catch(() => {})
       };
       this._socketBridges.set(socketId, bridge);
