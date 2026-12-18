@@ -4098,6 +4098,8 @@
       if (state.cancelled) return;
       state.cancelled = true;
       const needsWorkerCancellation = !state.ended && !state.error;
+      state.queue.length = 0;
+      state.controller = null;
       this._cleanupResponseStream(state);
 
       if (!needsWorkerCancellation) return;
@@ -4116,8 +4118,10 @@
     _failResponseStreams(error) {
       for (const state of this._responseStreams.values()) {
         state.error = error;
+        state.queue.length = 0;
         if (state.controller) {
           try { state.controller.error(error); } catch (_) {}
+          state.controller = null;
         }
       }
       this._responseStreams.clear();
