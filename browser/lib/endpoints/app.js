@@ -13,7 +13,7 @@
     return "/" + out.join("/");
   }
 
-  const nodeExecution =   function nodeExecution(boot = {}) {
+  const nodeExecution = async function nodeExecution(boot = {}) {
     const nodeEmulator = boot.nodeEmulator || {};
     const rpc = boot.rpc || (async () => { throw new Error("Worker RPC is not available"); });
     const moduleAssetBaseUrl = String(boot.moduleAssetBaseUrl || '');
@@ -10515,7 +10515,7 @@
       try {
         if (config.enableESModules !== false) loadModuleParserRuntime(config);
         const fn = new Function(`return (${config.nodeExecution});`)();
-        const runtimeServices = fn({
+        const runtimeServices = await fn({
           
           nodeEmulator,
           rpc: hostRpc,
