@@ -2005,8 +2005,6 @@
           this.writableEnded = false;
           this.writableFinished = false;
           this.readableFlowing = true;
-          this.readableHighWaterMark = 16 * 1024;
-          this.writableHighWaterMark = 16 * 1024;
           this.bytesRead = 0;
           this.bytesWritten = 0;
           // This is a browser-side Node net.Socket polyfill. Do not assume that
@@ -2014,6 +2012,7 @@
           // explicitly, while preserving the polyfill's existing state objects.
           this._readableState = this._readableState || {};
           Object.assign(this._readableState, {
+            highWaterMark: 16 * 1024,
             endEmitted: false,
             ended: false,
             destroyed: false,
@@ -2024,6 +2023,7 @@
 
           this._writableState = this._writableState || {};
           Object.assign(this._writableState, {
+            highWaterMark: 16 * 1024,
             errorEmitted: false,
             ended: false,
             finished: false,

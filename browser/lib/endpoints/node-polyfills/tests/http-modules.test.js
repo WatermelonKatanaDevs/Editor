@@ -567,6 +567,42 @@ test('ClientRequest abort propagates to the Fetch AbortSignal', async () => {
   }
 });
 
+test('Worker WebSocket server socket configures stream watermarks through stream state', () => {
+  const workerSource = fs.readFileSync(
+    path.resolve(polyfillDirectory, '../app.js'),
+    'utf8'
+  );
+  const socketStart = workerSource.indexOf('class ServerSideSocket extends netModule.Socket');
+  const socketEnd = workerSource.indexOf('const serverSideSocket = new ServerSideSocket()', socketStart);
+
+  assert.notEqual(socketStart, -1, 'Worker ServerSideSocket implementation should exist');
+  assert.notEqual(socketEnd, -1, 'Worker ServerSideSocket construction should exist');
+
+  const socketSource = workerSource.slice(socketStart, socketEnd);
+
+  assert.doesNotMatch(
+    socketSource,
+    /this\\.(?:readable|writable)HighWaterMark\\s*=/,
+    'stream high-water marks are getter-only and must not be assigned on the socket'
+  );
+  assert.match(
+    socketSource,
+    /Object\\.assign\\(this\\._readableState,\\s*\\{[\\s\\S]*?highWaterMark:\\s*16\\s*\\*\\s*1024/,
+    'readable high-water mark should be configured on its internal state'
+  );
+  assert.match(
+    socketSource,
+    /Object\\.assign\\(this\\._writableState,\\s*\\{[\\s\\S]*?highWaterMark:\\s*16\\s*\\*\\s*1024/,
+    'writable high-water mark should be configured on its internal state'
+  );
+
+  const { Socket } = createRuntimeLoader().load('net');
+  const socket = new Socket();
+  assert.equal(socket.readableHighWaterMark, socket._readableState.highWaterMark);
+  assert.equal(socket.writableHighWaterMark, socket._writableState.highWaterMark);
+  socket.destroy();
+});
+
 test('Server lifecycle continues to use the runtime registry and bridge events', () => {
   const loader = createRuntimeLoader();
   const { http } = assertModuleIdentities(loader);
