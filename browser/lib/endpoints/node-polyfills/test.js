@@ -14,6 +14,7 @@ let activeSuite = null;
 let runPromise = null;
 let runStarted = false;
 let runFinished = false;
+let autoRunScheduled = false;
 let hasOnlyTests = false;
 let nextTestId = 1;
 
@@ -274,6 +275,19 @@ async function runTestNode(node, ancestors = []) {
   return result;
 }
 
+function scheduleAutoRun() {
+  if (autoRunScheduled || runStarted || runFinished) return;
+  autoRunScheduled = true;
+  queueMicrotask(() => {
+    autoRunScheduled = false;
+    if (!runStarted && ROOT.tests.length) {
+      runTests().catch(error => {
+        writeLine('# Test runner failed: ' + (error?.stack || error?.message || String(error)));
+      });
+    }
+  });
+}
+
 async function runTests(options = {}) {
   if (runPromise) return runPromise;
   runStarted = true;
@@ -394,6 +408,7 @@ function registerTest(kind, name, options, callback) {
   }
 
   ROOT.tests.push(node);
+  scheduleAutoRun();
 
   if (runFinished) {
     runFinished = false;
@@ -459,13 +474,5 @@ suite.before = test.before;
 suite.after = test.after;
 suite.beforeEach = test.beforeEach;
 suite.afterEach = test.afterEach;
-
-queueMicrotask(() => {
-  if (!runStarted) {
-    runTests().catch(error => {
-      writeLine('# Test runner failed: ' + (error?.stack || error?.message || String(error)));
-    });
-  }
-});
 
 module.exports = test;
