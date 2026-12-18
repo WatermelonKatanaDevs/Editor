@@ -9774,9 +9774,11 @@
       ['querystring', 'querystring.js']
     ]);
     if (polyfills.module) {
-      const builtinModules = new Set(polyfills.module.builtinModules || []);
-      for (const moduleName of builtinModuleAssets.keys()) builtinModules.add(moduleName);
-      polyfills.module.builtinModules = [...builtinModules];
+      const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
+      const netIndex = builtinModules.indexOf('net');
+      if (netIndex === -1) builtinModules.push(...builtinModuleAssets.keys());
+      else builtinModules.splice(netIndex, 0, ...builtinModuleAssets.keys());
+      polyfills.module.builtinModules = builtinModules;
     }
 
     function getBuiltinPolyfill(specifier) {
