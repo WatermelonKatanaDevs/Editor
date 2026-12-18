@@ -87,7 +87,6 @@ class ServerResponse extends OutgoingMessage {
     this.socket = this.connection;
 
     this.finished = false;
-    this.writableEnded = false;
   }
 
   writeHead(statusCode, statusMessage, headers) {
@@ -142,8 +141,6 @@ class ServerResponse extends OutgoingMessage {
 
   _final(callback) {
     try {
-      this.finished = true;
-      this.writableEnded = true;
       if (this.socket) this.socket.writable = false;
 
       const body = BufferClass.concat(this.chunks);
