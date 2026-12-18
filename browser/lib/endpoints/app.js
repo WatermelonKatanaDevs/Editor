@@ -5671,22 +5671,7 @@
 
       // Built-ins which cannot be meaningfully emulated are still resolvable and
       // fail with an intentional capability error instead of MODULE_NOT_FOUND.
-      function unsupportedBuiltin(name) {
-        const error = new Error("The Node.js '" + name + "' module is not available in the browser runtime.");
-        error.code = 'ERR_UNSUPPORTED_BUILTIN';
-        error.module = name;
-        return error;
-      }
-      polyfills.async_hooks = {
-        createHook() { throw unsupportedBuiltin('async_hooks'); },
-        executionAsyncId() { return currentAsyncResource?.asyncId() || 0; },
-        triggerAsyncId() { return currentAsyncResource?.triggerAsyncId() || 0; },
-        executionAsyncResource() { return currentAsyncResource || globalThis; },
-        AsyncResource,
-        AsyncLocalStorage: class AsyncLocalStorage {
-          constructor() { throw unsupportedBuiltin('async_hooks.AsyncLocalStorage'); }
-        }
-      };
+      // async_hooks is supplied by the extracted module after bootstrap.
       // Node's deprecated Domain API, backed by the shared callback context above.
       class Domain extends EventEmitter {
         constructor() {
@@ -8204,6 +8189,7 @@
       ['perf_hooks', 'perf_hooks.js'],
       ['events', 'events.js'],
       ['process', 'process.js'],
+      ['async_hooks', 'async_hooks.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9793,6 +9779,7 @@
     }
     polyfills.events = extractedEvents;
     polyfills.process = await requireModule('process');
+    polyfills.async_hooks = await requireModule('async_hooks');
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
