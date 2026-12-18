@@ -45,6 +45,10 @@ class Channel {
     return this._stores.delete(store);
   }
 
+  // Store propagation is delegated to each store's run() method. This module
+  // does not provide AsyncLocalStorage itself; the current async_hooks polyfill
+  // still throws when AsyncLocalStorage is constructed, so async context
+  // propagation is limited to compatible store implementations supplied by consumers.
   runStores(context, callback, thisArg, ...args) {
     if (typeof callback !== 'function') {
       throw new TypeError('The callback must be a function.');

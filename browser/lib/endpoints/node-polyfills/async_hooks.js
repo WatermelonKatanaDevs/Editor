@@ -13,6 +13,9 @@ const runtimeBridge = require('editor:runtime-bridge');
         triggerAsyncId() { return runtimeBridge.asyncContext.currentResource?.triggerAsyncId() || 0; },
         executionAsyncResource() { return runtimeBridge.asyncContext.currentResource || globalThis; },
         AsyncResource: runtimeBridge.asyncContext.AsyncResource,
+        // AsyncLocalStorage is not implemented by the current Worker runtime.
+        // Consumers that require async context propagation must not assume this
+        // placeholder provides Node.js AsyncLocalStorage semantics.
         AsyncLocalStorage: class AsyncLocalStorage {
           constructor() { throw unsupportedBuiltin('async_hooks.AsyncLocalStorage'); }
         }
