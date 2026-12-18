@@ -1245,22 +1245,8 @@
 
       const transformed = transformESModuleSource(rawSource);
       const requireSync = createRequireSync(resolvedPath);
-      const processForModule = {
-        env: ENV_SETTINGS,
-        cwd: () => nodeEmulator.cwd || '/',
-        chdir: path => {
-          const target = resolveWorkingPath(path);
-          if (!directoryExists(target)) throw new Error(`chdir: no such directory: ${path}`);
-          const previous = nodeEmulator.cwd || '/';
-          nodeEmulator.previousCwd = previous;
-          nodeEmulator.cwd = target;
-          ENV_SETTINGS.PWD = target;
-          ENV_SETTINGS.OLDPWD = previous;
-        },
-        nextTick: (cb, ...args) => setTimeout(() => cb(...args), 0),
-        env: ENV_SETTINGS,
-        platform: 'browser'
-      };
+      // Node's ESM and CommonJS modules share the same process singleton.
+      const processForModule = globalThis.process;
 
       const importMeta = {
         url: new URL(resolvedPath.replace(/^\//, ''), CURRENT_PAGE_URL).href,
@@ -2343,6 +2329,10 @@
             if (entry.implementation !== 'polyfill') continue;
             await preloadModule(`node:${entry.name}`, entryFile);
           }
+
+          // Execute the already-preloaded process polyfill before user code so
+          // the existing global process object receives getBuiltinModule().
+          await requireModule('node:process');
 
           await requireModule(entryFile);
           console.logText(`Process finished execution scope.`);
