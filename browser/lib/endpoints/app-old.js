@@ -8097,6 +8097,7 @@
       ['util', 'util.js'],
       ['url', 'url.js'],
       ['crypto', 'crypto.js'],
+      ['zlib', 'zlib.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9273,6 +9274,9 @@
     const extractedCrypto = await requireModule('crypto');
     Object.assign(polyfills.crypto, extractedCrypto);
     polyfills.crypto = extractedCrypto;
+    const extractedZlib = await requireModule('zlib');
+    Object.assign(polyfills.zlib, extractedZlib);
+    polyfills.zlib = extractedZlib;
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
