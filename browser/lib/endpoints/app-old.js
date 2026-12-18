@@ -6640,7 +6640,41 @@
           signal?.addEventListener?.('abort', onAbort, { once: true });
           if (signal?.aborted) onAbort();
         }),
-        setImmediate: value => new Promise(resolve => globalThis.setTimeout(() => resolve(value), 0)),
+        setImmediate: (value, options = {}) => new Promise((resolve, reject) => {
+          const signal = options.signal;
+          let timer;
+          let settled = false;
+          const cleanup = () => signal?.removeEventListener?.('abort', onAbort);
+          const createAbortError = () => {
+            const error = new Error('The operation was aborted');
+            error.code = 'ABORT_ERR';
+            error.name = 'AbortError';
+            if (signal?.reason !== undefined) error.cause = signal.reason;
+            return error;
+          };
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            if (timer !== undefined) globalThis.clearTimeout(timer);
+            cleanup();
+            reject(createAbortError());
+          };
+          const onImmediate = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(value);
+          };
+
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+
+          timer = globalThis.setTimeout(onImmediate, 0);
+          signal?.addEventListener?.('abort', onAbort, { once: true });
+          if (signal?.aborted) onAbort();
+        }),
         setInterval: (delay, value, options = {}) => ({
           async *[Symbol.asyncIterator]() {
             const signal = options.signal;
@@ -6912,7 +6946,41 @@
             }, { once: true });
           }
         }),
-        setImmediate: value => new Promise(resolve => globalThis.setTimeout(() => resolve(value), 0)),
+        setImmediate: (value, options = {}) => new Promise((resolve, reject) => {
+          const signal = options.signal;
+          let timer;
+          let settled = false;
+          const cleanup = () => signal?.removeEventListener?.('abort', onAbort);
+          const createAbortError = () => {
+            const error = new Error('The operation was aborted');
+            error.code = 'ABORT_ERR';
+            error.name = 'AbortError';
+            if (signal?.reason !== undefined) error.cause = signal.reason;
+            return error;
+          };
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            if (timer !== undefined) globalThis.clearTimeout(timer);
+            cleanup();
+            reject(createAbortError());
+          };
+          const onImmediate = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(value);
+          };
+
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+
+          timer = globalThis.setTimeout(onImmediate, 0);
+          signal?.addEventListener?.('abort', onAbort, { once: true });
+          if (signal?.aborted) onAbort();
+        }),
         setInterval: (delay, value, options = {}) => ({
           async *[Symbol.asyncIterator]() {
             const signal = options.signal;
