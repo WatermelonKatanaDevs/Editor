@@ -5164,6 +5164,7 @@
     const extractedFs = await requireModule('fs');
     const legacyFs = polyfills.fs;
     if (legacyFs && legacyFs !== extractedFs) {
+      extractedFs.applyTo(legacyFs);
       Object.assign(extractedFs, legacyFs);
       if (legacyFs.promises) {
         const extractedPromises = extractedFs.promises || {};
