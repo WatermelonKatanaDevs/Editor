@@ -3934,6 +3934,11 @@
         isAnyArrayBuffer: value => value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer),
         isSharedArrayBuffer: value => typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer,
         isBigInt64Array: value => value instanceof BigInt64Array,
+        isBigIntObject: value => {
+          if (value === null || typeof value !== 'object' || typeof BigInt !== 'function') return false;
+          try { BigInt.prototype.valueOf.call(value); return true; }
+          catch (_) { return false; }
+        },
         isBigUint64Array: value => value instanceof BigUint64Array,
         isBooleanObject: value => value instanceof Boolean,
         isBoxedPrimitive: value => value instanceof Boolean || value instanceof Number || value instanceof String || (typeof BigInt === 'function' && Object.prototype.toString.call(value) === '[object BigInt]') || Object.prototype.toString.call(value) === '[object Symbol]',
