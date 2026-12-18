@@ -4007,7 +4007,7 @@
     (function addModernBuiltinAliases() {
       // Web-standard stream constructors are available natively in current browsers.
 
-      polyfills.module.builtinModules = Object.keys(polyfills);
+      if (polyfills.module) polyfills.module.builtinModules = Object.keys(polyfills);
     })();
 
 
