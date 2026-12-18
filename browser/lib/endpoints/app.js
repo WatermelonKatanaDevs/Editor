@@ -684,6 +684,66 @@
       return entry;
     }
 
+    function createUnknownBuiltinError(specifier) {
+      const error = new Error(`No such built-in module: ${specifier}`);
+      error.code = 'ERR_UNKNOWN_BUILTIN_MODULE';
+      error.module = specifier;
+      return error;
+    }
+
+    // Resolve every special module ID before ordinary package resolution.
+    // A node: request is either a registered builtin or an error; it must
+    // never be interpreted as a userland package.
+    function resolveBuiltinRequest(specifier) {
+      if (typeof specifier !== 'string') {
+        const error = new TypeError('The "id" argument must be of type string.');
+        error.code = 'ERR_INVALID_ARG_TYPE';
+        throw error;
+      }
+
+      const runtimeModule = getRuntimeBridgeModule(specifier);
+      if (runtimeModule) {
+        return {
+          isBuiltin: true,
+          isRuntimeModule: true,
+          exports: runtimeModule
+        };
+      }
+
+      const builtinEntry = resolveBuiltinEntry(specifier);
+      if (builtinEntry) {
+        if (builtinEntry.implementation === 'unsupported') {
+          return {
+            isBuiltin: true,
+            exports: getUnsupportedBuiltin(builtinEntry),
+            builtinEntry
+          };
+        }
+
+        if (!moduleAssetBaseUrl) {
+          const error = new Error(
+            `Cannot load Node built-in '${specifier}': the module asset base URL was not configured.`
+          );
+          error.code = 'ERR_UNSUPPORTED_BUILTIN';
+          error.module = builtinEntry.name;
+          throw error;
+        }
+
+        return {
+          isBuiltinAsset: true,
+          builtinEntry,
+          resolvedPath: `node:${builtinEntry.name}`,
+          assetUrl: new URL(builtinEntry.asset, moduleAssetBaseUrl).href
+        };
+      }
+
+      if (specifier.startsWith('node:')) {
+        throw createUnknownBuiltinError(specifier);
+      }
+
+      return null;
+    }
+
     function getBuiltinModuleNames() {
       return [...builtinRegistry.values()]
         .filter(entry => entry.prefix !== 'required')
@@ -865,36 +925,8 @@
      * Resolves specifiers to canonical ZIP paths or built-ins
      */
     async function lookupFileInZip(moduleSpecifier, parentDir) {
-      const runtimeModule = getRuntimeBridgeModule(moduleSpecifier);
-      if (runtimeModule) {
-        return { isBuiltin: true, exports: runtimeModule };
-      }
-
-      const builtinEntry = resolveBuiltinEntry(moduleSpecifier);
-      if (builtinEntry) {
-        if (builtinEntry.implementation === 'unsupported') {
-          return {
-            isBuiltin: true,
-            exports: getUnsupportedBuiltin(builtinEntry),
-            builtinEntry
-          };
-        }
-        if (!moduleAssetBaseUrl) {
-          throw new Error(`Cannot load Node built-in '${moduleSpecifier}': the module asset base URL was not configured.`);
-        }
-        return {
-          isBuiltinAsset: true,
-          builtinEntry,
-          resolvedPath: `node:${builtinEntry.name}`,
-          assetUrl: new URL(builtinEntry.asset, moduleAssetBaseUrl).href
-        };
-      }
-
-      if (moduleSpecifier.startsWith('node:')) {
-        const error = new Error(`Cannot find Node.js builtin module '${moduleSpecifier}'.`);
-        error.code = 'ERR_UNKNOWN_BUILTIN_MODULE';
-        throw error;
-      }
+      const builtin = resolveBuiltinRequest(moduleSpecifier);
+      if (builtin) return builtin;
 
       let targetPath = '';
 
@@ -1340,31 +1372,31 @@
     function createRequireSync(currentFilePath) {
       return function requireSync(moduleSpecifier) {
         const parentDir = dirname(currentFilePath);
+        const builtin = resolveBuiltinRequest(moduleSpecifier);
 
-        // 1. Runtime-private capabilities are not public Node.js builtins.
-        const runtimeModule = getRuntimeBridgeModule(moduleSpecifier);
-        if (runtimeModule) return runtimeModule;
+        if (builtin) {
+          if (builtin.isBuiltin) return builtin.exports;
 
-        // 2. Resolve public builtins from the same registry used by ESM and module APIs.
-        const builtinEntry = resolveBuiltinEntry(moduleSpecifier);
-        if (builtinEntry) {
-          if (builtinEntry.implementation === 'unsupported') {
-            return getUnsupportedBuiltin(builtinEntry);
-          }
-
-          const builtinPath = 'node:' + builtinEntry.name;
+          const builtinPath = builtin.resolvedPath;
           if (moduleCache.has(builtinPath)) {
             return executeModuleSync(builtinPath);
           }
 
-          throw new Error(
-            `Node.js builtin '${moduleSpecifier}' is registered but has not been preloaded. ` +
-            'Builtin assets are loaded asynchronously before synchronous module execution.'
+          const preloadKeys = [
+            `${parentDir}|${moduleSpecifier}`,
+            `${parentDir}|${builtin.builtinEntry.name}`,
+            `${parentDir}|node:${builtin.builtinEntry.name}`
+          ];
+          const preloadError = preloadKeys
+            .map(key => preloadErrors.get(key))
+            .find(Boolean);
+          const error = new Error(
+            `Node.js builtin '${moduleSpecifier}' is registered but was not preloaded before synchronous module execution.` +
+            (preloadError ? ` Preloading failed: ${preloadError.message || preloadError}` : '')
           );
-        }
-        if (moduleSpecifier.startsWith('node:')) {
-          const error = new Error(`Cannot find Node.js builtin module '${moduleSpecifier}'.`);
-          error.code = 'ERR_UNKNOWN_BUILTIN_MODULE';
+          error.code = 'ERR_BUILTIN_NOT_PRELOADED';
+          error.module = builtin.builtinEntry.name;
+          if (preloadError) error.cause = preloadError;
           throw error;
         }
 
