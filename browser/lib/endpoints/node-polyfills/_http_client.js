@@ -107,6 +107,7 @@ class ClientRequest extends OutgoingMessage {
     const body = this._requestChunks.length
       ? BufferClass.concat(this._requestChunks)
       : undefined;
+    this._requestChunks.length = 0;
     const requestInit = {
       method,
       headers: createWebHeaders(this._headers),
