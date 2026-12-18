@@ -4064,9 +4064,6 @@
         isSet: value => value instanceof Set
       };
 
-      polyfills['fs/promises'] = fs.promises;
-      polyfills['util/types'] = util.types;
-
     })();
 
 
@@ -4529,11 +4526,6 @@
         }
       }
 
-      polyfills['fs/promises'] = fs.promises;
-      polyfills['stream/promises'] = stream.promises;
-      polyfills['util/types'] = util.types || {};
-      
-
       polyfills.module ||= {
         createRequire: filename => createRequireSync(path.resolve(filename))
       };
@@ -4652,9 +4644,7 @@
 
 
       // Timers and promise-based stream modules.
-      polyfills['stream/promises'] = polyfills.stream.promises;
-      polyfills['fs/promises'] = fs.promises;
-      polyfills['util/types'] = polyfills.util.types || {};
+
       // Native browser crypto is secure; never substitute a fake digest.
       if (polyfills.crypto) {
         polyfills.crypto.webcrypto = globalThis.crypto;
@@ -6019,56 +6009,12 @@
 
       })();
 
-      polyfills.inspector = {
-        url: () => undefined,
-        open() { throw unsupportedBuiltin('inspector.open'); },
-        close() {},
-        waitForDebugger() { throw unsupportedBuiltin('inspector.waitForDebugger'); },
-        Session: class Session {
-          connect() { throw unsupportedBuiltin('inspector.Session'); }
-          disconnect() {}
-          post(method, params, callback) {
-            const error = unsupportedBuiltin('inspector.Session.post');
-            if (callback) queueMicrotask(() => callback(error));
-            else throw error;
-          }
-        }
-      };
-      polyfills.cluster = {
-        isMaster: true,
-        isPrimary: true,
-        isWorker: false,
-        worker: undefined,
-        workers: Object.create(null),
-        setupPrimary() { throw unsupportedBuiltin('cluster.setupPrimary'); },
-        setupMaster() { throw unsupportedBuiltin('cluster.setupMaster'); },
-        fork() { throw unsupportedBuiltin('cluster.fork'); },
-        disconnect(callback) { callback?.(); }
-      };
-      polyfills.repl = {
-        start() { throw unsupportedBuiltin('repl.start'); }
-      };
+      
+      
+      
 
       // Worker threads do not exist here. Expose safe main-thread metadata and reject creation.
-      polyfills.worker_threads = {
-        isMainThread: true,
-        isInternalThread: false,
-        threadId: 0,
-        parentPort: null,
-        workerData: undefined,
-        SHARE_ENV: Object.freeze({}),
-        Worker: class Worker {
-          constructor() {
-            const error = new Error('worker_threads.Worker is unavailable in the browser runtime.');
-            error.code = 'ERR_WORKER_UNAVAILABLE';
-            throw error;
-          }
-        },
-        MessageChannel: globalThis.MessageChannel,
-        MessagePort: globalThis.MessagePort,
-        receiveMessageOnPort: () => undefined,
-        resourceLimits: {}
-      };
+      
 
       // DNS and datagram sockets cannot be exposed as native browser capabilities.
       const dnsError = hostname => {
@@ -6171,16 +6117,7 @@
       events.captureRejectionSymbol ||= Symbol.for('nodejs.rejection');
 
       // Web-standard stream constructors are available natively in current browsers.
-      polyfills['stream/web'] ||= {
-        ReadableStream: globalThis.ReadableStream,
-        WritableStream: globalThis.WritableStream,
-        TransformStream: globalThis.TransformStream,
-        ByteLengthQueuingStrategy: globalThis.ByteLengthQueuingStrategy,
-        CountQueuingStrategy: globalThis.CountQueuingStrategy,
-        ReadableStreamDefaultReader: globalThis.ReadableStreamDefaultReader,
-        WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
-      };
-      polyfills['dns/promises'] = polyfills.dns.promises;
+
       polyfills.module.builtinModules = Object.keys(polyfills);
     })();
 
@@ -6310,29 +6247,8 @@
         for await (const chunk of readable) chunks.push(BufferClass.from(chunk));
         return BufferClass.concat(chunks);
       };
-      polyfills['stream/consumers'] = {
-        buffer: consume,
-        bytes: async readable => {
-          const data = await consume(readable);
-          return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        },
-        arrayBuffer: async readable => {
-          const bytes = await consume(readable);
-          return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-        },
-        text: async readable => (await consume(readable)).toString('utf8'),
-        json: async readable => JSON.parse((await consume(readable)).toString('utf8')),
-        blob: async readable => new Blob([await consume(readable)])
-      };
-      polyfills['stream/web'] ||= {
-        ReadableStream: globalThis.ReadableStream,
-        WritableStream: globalThis.WritableStream,
-        TransformStream: globalThis.TransformStream,
-        ByteLengthQueuingStrategy: globalThis.ByteLengthQueuingStrategy,
-        CountQueuingStrategy: globalThis.CountQueuingStrategy,
-        ReadableStreamDefaultReader: globalThis.ReadableStreamDefaultReader,
-        WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
-      };
+      
+      
     })();
 
 
@@ -6341,14 +6257,6 @@
       const path = polyfills.path;
       const fs = polyfills.fs;
       const util = polyfills.util;
-
-      polyfills['path/posix'] = path.posix || path;
-      polyfills['path/win32'] = path.win32 || path;
-      polyfills.sys = util;
-      polyfills.console = globalThis.console;
-      polyfills.constants ||= {};
-      Object.assign(polyfills.constants, fs.constants || {});
-
 
       if (polyfills.url) {
         const parseQuery = query => {
@@ -6442,7 +6350,7 @@
         queueMicrotask(() => { try { fs.cpSync(sourcePath, destinationPath, options); callback?.(null); } catch (error) { callback?.(error); } });
       };
       fs.promises.cp = async (sourcePath, destinationPath, options) => fs.cpSync(sourcePath, destinationPath, options);
-      polyfills['fs/promises'] = fs.promises;
+
       fs.constants ||= {};
       Object.assign(fs.constants, {
         F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1,
@@ -6471,65 +6379,16 @@
         },
         AsyncResource
       };
-      polyfills.inspector ||= {
-        open() { throw unsupportedModuleError('inspector', 'open'); },
-        close() {},
-        url() { return undefined; },
-        waitForDebugger() { throw unsupportedModuleError('inspector', 'waitForDebugger'); },
-        Session: class Session {
-          constructor() { throw unsupportedModuleError('inspector', 'Session'); }
-        }
-      };
-      polyfills.http2 ||= {
-        connect() { throw unsupportedModuleError('http2', 'connect'); },
-        createServer() { throw unsupportedModuleError('http2', 'createServer'); },
-        createSecureServer() { throw unsupportedModuleError('http2', 'createSecureServer'); },
-        constants: {}
-      };
-      polyfills.cluster ||= {
-        isMaster: true,
-        isPrimary: true,
-        isWorker: false,
-        worker: undefined,
-        workers: {},
-        setupPrimary() { throw unsupportedModuleError('cluster', 'setupPrimary'); },
-        fork() { throw unsupportedModuleError('cluster', 'fork'); },
-        disconnect() {},
-        on() { return this; },
-        once() { return this; },
-        removeListener() { return this; }
-      };
-      polyfills.trace_events ||= {
-        createTracing() { throw unsupportedModuleError('trace_events', 'createTracing'); }
-      };
-      polyfills.repl ||= {
-        start() { throw unsupportedModuleError('repl', 'start'); }
-      };
+      
+      
+      
+      
+      
 
 
       // Native V8 heap/serialization and WASI runtimes cannot be emulated here.
-      polyfills.v8 ||= {
-        cachedDataVersionTag() { throw unsupportedModuleError('v8', 'cachedDataVersionTag'); },
-        getHeapStatistics() { throw unsupportedModuleError('v8', 'getHeapStatistics'); },
-        getHeapSpaceStatistics() { throw unsupportedModuleError('v8', 'getHeapSpaceStatistics'); },
-        getHeapCodeStatistics() { throw unsupportedModuleError('v8', 'getHeapCodeStatistics'); },
-        serialize() { throw unsupportedModuleError('v8', 'serialize'); },
-        deserialize() { throw unsupportedModuleError('v8', 'deserialize'); },
-        setFlagsFromString() { throw unsupportedModuleError('v8', 'setFlagsFromString'); },
-        writeHeapSnapshot() { throw unsupportedModuleError('v8', 'writeHeapSnapshot'); },
-        promiseHooks: {
-          createHook() { throw unsupportedModuleError('v8.promiseHooks', 'createHook'); },
-          onInit() { throw unsupportedModuleError('v8.promiseHooks', 'onInit'); },
-          onBefore() { throw unsupportedModuleError('v8.promiseHooks', 'onBefore'); },
-          onAfter() { throw unsupportedModuleError('v8.promiseHooks', 'onAfter'); },
-          onSettled() { throw unsupportedModuleError('v8.promiseHooks', 'onSettled'); }
-        }
-      };
-      polyfills.wasi ||= {
-        WASI: class WASI {
-          constructor() { throw unsupportedModuleError('wasi', 'WASI'); }
-        }
-      };
+      
+      
 
       if (polyfills.module) {
         polyfills.module.builtinModules = Object.keys(polyfills);
@@ -7870,8 +7729,7 @@
       };
 
       path.win32 = win32;
-      polyfills['path/posix'] = path.posix || path;
-      polyfills['path/win32'] = win32;
+
     })();
 
 
@@ -8491,21 +8349,7 @@
 
     // Register Node built-in subpath imports against their implemented modules.
     (function registerBuiltinSubpaths() {
-      polyfills['fs/promises'] = polyfills.fs.promises;
-      polyfills['stream/promises'] = polyfills.stream.promises;
-      polyfills['stream/web'] ||= {
-        ReadableStream: globalThis.ReadableStream,
-        WritableStream: globalThis.WritableStream,
-        TransformStream: globalThis.TransformStream,
-        ByteLengthQueuingStrategy: globalThis.ByteLengthQueuingStrategy,
-        CountQueuingStrategy: globalThis.CountQueuingStrategy,
-        ReadableStreamDefaultReader: globalThis.ReadableStreamDefaultReader,
-        WritableStreamDefaultWriter: globalThis.WritableStreamDefaultWriter
-      };
-      polyfills['dns/promises'] ||= polyfills.dns.promises;
-      polyfills['path/posix'] ||= polyfills.path.posix || polyfills.path;
-      polyfills['path/win32'] ||= polyfills.path.win32;
-      polyfills['util/types'] = polyfills.util.types;
+
       if (polyfills.module) polyfills.module.builtinModules = Object.keys(polyfills);
     })();
 
@@ -8534,7 +8378,26 @@
       ['timers/promises', 'timers/promises.js'],
       ['diagnostics_channel', 'diagnostics_channel.js'],
       ['readline', 'readline.js'],
-      ['readline/promises', 'readline/promises.js']
+      ['readline/promises', 'readline/promises.js'],
+      ['fs/promises', 'fs/promises.js'],
+      ['util/types', 'util/types.js'],
+      ['stream/promises', 'stream/promises.js'],
+      ['stream/web', 'stream/web.js'],
+      ['dns/promises', 'dns/promises.js'],
+      ['path/posix', 'path/posix.js'],
+      ['path/win32', 'path/win32.js'],
+      ['sys', 'sys.js'],
+      ['console', 'console.js'],
+      ['constants', 'constants.js'],
+      ['stream/consumers', 'stream/consumers.js'],
+      ['http2', 'http2.js'],
+      ['trace_events', 'trace_events.js'],
+      ['repl', 'repl.js'],
+      ['v8', 'v8.js'],
+      ['wasi', 'wasi.js'],
+      ['worker_threads', 'worker_threads.js'],
+      ['cluster', 'cluster.js'],
+      ['inspector', 'inspector.js']
     ]);
     if (polyfills.module) {
       const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
