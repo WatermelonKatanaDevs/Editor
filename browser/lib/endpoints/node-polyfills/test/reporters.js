@@ -10,36 +10,21 @@ function createUnsupportedError(reporter) {
   return error;
 }
 
-class DotReporter {
-  constructor() {
-    throw createUnsupportedError('dot');
-  }
-}
-
-class JUnitReporter {
-  constructor() {
-    throw createUnsupportedError('junit');
-  }
-}
-
-class TapReporter {
-  constructor() {
-    throw createUnsupportedError('tap');
-  }
-}
-
-function spec() {
-  throw createUnsupportedError('spec');
-}
-
-function lcov() {
-  throw createUnsupportedError('lcov');
+function createUnsupportedReporter(name) {
+  const reporter = function unsupportedReporter() {
+    throw createUnsupportedError(name);
+  };
+  Object.defineProperty(reporter, 'name', {
+    configurable: true,
+    value: name
+  });
+  return reporter;
 }
 
 module.exports = {
-  dot: DotReporter,
-  junit: JUnitReporter,
-  spec,
-  tap: TapReporter,
-  lcov
+  dot: createUnsupportedReporter('dot'),
+  junit: createUnsupportedReporter('junit'),
+  spec: createUnsupportedReporter('spec'),
+  tap: createUnsupportedReporter('tap'),
+  lcov: createUnsupportedReporter('lcov')
 };
