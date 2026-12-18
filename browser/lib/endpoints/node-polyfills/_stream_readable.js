@@ -353,7 +353,9 @@ Readable.prototype.read = function read(size) {
 
 Readable.prototype.resume = function resume() {
   const state = getReadableState(this);
-  if (this.destroyed || (this.readable === false && state.ended)) return this;
+  // EOF prevents additional writes, but buffered chunks must still be emitted.
+  // The end event is not emitted until that buffer has been drained.
+  if (this.destroyed || state.endEmitted) return this;
 
   const wasFlowing = state.flowing;
   state.flowing = true;

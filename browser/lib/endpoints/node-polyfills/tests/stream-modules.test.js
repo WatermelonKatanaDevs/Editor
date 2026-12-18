@@ -140,6 +140,55 @@ test('Readable async iterator throw destroys its source without losing the error
   assert.equal(readable.destroyed, true);
 });
 
+test('pipe resumes buffered data after the source has already pushed EOF', async () => {
+  const received = [];
+  let releaseFirstWrite = null;
+
+  const source = new Readable({
+    objectMode: true,
+    highWaterMark: 1,
+    read() {
+      if (this.sent) return;
+      this.sent = true;
+      this.push('first');
+      this.push('second');
+      this.push(null);
+    }
+  });
+
+  const destination = new Writable({
+    objectMode: true,
+    highWaterMark: 1,
+    write(chunk, encoding, callback) {
+      received.push(chunk);
+      if (chunk === 'first') releaseFirstWrite = callback;
+      else callback();
+    }
+  });
+
+  const finished = new Promise((resolve, reject) => {
+    destination.once('finish', resolve);
+    destination.once('error', reject);
+  });
+
+  source.pipe(destination);
+
+  while (!releaseFirstWrite) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+
+  assert.deepEqual(received, ['first']);
+  assert.equal(source._readableState.ended, true);
+  assert.equal(source._readableState.length, 1);
+
+  releaseFirstWrite();
+  await finished;
+
+  assert.deepEqual(received, ['first', 'second']);
+  assert.equal(source.readableEnded, true);
+  assert.equal(destination.writableFinished, true);
+});
+
 test('Readable.from preserves iteration and readable buffering', async () => {
   const readable = Readable.from(['first', 'second']);
   assert.deepEqual(await collect(readable), ['first', 'second']);
