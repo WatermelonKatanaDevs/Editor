@@ -4600,10 +4600,15 @@
       this._filesystemFlushUnsubscribe = null;
       this._filesystemPathRevisions.clear();
       this._failResponseStreams(new Error('Node emulator destroyed'));
-      for (const controller of this._networkRequestControllers?.values() || []) {
-        controller.abort(Object.assign(new Error('Node emulator destroyed'), { name: 'AbortError' }));
+      const networkAbortError = Object.assign(new Error('Node emulator destroyed'), { name: 'AbortError' });
+      for (const controller of this._networkRequestControllers.values()) {
+        controller.abort(networkAbortError);
       }
-      this._networkRequestControllers?.clear();
+      this._networkRequestControllers.clear();
+      for (const state of this._networkResponseStreams.values()) {
+        Promise.resolve(state.reader.cancel(networkAbortError)).catch(() => {});
+      }
+      this._networkResponseStreams.clear();
       try { window.__nodeEmulatorInstances?.delete(this); } catch (_) {}
       for (const [, pending] of this._rpcPending) pending.reject(new Error('Node emulator destroyed'));
       this._rpcPending.clear();
