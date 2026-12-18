@@ -3197,7 +3197,7 @@
         while (!state.cancelled) {
           const result = await state.reader.read();
           if (result.done) {
-            self.postMessage({ type: 'rpcStreamEnd', streamId });
+            if (!state.cancelled) self.postMessage({ type: 'rpcStreamEnd', streamId });
             return;
           }
 
@@ -3483,12 +3483,22 @@
         }
         if (message.type === 'rpcStreamCancel') {
           const state = responseStreams.get(message.streamId);
-          if (!state) return;
+          if (!state) {
+            self.postMessage({ type: 'rpcStreamCancelled', streamId: message.streamId });
+            return;
+          }
+
           state.cancelled = true;
           const resolve = state.ackResolve;
           state.ackResolve = null;
           resolve?.(false);
-          Promise.resolve(state.reader.cancel(message.reason || undefined)).catch(() => {});
+
+          try {
+            await state.reader.cancel(message.reason || undefined);
+          } catch (_) {
+          } finally {
+            self.postMessage({ type: 'rpcStreamCancelled', streamId: message.streamId });
+          }
           return;
         }
         if (message.type === 'hostContext') {
@@ -3963,6 +3973,7 @@
               message.type === 'rpcStreamChunk' ||
               message.type === 'rpcStreamEnd' ||
               message.type === 'rpcStreamError' ||
+              message.type === 'rpcStreamCancelled' ||
               message.type === 'initError') this._handleWorkerMessage(message);
         };
         worker.onerror = event => {
@@ -4017,12 +4028,11 @@
 
     _handleResponseStreamMessage(message) {
       const streamId = message.streamId;
-      if (this._cancelledResponseStreams.has(streamId)) {
-        try {
-          this.worker?.postMessage({ type: 'rpcStreamCancel', streamId, reason: 'Response stream is no longer needed.' });
-        } catch (_) {}
+      if (message.type === 'rpcStreamCancelled') {
+        this._cancelledResponseStreams.delete(streamId);
         return;
       }
+      if (this._cancelledResponseStreams.has(streamId)) return;
 
       const state = this._responseStreams.get(streamId);
       if (!state) {
@@ -4087,17 +4097,20 @@
     _cancelResponseStream(state, reason) {
       if (state.cancelled) return;
       state.cancelled = true;
-      this._cancelledResponseStreams.add(state.streamId);
+      const needsWorkerCancellation = !state.ended && !state.error;
       this._cleanupResponseStream(state);
 
-      if (state.ended || state.error) return;
+      if (!needsWorkerCancellation) return;
+      this._cancelledResponseStreams.add(state.streamId);
       try {
         this.worker?.postMessage({
           type: 'rpcStreamCancel',
           streamId: state.streamId,
           reason: String(reason?.message || reason || '')
         });
-      } catch (_) {}
+      } catch (_) {
+        this._cancelledResponseStreams.delete(state.streamId);
+      }
     }
 
     _failResponseStreams(error) {
@@ -4109,12 +4122,14 @@
       }
       this._responseStreams.clear();
       this._pendingResponseStreamMessages.clear();
+      this._cancelledResponseStreams.clear();
     }
 
     _handleWorkerMessage(message) {
       if (message.type === 'rpcStreamChunk' ||
           message.type === 'rpcStreamEnd' ||
-          message.type === 'rpcStreamError') {
+          message.type === 'rpcStreamError' ||
+          message.type === 'rpcStreamCancelled') {
         this._handleResponseStreamMessage(message);
         return;
       }
