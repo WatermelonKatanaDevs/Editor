@@ -10665,6 +10665,7 @@
           hostOrigin: initialHostContext.origin,
           hostURL: initialHostContext.url,
           currentPageUrl: config.currentPageUrl,
+          moduleAssetBaseUrl: config.moduleAssetBaseUrl,
           baseOrigin: config.baseOrigin,
           location: compat.__nodeLocation
         });
