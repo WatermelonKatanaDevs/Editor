@@ -95,13 +95,13 @@ function getAncestorSuites(node) {
 
 function hasOnlyInTree(node) {
   if (node.only) return true;
-  return node.children?.some(hasOnlyInTree) || false;
+  return node.childNodes.some(hasOnlyInTree);
 }
 
 function shouldRunNode(node, ancestors) {
   if (!hasOnlyTests) return true;
   return node.only || ancestors.some(ancestor => ancestor.only) ||
-    (node.children?.some(hasOnlyInTree) || false);
+    hasOnlyInTree(node);
 }
 
 function writeLine(value) {
@@ -152,6 +152,7 @@ function registerNestedTest(parent, ancestors, kind, name, options, callback) {
   const normalized = normalizeArguments(name, options, callback);
   const node = createTestNode(kind, normalized.name, normalized.options, normalized.callback);
   node.parent = parent;
+  parent.childNodes.push(node);
   if (node.only) hasOnlyTests = true;
 
   const promise = runTestNode(node, [...ancestors, ...(parent.kind === 'suite' ? [parent] : [])]);
@@ -252,6 +253,14 @@ async function runTestNode(node, ancestors = []) {
           result.status = 'failed';
           result.error = error;
         }
+      }
+    }
+    try {
+      await runHooks(ROOT.hooks.afterEach, context);
+    } catch (error) {
+      if (result.status !== 'failed') {
+        result.status = 'failed';
+        result.error = error;
       }
     }
     result.duration = Math.max(0, Date.now() - startedAt);
@@ -377,6 +386,7 @@ function registerTest(kind, name, options, callback) {
   if (node.only) hasOnlyTests = true;
 
   if (activeSuite) {
+    activeSuite.childNodes.push(node);
     const ancestors = getAncestorSuites(activeSuite);
     const promise = runTestNode(node, [...ancestors, activeSuite]);
     activeSuite.childPromises.push(promise);
