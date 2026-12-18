@@ -78,7 +78,10 @@ class ServerResponse extends OutgoingMessage {
     this._onComplete = onComplete;
     this.statusCode = 200;
     this.statusMessage = 'OK';
-    this.chunks = [];
+    this._response = null;
+    this._bodyController = null;
+    this._pendingWriteCallbacks = [];
+    this._responseCancelled = false;
 
     // Express and finalhandler inspect both socket and connection.
     this.connection = new EventEmitter();
@@ -125,14 +128,59 @@ class ServerResponse extends OutgoingMessage {
     return this;
   }
 
+  _ensureResponse() {
+    if (this._response) return this._response;
+
+    let body = null;
+    if (isBodyAllowed(this.statusCode)) {
+      const response = this;
+      body = new ReadableStream({
+        start(controller) {
+          response._bodyController = controller;
+        },
+        pull() {
+          const callbacks = response._pendingWriteCallbacks.splice(0);
+          for (const callback of callbacks) callback();
+        },
+        cancel() {
+          response._responseCancelled = true;
+          const callbacks = response._pendingWriteCallbacks.splice(0);
+          for (const callback of callbacks) callback();
+        }
+      });
+    }
+
+    this._response = new Response(body, {
+      status: this.statusCode,
+      statusText: this.statusMessage,
+      headers: createWebHeaders(this._headers)
+    });
+    if (this._onComplete) this._onComplete(this._response);
+    return this._response;
+  }
+
   _write(chunk, encoding, callback) {
     try {
+      if (this._responseCancelled) {
+        const error = new Error('The HTTP response body was cancelled.');
+        error.code = 'ERR_STREAM_DESTROYED';
+        callback(error);
+        return;
+      }
+
       const bytes = typeof chunk === 'string'
         ? BufferClass.from(chunk, encoding || 'utf8')
         : BufferClass.from(chunk);
 
-      if (bytes.length) this.chunks.push(bytes);
       this.headersSent = true;
+      const response = this._ensureResponse();
+      if (bytes.length && response.body && this._bodyController) {
+        this._bodyController.enqueue(bytes);
+        if (this._bodyController.desiredSize <= 0) {
+          this._pendingWriteCallbacks.push(callback);
+          return;
+        }
+      }
       callback();
     } catch (error) {
       callback(error);
@@ -143,18 +191,14 @@ class ServerResponse extends OutgoingMessage {
     try {
       if (this.socket) this.socket.writable = false;
 
-      const body = BufferClass.concat(this.chunks);
-      this.chunks.length = 0;
-      const response = new Response(
-        isBodyAllowed(this.statusCode) && body.length > 0 ? body : null,
-        {
-          status: this.statusCode,
-          statusText: this.statusMessage,
-          headers: createWebHeaders(this._headers)
-        }
-      );
+      const response = this._ensureResponse();
+      if (response.body && this._bodyController) {
+        this._bodyController.close();
+        this._bodyController = null;
+      }
 
-      if (this._onComplete) this._onComplete(response);
+      const callbacks = this._pendingWriteCallbacks.splice(0);
+      for (const pendingCallback of callbacks) pendingCallback();
       callback();
     } catch (error) {
       callback(error);
