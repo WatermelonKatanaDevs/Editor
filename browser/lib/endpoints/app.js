@@ -4437,7 +4437,14 @@
         isNativeError: value => value instanceof Error,
         isPromise: value => !!value && typeof value.then === 'function',
         isArrayBuffer: value => value instanceof ArrayBuffer,
-        isTypedArray: value => ArrayBuffer.isView(value) && !(value instanceof DataView),
+        isTypedArray: value => {
+          if (!ArrayBuffer.isView(value)) return false;
+          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+            Object.getPrototypeOf(Uint8Array.prototype),
+            Symbol.toStringTag
+          )?.get;
+          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) !== undefined;
+        },
         isUint8Array: value => value instanceof Uint8Array,
         isMap: value => value instanceof Map,
         isSet: value => value instanceof Set
@@ -8241,7 +8248,14 @@
         isRegExp: value => value instanceof RegExp,
         isNativeError: value => value instanceof Error,
         isPromise: value => !!value && typeof value.then === 'function',
-        isTypedArray: value => ArrayBuffer.isView(value) && !(value instanceof DataView),
+        isTypedArray: value => {
+          if (!ArrayBuffer.isView(value)) return false;
+          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+            Object.getPrototypeOf(Uint8Array.prototype),
+            Symbol.toStringTag
+          )?.get;
+          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) !== undefined;
+        },
         isUint8Array: value => value instanceof Uint8Array,
         isProxy: () => false
       });
