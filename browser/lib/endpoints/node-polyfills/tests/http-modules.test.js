@@ -389,6 +389,36 @@ test('ClientRequest uses the browser fetch transport and preserves domain callba
   }
 });
 
+test('ClientRequest abort propagates to the Fetch AbortSignal', async () => {
+  const loader = createRuntimeLoader();
+  const { http } = assertModuleIdentities(loader);
+  const originalFetch = globalThis.fetch;
+  let capturedSignal;
+  let abortPromise;
+
+  globalThis.fetch = (url, init) => {
+    capturedSignal = init.signal;
+    abortPromise = new Promise(resolve => {
+      capturedSignal.addEventListener('abort', resolve, { once: true });
+    });
+    return new Promise((resolve, reject) => {
+      capturedSignal.addEventListener('abort', () => reject(capturedSignal.reason), { once: true });
+    });
+  };
+
+  try {
+    const request = http.get('https://example.test/abort');
+    request.on('error', () => {});
+    assert.ok(capturedSignal instanceof AbortSignal);
+
+    request.destroy();
+    await abortPromise;
+    assert.equal(capturedSignal.aborted, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('Server lifecycle continues to use the runtime registry and bridge events', () => {
   const loader = createRuntimeLoader();
   const { http } = assertModuleIdentities(loader);
