@@ -1,5 +1,6 @@
 'use strict';
 
+const runtimeBridge = require('editor:runtime-bridge');
 const NATIVE_PROMISE = Promise;
 const BUFFER_CLASS = require('buffer').Buffer;
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
@@ -11,6 +12,18 @@ const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
 )?.get;
 
 const util = module.exports;
+
+function bindPromiseHandler(callback, domain = runtimeBridge.domainContext.active) {
+  if (!domain) return callback;
+
+  if (typeof runtimeBridge.domainContext.bindPromiseHandler === 'function') {
+    return runtimeBridge.domainContext.bindPromiseHandler(domain, callback);
+  }
+
+  return function(...args) {
+    return runtimeBridge.domainContext.runInScope(domain, callback, this, args);
+  };
+}
 
 function invalidType(name, expected, received) {
   const error = new TypeError(
@@ -545,12 +558,15 @@ function callbackify(original) {
       return;
     }
 
+    const callbackDomain = runtimeBridge.domainContext.active;
+    const boundCallback = bindPromiseHandler(callback, callbackDomain);
+
     Promise.resolve(result).then(
-      value => callback(null, value),
+      value => boundCallback(null, value),
       reason => {
         const error = reason || new Error('Promise was rejected with a falsy value.');
         if (error !== reason) error.reason = reason;
-        callback(error);
+        boundCallback(error);
       }
     );
   };
