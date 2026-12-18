@@ -4059,8 +4059,8 @@
             streamId: state.streamId
           });
         } catch (error) {
+          this._cancelResponseStream(state, error);
           try { state.controller.error(error); } catch (_) {}
-          this._cleanupResponseStream(state);
         }
         return;
       }
