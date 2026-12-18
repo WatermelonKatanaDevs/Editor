@@ -394,10 +394,13 @@ test('ClientRequest abort propagates to the Fetch AbortSignal', async () => {
   const { http } = assertModuleIdentities(loader);
   const originalFetch = globalThis.fetch;
   let capturedSignal;
+  let fetchStartedResolve;
   let abortPromise;
+  const fetchStarted = new Promise(resolve => { fetchStartedResolve = resolve; });
 
   globalThis.fetch = (url, init) => {
     capturedSignal = init.signal;
+    fetchStartedResolve();
     abortPromise = new Promise(resolve => {
       capturedSignal.addEventListener('abort', resolve, { once: true });
     });
@@ -409,6 +412,7 @@ test('ClientRequest abort propagates to the Fetch AbortSignal', async () => {
   try {
     const request = http.get('https://example.test/abort');
     request.on('error', () => {});
+    await fetchStarted;
     assert.ok(capturedSignal instanceof AbortSignal);
 
     request.destroy();
