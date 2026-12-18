@@ -6813,7 +6813,7 @@
     remove() {
       if (this.__removed) return;
       this.__removed = true;
-      this.closeWebSockets(1001, 'Page context was destroyed');
+      this.closeWebSockets(1000, 'Page context was destroyed');
 
       for (const workerRecord of this.workers?.values?.() || []) {
         try { workerRecord?.instance?.terminate?.(); } catch (_) {}
@@ -6863,7 +6863,7 @@
       this.webSockets.delete(socket);
     }
 
-    closeWebSockets(code = 1001, reason = 'Page context was destroyed') {
+    closeWebSockets(code = 1000, reason = 'Page context was destroyed') {
       const sockets = Array.from(this.webSockets);
       this.webSockets.clear();
       for (const socket of sockets) {
@@ -6890,7 +6890,7 @@
     async setDocument(rawHtml, processHtml = true, baseUrlOverride = null) {
       if (this.__removed) return;
 
-      this.closeWebSockets(1001, 'Document was replaced');
+      this.closeWebSockets(1000, 'Document was replaced');
 
       // A document replacement discards every nested browsing context from
       // the previous document. Release those PageEmulators before preprocessHtml
@@ -6909,7 +6909,7 @@
 
       // Scripts can still run in the previous document while its replacement
       // is being prepared. Close any sockets they opened before replacing it.
-      this.closeWebSockets(1001, 'Document was replaced');
+      this.closeWebSockets(1000, 'Document was replaced');
 
       // Use the native srcdoc setter exactly once. Assigning it twice starts
       // two separate iframe navigations and can leave a stale browsing context.
