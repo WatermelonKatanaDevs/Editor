@@ -328,12 +328,13 @@
         return createRequireSync(normalizeNodePath(absolutePath));
       },
       isBuiltin(specifier) {
-        const cleanSpecifier = String(specifier).replace(/^node:/, '');
-        return !internalRuntimeModules.has(cleanSpecifier) &&
-          (!!getBuiltinPolyfill(cleanSpecifier) || builtinModuleAssets.has(cleanSpecifier));
+        return resolveBuiltinEntry(specifier) !== null;
+      },
+      getBuiltinModule(specifier) {
+        return getBuiltinModuleExports(specifier);
       },
       get builtinModules() {
-        return [...builtinModuleAssets.keys()];
+        return getBuiltinModuleNames();
       }
     });
     const runtimeBridge = Object.freeze({
@@ -580,75 +581,170 @@
     const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
     const preloadErrors = new Map(); // Key: "parentDir|specifier" -> original preload failure
 
-    // Resolve private runtime capabilities and public Node built-ins.
-    // Private module IDs expose runtime-owned capabilities to extracted
-    // built-ins without binding them to globals or nodeExecution's lexical scope.
-    const internalRuntimeModules = new Map([
+    // Node.js v22 public builtin compatibility registry. Entries describe both
+    // the resolution rules and the implementation available in this browser runtime.
+    // Prefix-only modules are intentionally omitted from module.builtinModules.
+    const builtinRegistry = new Map([
+      ["assert", {"asset":"assert.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["assert/strict", {"asset":"assert/strict.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["async_hooks", {"asset":"async_hooks.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["buffer", {"asset":"buffer.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["child_process", {"asset":"child_process.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["cluster", {"asset":"cluster.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["console", {"asset":"console.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["constants", {"asset":"constants.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["crypto", {"asset":"crypto.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["dgram", {"asset":"dgram.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["diagnostics_channel", {"asset":"diagnostics_channel.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["dns", {"asset":"dns.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["dns/promises", {"asset":"dns/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["domain", {"asset":"domain.js","prefix":"optional","implementation":"polyfill","deprecated":true}],
+      ["events", {"asset":"events.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["fs", {"asset":"fs.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["fs/promises", {"asset":"fs/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["http", {"asset":"http.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["http2", {"asset":"http2.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["https", {"asset":"https.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["inspector", {"asset":"inspector.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["module", {"asset":"module.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["net", {"asset":"net.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["os", {"asset":"os.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["path", {"asset":"path.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["path/posix", {"asset":"path/posix.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["path/win32", {"asset":"path/win32.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["perf_hooks", {"asset":"perf_hooks.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["process", {"asset":"process.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["punycode", {"asset":"punycode.js","prefix":"optional","implementation":"polyfill","deprecated":true}],
+      ["querystring", {"asset":"querystring.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["readline", {"asset":"readline.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["readline/promises", {"asset":"readline/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["repl", {"asset":"repl.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["stream", {"asset":"stream.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["stream/consumers", {"asset":"stream/consumers.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["stream/promises", {"asset":"stream/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["stream/web", {"asset":"stream/web.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["string_decoder", {"asset":"string_decoder.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["sys", {"asset":"sys.js","prefix":"optional","implementation":"polyfill","deprecated":true}],
+      ["timers", {"asset":"timers.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["timers/promises", {"asset":"timers/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["tls", {"asset":"tls.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["trace_events", {"asset":"trace_events.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["tty", {"asset":"tty.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["url", {"asset":"url.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["util", {"asset":"util.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["util/types", {"asset":"util/types.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["v8", {"asset":"v8.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["vm", {"asset":"vm.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["wasi", {"asset":"wasi.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["worker_threads", {"asset":"worker_threads.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["zlib", {"asset":"zlib.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["_http_agent", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_http_client", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_http_common", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_http_incoming", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_http_outgoing", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_http_server", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_stream_duplex", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_stream_passthrough", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_stream_readable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_stream_transform", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_stream_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":true}],
+      ["_stream_writable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_tls_common", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["_tls_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["inspector/promises", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["test", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
+      ["test/reporters", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
+      ["sea", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}]
+    ].map(([name, metadata]) => [name, Object.freeze({ name, ...metadata })]));
+
+    // These are private runtime capabilities, not public Node.js builtins.
+    // Keep their IDs out of builtinModules() and module.isBuiltin().
+    const runtimeBridgeModules = new Map([
       ['editor:runtime-bridge', runtimeBridge],
-      // Compatibility aliases for modules migrated before the bridge landed.
       ['internal/filesystem', runtimeBridge.fileSystem],
       ['internal/server-registry', runtimeBridge.serverRegistry]
     ]);
-    const builtinModuleAssets = new Map([
-      ['querystring', 'querystring.js'],
-      ['path', 'path.js'],
-      ['punycode', 'punycode.js'],
-      ['util', 'util.js'],
-      ['url', 'url.js'],
-      ['crypto', 'crypto.js'],
-      ['zlib', 'zlib.js'],
-      ['perf_hooks', 'perf_hooks.js'],
-      ['events', 'events.js'],
-      ['stream', 'stream.js'],
-      ['buffer', 'buffer.js'],
-      ['process', 'process.js'],
-      ['async_hooks', 'async_hooks.js'],
-      ['domain', 'domain.js'],
-      ['net', 'net.js'],
-      ['http', 'http.js'],
-      ['module', 'module.js'],
-      ['child_process', 'child_process.js'],
-      ['fs', 'fs.js'],
-      ['os', 'os.js'],
-      ['tty', 'tty.js'],
-      ['vm', 'vm.js'],
-      ['assert', 'assert.js'],
-      ['assert/strict', 'assert/strict.js'],
-      ['string_decoder', 'string_decoder.js'],
-      ['timers', 'timers.js'],
-      ['timers/promises', 'timers/promises.js'],
-      ['diagnostics_channel', 'diagnostics_channel.js'],
-      ['readline', 'readline.js'],
-      ['readline/promises', 'readline/promises.js'],
-      ['fs/promises', 'fs/promises.js'],
-      ['util/types', 'util/types.js'],
-      ['stream/promises', 'stream/promises.js'],
-      ['stream/web', 'stream/web.js'],
-      ['dns/promises', 'dns/promises.js'],
-      ['path/posix', 'path/posix.js'],
-      ['path/win32', 'path/win32.js'],
-      ['sys', 'sys.js'],
-      ['console', 'console.js'],
-      ['constants', 'constants.js'],
-      ['stream/consumers', 'stream/consumers.js'],
-      ['http2', 'http2.js'],
-      ['trace_events', 'trace_events.js'],
-      ['repl', 'repl.js'],
-      ['v8', 'v8.js'],
-      ['wasi', 'wasi.js'],
-      ['worker_threads', 'worker_threads.js'],
-      ['cluster', 'cluster.js'],
-      ['inspector', 'inspector.js'],
-      ['dns', 'dns.js'],
-      ['dgram', 'dgram.js'],
-      ['tls', 'tls.js'],
-      ['https', 'https.js']
-    ]);
 
+    const unsupportedBuiltinModules = new Map();
+    const unsupportedBuiltinNames = new WeakMap();
 
-    function getBuiltinPolyfill(specifier) {
-      const cleanSpecifier = String(specifier).replace(/^node:/, '');
-      return internalRuntimeModules.get(cleanSpecifier) || null;
+    function getRuntimeBridgeModule(specifier) {
+      return runtimeBridgeModules.get(String(specifier)) || null;
+    }
+
+    function resolveBuiltinEntry(specifier) {
+      if (typeof specifier !== 'string') return null;
+
+      const hasNodePrefix = specifier.startsWith('node:');
+      const name = hasNodePrefix ? specifier.slice(5) : specifier;
+      const entry = builtinRegistry.get(name);
+
+      if (!entry || (entry.prefix === 'required' && !hasNodePrefix)) return null;
+      return entry;
+    }
+
+    function getBuiltinModuleNames() {
+      return [...builtinRegistry.values()]
+        .filter(entry => entry.prefix !== 'required')
+        .map(entry => entry.name);
+    }
+
+    function createUnsupportedBuiltinError(entry, member = '') {
+      const suffix = member ? '.' + member : '';
+      const error = new Error(
+        "The Node.js builtin '" + entry.name + suffix + "' is not supported by this browser runtime."
+      );
+      error.code = 'ERR_UNSUPPORTED_BUILTIN';
+      error.module = entry.name;
+      return error;
+    }
+
+    function getUnsupportedBuiltin(entry) {
+      if (unsupportedBuiltinModules.has(entry.name)) {
+        return unsupportedBuiltinModules.get(entry.name);
+      }
+
+      const createUnsupportedMethod = member => function() {
+        throw createUnsupportedBuiltinError(entry, member);
+      };
+      let shim;
+      shim = new Proxy(function unsupportedBuiltin() {
+        throw createUnsupportedBuiltinError(entry);
+      }, {
+        get(target, property, receiver) {
+          if (property === 'then') return undefined;
+          if (property === 'default') return shim;
+          if (property === Symbol.toStringTag) return 'UnsupportedBuiltin';
+          if (property === 'name') return entry.name;
+          if (Reflect.has(target, property)) return Reflect.get(target, property, receiver);
+          if (typeof property === 'symbol') return undefined;
+          return createUnsupportedMethod(String(property));
+        },
+        apply() {
+          throw createUnsupportedBuiltinError(entry);
+        },
+        construct() {
+          throw createUnsupportedBuiltinError(entry);
+        }
+      });
+
+      unsupportedBuiltinNames.set(shim, entry.name);
+      unsupportedBuiltinModules.set(entry.name, shim);
+      return shim;
+    }
+
+    // process.getBuiltinModule() is synchronous, while polyfill source assets
+    // remain lazily fetched. Return an asset-backed builtin only after it has
+    // entered the module cache; unsupported registry entries return their shim.
+    function getBuiltinModuleExports(specifier) {
+      const entry = resolveBuiltinEntry(specifier);
+      if (!entry) return undefined;
+      if (entry.implementation === 'unsupported') return getUnsupportedBuiltin(entry);
+
+      const cached = moduleCache.get('node:' + entry.name);
+      if (!cached) return undefined;
+      return executeModuleSync('node:' + entry.name);
     }
 
 
@@ -769,24 +865,35 @@
      * Resolves specifiers to canonical ZIP paths or built-ins
      */
     async function lookupFileInZip(moduleSpecifier, parentDir) {
-      const builtin = getBuiltinPolyfill(moduleSpecifier);
-      if (builtin) {
-        return { isBuiltin: true, exports: builtin };
+      const runtimeModule = getRuntimeBridgeModule(moduleSpecifier);
+      if (runtimeModule) {
+        return { isBuiltin: true, exports: runtimeModule };
       }
 
-      const cleanSpecifier = moduleSpecifier.startsWith('node:')
-        ? moduleSpecifier.slice(5)
-        : moduleSpecifier;
-      const builtinAsset = builtinModuleAssets.get(cleanSpecifier);
-      if (builtinAsset) {
+      const builtinEntry = resolveBuiltinEntry(moduleSpecifier);
+      if (builtinEntry) {
+        if (builtinEntry.implementation === 'unsupported') {
+          return {
+            isBuiltin: true,
+            exports: getUnsupportedBuiltin(builtinEntry),
+            builtinEntry
+          };
+        }
         if (!moduleAssetBaseUrl) {
           throw new Error(`Cannot load Node built-in '${moduleSpecifier}': the module asset base URL was not configured.`);
         }
         return {
           isBuiltinAsset: true,
-          resolvedPath: `node:${cleanSpecifier}`,
-          assetUrl: new URL(builtinAsset, moduleAssetBaseUrl).href
+          builtinEntry,
+          resolvedPath: `node:${builtinEntry.name}`,
+          assetUrl: new URL(builtinEntry.asset, moduleAssetBaseUrl).href
         };
+      }
+
+      if (moduleSpecifier.startsWith('node:')) {
+        const error = new Error(`Cannot find Node.js builtin module '${moduleSpecifier}'.`);
+        error.code = 'ERR_UNKNOWN_BUILTIN_MODULE';
+        throw error;
       }
 
       let targetPath = '';
@@ -1025,6 +1132,16 @@
     }
 
     function namespaceFromExports(value) {
+      if (value && (typeof value === 'object' || typeof value === 'function') &&
+          unsupportedBuiltinNames.has(value)) {
+        return new Proxy({ default: value }, {
+          get(target, property, receiver) {
+            if (Reflect.has(target, property)) return Reflect.get(target, property, receiver);
+            return value[property];
+          }
+        });
+      }
+
       const namespace = { default: value };
       if (value && (typeof value === 'object' || typeof value === 'function')) {
         for (const key of Object.keys(value)) {
@@ -1224,13 +1341,34 @@
       return function requireSync(moduleSpecifier) {
         const parentDir = dirname(currentFilePath);
 
-        // 1. Built-in module check
-        const builtin = getBuiltinPolyfill(moduleSpecifier);
-        if (builtin) {
-          return builtin;
+        // 1. Runtime-private capabilities are not public Node.js builtins.
+        const runtimeModule = getRuntimeBridgeModule(moduleSpecifier);
+        if (runtimeModule) return runtimeModule;
+
+        // 2. Resolve public builtins from the same registry used by ESM and module APIs.
+        const builtinEntry = resolveBuiltinEntry(moduleSpecifier);
+        if (builtinEntry) {
+          if (builtinEntry.implementation === 'unsupported') {
+            return getUnsupportedBuiltin(builtinEntry);
+          }
+
+          const builtinPath = 'node:' + builtinEntry.name;
+          if (moduleCache.has(builtinPath)) {
+            return executeModuleSync(builtinPath);
+          }
+
+          throw new Error(
+            `Node.js builtin '${moduleSpecifier}' is registered but has not been preloaded. ` +
+            'Builtin assets are loaded asynchronously before synchronous module execution.'
+          );
+        }
+        if (moduleSpecifier.startsWith('node:')) {
+          const error = new Error(`Cannot find Node.js builtin module '${moduleSpecifier}'.`);
+          error.code = 'ERR_UNKNOWN_BUILTIN_MODULE';
+          throw error;
         }
 
-        // 2. Direct specifier map lookup
+        // 3. Direct specifier map lookup
         const mapKey = `${parentDir}|${moduleSpecifier}`;
         const resolvedPath = specifierMap.get(mapKey);
 

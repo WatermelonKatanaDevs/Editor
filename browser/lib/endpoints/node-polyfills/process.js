@@ -181,6 +181,12 @@ setFunctionFallback(processObject, 'nextTick', (callback, ...args) => {
   globalThis.queueMicrotask(() => Reflect.apply(callback, undefined, args));
 });
 
+  // Synchronous lookup is limited to already-preloaded assets because the
+  // runtime deliberately keeps builtin asset loading lazy.
+  setFunctionFallback(processObject, 'getBuiltinModule', specifier =>
+    runtimeBridge.moduleSystem.getBuiltinModule(specifier)
+  );
+
 setFunctionFallback(processObject, 'exit', code => {
   processObject.exitCode = Number(code) || 0;
   processObject.emit?.('exit', processObject.exitCode);
