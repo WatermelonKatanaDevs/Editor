@@ -8660,6 +8660,14 @@
           const source = Function.prototype.toString.call(value);
           return /^(?:async\\s+)?function\\s*\\*/.test(source) || /^(?:async\\s+)?\\*/.test(source);
         },
+        isGeneratorFunction: value => {
+          if (typeof value !== 'function') return false;
+          try {
+            return /^(?:async\s+)?(?:function\s*\*|\*)/.test(Function.prototype.toString.call(value));
+          } catch (_) {
+            return false;
+          }
+        },
         isAsyncFunction: value => typeof value === 'function' && Object.prototype.toString.call(value) === '[object AsyncFunction]',
         isProxy: () => false
       });
