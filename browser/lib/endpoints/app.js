@@ -1329,7 +1329,9 @@
       if (existing) return existing.loading ? existing.namespace : existing.promise;
 
       if (resolvedPath.endsWith('.json')) {
-        const raw = runtimeServices.fileSystem.instance.readFileSync(location.zipPath, 'utf8');
+        const raw = typeof location.sourceText === 'string'
+          ? location.sourceText
+          : runtimeServices.fileSystem.instance.readFileSync(location.zipPath, 'utf8');
         const parsed = JSON.parse(raw);
         const namespace = { default: parsed };
         const promise = Promise.resolve(namespace);
@@ -1444,7 +1446,9 @@
         const filesystem = runtimeServices.fileSystem.instance;
 
         if (resolvedPath.endsWith('.json')) {
-          const jsonText = filesystem.readFileSync(location.zipPath, 'utf8');
+          const jsonText = typeof location.sourceText === 'string'
+            ? location.sourceText
+            : filesystem.readFileSync(location.zipPath, 'utf8');
           const parsedJson = JSON.parse(jsonText);
 
           moduleCache.set(resolvedPath, {
