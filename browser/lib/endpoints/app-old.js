@@ -208,12 +208,49 @@
     // Minimal synchronous AsyncResource support. The browser runtime does not
     // provide Node's async_hooks machinery, so this preserves resource identity
     // and synchronous scope without claiming Promise/AsyncLocalStorage propagation.
+    // Domain context is kept separate from AsyncResource identity. Async callbacks
+    // re-enter the domain captured when the callback was registered.
+    let activeDomain = null;
+    const domainStack = [];
+
+    function setActiveDomain(domain) {
+      activeDomain = domain || null;
+      if (globalThis.process) globalThis.process.domain = activeDomain;
+    }
+
+    function runInDomainScope(domain, callback, thisArg, args = []) {
+      if (!domain) return Reflect.apply(callback, thisArg, args);
+      const frame = { domain, previousDomain: activeDomain };
+      domainStack.push(frame);
+      setActiveDomain(domain);
+      try {
+        return Reflect.apply(callback, thisArg, args);
+      } finally {
+        const frameIndex = domainStack.indexOf(frame);
+        if (frameIndex !== -1) {
+          domainStack.length = frameIndex;
+          setActiveDomain(frame.previousDomain);
+        }
+      }
+    }
+
+    function invokeDomainCallback(domain, callback, thisArg, args, emitter = null, bound = null, thrown = true) {
+      return runInDomainScope(domain, () => {
+        try {
+          return Reflect.apply(callback, thisArg, args);
+        } catch (error) {
+          return domain._handleError(error, emitter, bound, thrown);
+        }
+      });
+    }
+
     let nextAsyncResourceId = 1;
     let currentAsyncResource = null;
     class AsyncResource {
       constructor(type = 'AsyncResource', options = {}) {
         if (typeof type !== 'string') throw new TypeError('The "type" argument must be of type string.');
         this.type = type;
+        this.domain = activeDomain;
         const triggerAsyncId = options?.triggerAsyncId;
         this._triggerAsyncId = triggerAsyncId == null
           ? (currentAsyncResource?.asyncId() || 0)
@@ -226,7 +263,9 @@
         const previousResource = currentAsyncResource;
         currentAsyncResource = this;
         try {
-          return Reflect.apply(callback, thisArg, args);
+          return this.domain
+            ? runInDomainScope(this.domain, callback, thisArg, args)
+            : Reflect.apply(callback, thisArg, args);
         } finally {
           currentAsyncResource = previousResource;
         }
@@ -265,6 +304,7 @@
           this._events = Object.create(null);
           this._eventsCount = 0;
           this._maxListeners = undefined;
+          this.domain = activeDomain;
         }
 
         EventEmitter.prototype.setMaxListeners = function(n) {
@@ -366,24 +406,37 @@
         };
 
         EventEmitter.prototype.emit = function(type, ...args) {
-          if (!this._events) return false;
-          const handler = this._events[type];
-          if (!handler) return false;
+          const handler = this._events?.[type];
+          const domain = this.domain || (this._isDomain ? null : activeDomain);
 
-          if (typeof handler === 'function') {
-            try {
-              handler.apply(this, args);
-            } catch (err) {
-              setTimeout(() => { throw err; }, 0);
+          if (type === 'error' && domain && domain !== this) {
+            domain._handleError(args[0], this, null, false);
+            if (!handler) return true;
+          }
+
+          if (!handler) {
+            if (type === 'error') {
+              if (args[0] instanceof Error) throw args[0];
+              const error = new Error(args[0] === undefined
+                ? 'Unhandled error event.'
+                : 'Unhandled error event: ' + String(args[0]));
+              error.code = 'ERR_UNHANDLED_ERROR';
+              error.context = args[0];
+              throw error;
             }
-          } else {
-            const listeners = [...handler];
-            for (const listener of listeners) {
+            return false;
+          }
+
+          const listeners = typeof handler === 'function' ? [handler] : [...handler];
+          for (const listener of listeners) {
+            if (domain && domain !== this) {
               try {
-                listener.apply(this, args);
-              } catch (err) {
-                setTimeout(() => { throw err; }, 0);
+                runInDomainScope(domain, listener, this, args);
+              } catch (error) {
+                domain._handleError(error, this, null, true);
               }
+            } else {
+              listener.apply(this, args);
             }
           }
           return true;
@@ -8412,6 +8465,173 @@
           constructor() { throw unsupportedBuiltin('async_hooks.AsyncLocalStorage'); }
         }
       };
+      // Node's deprecated Domain API, backed by the shared callback context above.
+      class Domain extends EventEmitter {
+        constructor() {
+          super();
+          this.domain = null;
+          this._isDomain = true;
+          this.members = [];
+        }
+
+        add(emitter) {
+          if (!(emitter instanceof EventEmitter)) {
+            throw new TypeError('The "emitter" argument must be an instance of EventEmitter.');
+          }
+          if (emitter === this) throw new TypeError('A domain cannot be added to itself.');
+          if (emitter.domain && emitter.domain !== this) emitter.domain.remove(emitter);
+          emitter.domain = this;
+          if (!this.members.includes(emitter)) this.members.push(emitter);
+        }
+
+        remove(emitter) {
+          const memberIndex = this.members.indexOf(emitter);
+          if (memberIndex !== -1) this.members.splice(memberIndex, 1);
+          if (emitter?.domain === this) emitter.domain = null;
+        }
+
+        bind(callback) {
+          if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+          const domain = this;
+          const boundCallback = function(...args) {
+            return invokeDomainCallback(domain, callback, this, args, null, callback, true);
+          };
+          Object.defineProperty(boundCallback, 'domain', { value: this, configurable: true });
+          Object.defineProperty(boundCallback, 'listener', { value: callback, configurable: true });
+          return boundCallback;
+        }
+
+        intercept(callback) {
+          if (typeof callback !== 'function') throw new TypeError('The "callback" argument must be of type function.');
+          const domain = this;
+          const interceptedCallback = function(...args) {
+            if (args[0] instanceof Error) {
+              return domain._handleError(args[0], null, callback, false);
+            }
+            return invokeDomainCallback(domain, callback, this, args.slice(1), null, callback, true);
+          };
+          Object.defineProperty(interceptedCallback, 'domain', { value: this, configurable: true });
+          Object.defineProperty(interceptedCallback, 'listener', { value: callback, configurable: true });
+          return interceptedCallback;
+        }
+
+        enter() {
+          domainStack.push({ domain: this, previousDomain: activeDomain });
+          setActiveDomain(this);
+        }
+
+        exit() {
+          let frameIndex = -1;
+          for (let index = domainStack.length - 1; index >= 0; index--) {
+            if (domainStack[index].domain === this) {
+              frameIndex = index;
+              break;
+            }
+          }
+          if (frameIndex === -1) {
+            if (activeDomain === this) setActiveDomain(null);
+            return;
+          }
+          const previousDomain = domainStack[frameIndex].previousDomain;
+          domainStack.length = frameIndex;
+          setActiveDomain(previousDomain);
+        }
+
+        run(callback, ...args) {
+          if (typeof callback !== 'function') throw new TypeError('The "fn" argument must be of type function.');
+          return runInDomainScope(this, () => {
+            try {
+              return Reflect.apply(callback, this, args);
+            } catch (error) {
+              return this._handleError(error, null, null, true);
+            }
+          }, this);
+        }
+
+        _handleError(error, emitter = null, bound = null, thrown = false) {
+          if (error instanceof Error) {
+            if (error.domain === undefined) error.domain = this;
+            if (emitter && error.domainEmitter === undefined) error.domainEmitter = emitter;
+            if (bound && error.domainBound === undefined) error.domainBound = bound;
+            if (error.domainThrown === undefined) error.domainThrown = !!thrown;
+          }
+
+          if (this.listenerCount('error') === 0) {
+            if (error === undefined) {
+              const unhandledError = new Error('Unhandled error event.');
+              unhandledError.code = 'ERR_UNHANDLED_ERROR';
+              throw unhandledError;
+            }
+            throw error;
+          }
+
+          return runInDomainScope(this, () => this.emit('error', error), this);
+        }
+      }
+
+      const domainModule = {
+        create() { return new Domain(); },
+        Domain
+      };
+      Object.defineProperty(domainModule, 'active', {
+        enumerable: true,
+        get() { return activeDomain; }
+      });
+      polyfills.domain = domainModule;
+
+      // Capture domains for browser event-loop callbacks and Promise handlers.
+      // Promise callbacks run in their registration domain, but thrown errors stay
+      // Promise rejections, matching Node's domain/Promise contract.
+      (function installDomainAsyncContext() {
+        const callbackPatch = Symbol.for('watermelonkatanadevs.domain.callbackPatch');
+        const callbackApis = ['setTimeout', 'setInterval', 'setImmediate', 'requestAnimationFrame', 'requestIdleCallback', 'queueMicrotask'];
+
+        for (const apiName of callbackApis) {
+          const original = globalThis[apiName];
+          if (typeof original !== 'function' || original[callbackPatch]) continue;
+
+          const wrapped = function(callback, ...args) {
+            const domain = activeDomain;
+            if (!domain || typeof callback !== 'function') {
+              return Reflect.apply(original, globalThis, [callback, ...args]);
+            }
+            const boundCallback = function(...callbackArgs) {
+              return invokeDomainCallback(domain, callback, this, callbackArgs);
+            };
+            return Reflect.apply(original, globalThis, [boundCallback, ...args]);
+          };
+          Object.defineProperty(wrapped, callbackPatch, { value: true });
+          Object.defineProperty(wrapped, 'name', { value: original.name, configurable: true });
+          globalThis[apiName] = wrapped;
+        }
+
+        const promisePatch = Symbol.for('watermelonkatanadevs.domain.promiseThenPatch');
+        const originalThen = Promise.prototype.then;
+        if (!originalThen[promisePatch]) {
+          const domainAwareThen = function(onFulfilled, onRejected) {
+            const domain = activeDomain;
+            if (!domain) return Reflect.apply(originalThen, this, [onFulfilled, onRejected]);
+
+            const bindContext = callback => {
+              if (typeof callback !== 'function') return callback;
+              return function(...args) {
+                return runInDomainScope(domain, callback, this, args);
+              };
+            };
+            return Reflect.apply(originalThen, this, [
+              bindContext(onFulfilled),
+              bindContext(onRejected)
+            ]);
+          };
+          Object.defineProperty(domainAwareThen, promisePatch, { value: true });
+          Promise.prototype.then = domainAwareThen;
+        }
+
+        if (polyfills.timers && typeof globalThis.setInterval === 'function') {
+          polyfills.timers.setInterval = globalThis.setInterval;
+        }
+      })();
+
       polyfills.inspector = {
         url: () => undefined,
         open() { throw unsupportedBuiltin('inspector.open'); },
