@@ -4931,14 +4931,32 @@
       polyfills['util/types'] = util.types || {};
       polyfills['timers/promises'] = {
         setTimeout: (delay, value, options = {}) => new Promise((resolve, reject) => {
-          const id = globalThis.setTimeout(() => resolve(value), delay);
-          if (options.signal) {
-            if (options.signal.aborted) { clearTimeout(id); reject(options.signal.reason || new DOMException('Aborted', 'AbortError')); }
-            else options.signal.addEventListener('abort', () => {
-              clearTimeout(id);
-              reject(options.signal.reason || new DOMException('Aborted', 'AbortError'));
-            }, { once: true });
+          const signal = options.signal;
+          let timer;
+          let settled = false;
+          const cleanup = () => signal?.removeEventListener?.('abort', onAbort);
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            if (timer !== undefined) globalThis.clearTimeout(timer);
+            cleanup();
+            reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+          };
+          const onTimeout = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(value);
+          };
+
+          if (signal?.aborted) {
+            onAbort();
+            return;
           }
+
+          timer = globalThis.setTimeout(onTimeout, delay);
+          signal?.addEventListener?.('abort', onAbort, { once: true });
+          if (signal?.aborted) onAbort();
         }),
         setImmediate: value => new Promise(resolve => globalThis.setTimeout(() => resolve(value), 0)),
         setInterval: (delay, value, options = {}) => ({
