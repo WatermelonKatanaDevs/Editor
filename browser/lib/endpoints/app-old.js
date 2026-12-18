@@ -3,6 +3,9 @@
 // filesystem.js
 
 (function() {
+  const currentScriptUrl = document.currentScript?.src;
+  if (!currentScriptUrl) throw new Error('The legacy Node runtime script URL is unavailable.');
+  const HTTP_POLYFILL_MODULE_URL = new URL('./node-polyfills/http.js', currentScriptUrl).href;
 
   function normalizeNodePath(path) {
     const parts = String(path || "/").replace(/\\/g, "/").split("/").filter(Boolean);
@@ -18,12 +21,10 @@
     return "/" + out.join("/");
   }
 
-  function nodeExecution() {
-    const createHttpPolyfillRuntime = globalThis.__nodeHttpPolyfillFactory;
-    if (typeof createHttpPolyfillRuntime !== 'function') {
-      throw new Error('The shared Node HTTP polyfill factory was not installed in the legacy runtime.');
+  function nodeExecution(httpPolyfillModule) {
+    if (!httpPolyfillModule || typeof httpPolyfillModule.createCore !== 'function') {
+      throw new Error('The Node HTTP polyfill module was not loaded in the legacy runtime.');
     }
-    const httpPolyfillRuntime = createHttpPolyfillRuntime();
     window.__hostOrigin = window.top.location.origin;
     function normalizeNodePath(path) {
       const parts = String(path || "/").replace(/\\/g, "/").split("/").filter(Boolean);
@@ -1872,7 +1873,7 @@
       /**
        * http
        */
-      polyfills.http = httpPolyfillRuntime.createCore({ polyfills, activeServers, nodeEmulator });
+      polyfills.http = httpPolyfillModule.createCore({ polyfills, activeServers, nodeEmulator });
 
       /**
        * https
@@ -3912,7 +3913,7 @@
 
 
     // Route HTTP message objects through the shared stream implementation.
-    httpPolyfillRuntime.finalizeStreams({ polyfills });
+    httpPolyfillModule.finalizeStreams({ polyfills });
 
     // Match Node's POSIX path edge cases and querystring result semantics.
     (function finalizePathAndQuerystring() {
@@ -4413,7 +4414,7 @@
         }
       };
 
-      httpPolyfillRuntime.installHeaderMetadata({ polyfills });
+      httpPolyfillModule.installHeaderMetadata({ polyfills });
     })();
 
 
@@ -4575,7 +4576,7 @@
 
 
     // Apply Node HTTP header validation to outgoing ClientRequest instances too.
-    httpPolyfillRuntime.validateOutgoingHeaders({ polyfills });
+    httpPolyfillModule.validateOutgoingHeaders({ polyfills });
 
     // Finish Node Buffer typed-array conversion and integer read/write methods.
     (function completeBufferNumerics() {
@@ -7593,7 +7594,7 @@
         };
       }
 
-      httpPolyfillRuntime.installClient({ polyfills });
+      httpPolyfillModule.installClient({ polyfills });
     })();
 
 
@@ -9823,32 +9824,35 @@
       this.iframe.src = 'about:blank';
       (document.body || document.documentElement).appendChild(this.iframe);
 
-      const init = () => {
-        const context = this.iframe.contentWindow || this.iframe.contentDocument?.defaultView || null;
-        const doc = this.iframe.contentDocument || context?.document || null;
-        if (!context || !doc?.body) return false;
-        if (this.context) return true;
-        this.context = context;
-        this.context.nodeEmulator = this;
-        const script = doc.createElement('script');
-        const httpPolyfillFactory = globalThis.NodeHttpPolyfillFactory;
-        if (typeof httpPolyfillFactory !== 'function') {
-          throw new Error('The shared Node HTTP polyfill factory is not loaded.');
-        }
-        script.textContent = 'globalThis.__nodeHttpPolyfillFactory = (' + httpPolyfillFactory.toString() + '); (' + nodeExecution.toString() + ')();';
-        doc.body.appendChild(script);
-        return true;
-      };
-
-      if (init()) return Promise.resolve(this.context);
-      return new Promise((resolve,reject) => {
+      return new Promise((resolve, reject) => {
         let attempts = 0;
-        const check = () => {
-          if (init()) return resolve(this.context);
-          if (++attempts > 100) return reject(new Error('Node runtime context could not be created.'));
-          setTimeout(check,0);
+        const initialize = () => {
+          try {
+            const context = this.iframe.contentWindow || this.iframe.contentDocument?.defaultView || null;
+            const doc = this.iframe.contentDocument || context?.document || null;
+            if (!context || !doc?.body) {
+              if (++attempts > 100) reject(new Error('Node runtime context could not be created.'));
+              else setTimeout(initialize, 0);
+              return;
+            }
+            if (this.context) {
+              resolve(this.context);
+              return;
+            }
+
+            this.context = context;
+            this.context.nodeEmulator = this;
+            const script = doc.createElement('script');
+            script.type = 'module';
+            script.addEventListener('load', () => resolve(this.context), { once: true });
+            script.addEventListener('error', () => reject(new Error('Failed to load the Node HTTP polyfill module in the legacy runtime.')), { once: true });
+            script.textContent = `import * as httpPolyfillModule from ${JSON.stringify(HTTP_POLYFILL_MODULE_URL)};\n(${nodeExecution.toString()})(httpPolyfillModule);`;
+            doc.body.appendChild(script);
+          } catch (error) {
+            reject(error);
+          }
         };
-        check();
+        initialize();
       });
     }
     hasListeningServer() {
