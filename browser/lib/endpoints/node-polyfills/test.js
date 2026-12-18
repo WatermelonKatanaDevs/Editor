@@ -75,6 +75,40 @@ function createTestNode(kind, name, options, callback) {
   };
 }
 
+function createUnsupportedError(feature) {
+  const error = new Error(
+    "The Node.js 'node:test' feature '" + feature +
+    "' is not supported by this browser test runner."
+  );
+  error.code = 'ERR_UNSUPPORTED_BUILTIN';
+  error.module = 'test';
+  return error;
+}
+
+function createUnsupportedFunction(feature) {
+  return function unsupportedTestFeature() {
+    throw createUnsupportedError(feature);
+  };
+}
+
+function createUnsupportedObject(feature) {
+  return new Proxy(Object.create(null), {
+    get(target, property) {
+      if (property === 'then') return undefined;
+      if (property === Symbol.toStringTag) return 'UnsupportedTestAPI';
+      if (typeof property === 'symbol') return undefined;
+      if (property === 'timers') return createUnsupportedObject(feature + '.timers');
+      return createUnsupportedFunction(feature + '.' + String(property));
+    }
+  });
+}
+
+const mock = createUnsupportedObject('mock');
+const snapshot = {
+  setDefaultSnapshotSerializers: createUnsupportedFunction('snapshot.setDefaultSnapshotSerializers'),
+  setResolveSnapshotPath: createUnsupportedFunction('snapshot.setResolveSnapshotPath')
+};
+
 function registerHook(name, callback) {
   if (typeof callback !== 'function') {
     throw new TypeError('The hook callback must be a function.');
@@ -138,13 +172,7 @@ function createContext(node, ancestors) {
     diagnostic(message) {
       writeLine('# ' + String(message));
     },
-    plan(count) {
-      if (!Number.isInteger(count) || count < 0) {
-        throw new RangeError('The plan count must be a non-negative integer.');
-      }
-      node.plan = count;
-    },
-    mock: undefined
+    mock
   };
   return context;
 }
@@ -203,9 +231,11 @@ async function runTestNode(node, ancestors = []) {
   }
 
   try {
-    await runHooks(ROOT.hooks.beforeEach, context);
-    for (const suite of parentSuites) {
-      await runHooks(suite.hooks.beforeEach, context);
+    if (node.kind === 'test') {
+      await runHooks(ROOT.hooks.beforeEach, context);
+      for (const suite of parentSuites) {
+        await runHooks(suite.hooks.beforeEach, context);
+      }
     }
     if (node.kind === 'suite') {
       await runHooks(node.hooks.before, context);
@@ -231,9 +261,6 @@ async function runTestNode(node, ancestors = []) {
       if (node.childPromises.length) {
         result.children.push(...await Promise.all(node.childPromises));
       }
-      if (node.plan !== undefined && node.plan !== 0) {
-        throw new Error('The planned assertion count was not satisfied; assertion planning is not implemented.');
-      }
     }
   } catch (error) {
     if (error instanceof TestControl) {
@@ -244,22 +271,24 @@ async function runTestNode(node, ancestors = []) {
       result.error = error;
     }
   } finally {
-    for (const suite of parentSuites.slice().reverse()) {
+    if (node.kind === 'test') {
+      for (const suite of parentSuites.slice().reverse()) {
+        try {
+          await runHooks(suite.hooks.afterEach, context);
+        } catch (error) {
+          if (result.status !== 'failed') {
+            result.status = 'failed';
+            result.error = error;
+          }
+        }
+      }
       try {
-        await runHooks(suite.hooks.afterEach, context);
+        await runHooks(ROOT.hooks.afterEach, context);
       } catch (error) {
         if (result.status !== 'failed') {
           result.status = 'failed';
           result.error = error;
         }
-      }
-    }
-    try {
-      await runHooks(ROOT.hooks.afterEach, context);
-    } catch (error) {
-      if (result.status !== 'failed') {
-        result.status = 'failed';
-        result.error = error;
       }
     }
     result.duration = Math.max(0, Date.now() - startedAt);
@@ -459,8 +488,8 @@ test.after = callback => registerHook('after', callback);
 test.beforeEach = callback => registerHook('beforeEach', callback);
 test.afterEach = callback => registerHook('afterEach', callback);
 test.run = runTests;
-test.mock = undefined;
-test.snapshot = undefined;
+test.mock = mock;
+test.snapshot = snapshot;
 test.assert = assert;
 
 suite.test = test;
