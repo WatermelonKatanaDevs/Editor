@@ -405,6 +405,46 @@ module.exports = (function() {
         return module.exports;
       })();
 
+
+function applyTo(legacyStream) {
+  if (!legacyStream || legacyStream === Stream) return Stream;
+
+  const constructorNames = ['Stream', 'Readable', 'Writable', 'Duplex', 'Transform', 'PassThrough'];
+  const copyProperties = (source, target, excluded) => {
+    const descriptors = Object.getOwnPropertyDescriptors(source);
+    for (const key of excluded) delete descriptors[key];
+    Object.defineProperties(target, descriptors);
+  };
+
+  for (const name of constructorNames) {
+    const legacyConstructor = name === 'Stream' ? legacyStream : legacyStream[name];
+    const moduleConstructor = name === 'Stream' ? Stream : Stream[name];
+    if (typeof legacyConstructor !== 'function' || typeof moduleConstructor !== 'function') {
+      throw new TypeError('Cannot adapt legacy stream constructor: ' + name);
+    }
+
+    copyProperties(legacyConstructor.prototype, moduleConstructor.prototype, ['constructor']);
+    copyProperties(legacyConstructor, moduleConstructor, [
+      'length', 'name', 'prototype', 'arguments', 'caller'
+    ]);
+    Object.setPrototypeOf(legacyConstructor.prototype, moduleConstructor.prototype);
+    Object.setPrototypeOf(legacyConstructor, moduleConstructor);
+    if (name !== 'Stream') legacyStream[name] = moduleConstructor;
+  }
+
+  const streamProperties = Object.getOwnPropertyDescriptors(legacyStream);
+  for (const key of [
+    'length', 'name', 'prototype', 'arguments', 'caller',
+    ...constructorNames
+  ]) delete streamProperties[key];
+  Object.defineProperties(Stream, streamProperties);
+  Object.setPrototypeOf(legacyStream, Stream);
+  legacyStream.Stream = Stream;
+  return Stream;
+}
+
+Stream.applyTo = applyTo;
+
 // Runtime bootstraps may have closures that already captured their initial
 // stream object. Apply the module's full behavior to that object, then publish
 // the same constructors through this module's cache before dependent modules load.
