@@ -32,7 +32,6 @@ function createServer(options, requestListener) {
 // replacing the shared client methods.
 module.exports = {
   Agent: http.Agent,
-  globalAgent: http.globalAgent,
   Server: HttpsServer,
   createServer,
   ClientRequest: http.ClientRequest,
@@ -47,3 +46,14 @@ module.exports = {
   validateHeaderName: http.validateHeaderName,
   validateHeaderValue: http.validateHeaderValue
 };
+
+Object.defineProperty(module.exports, 'globalAgent', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    return http.globalAgent;
+  },
+  set(value) {
+    http.globalAgent = value;
+  }
+});
