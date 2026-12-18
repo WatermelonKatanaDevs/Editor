@@ -714,7 +714,7 @@ util.toUSVString = value => {
   if (typeof input.toWellFormed === 'function') return input.toWellFormed();
 
   return input.replace(
-    /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/g,
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
     '\uFFFD'
   );
 };
