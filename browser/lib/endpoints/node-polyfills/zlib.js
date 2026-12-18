@@ -325,6 +325,10 @@ function initializeZlibStream(output, format, operation, autoDetect) {
   };
 
   output._final = function(callback) {
+    const callbackDomain = runtimeBridge.domainContext.active;
+    const onSuccess = bindPromiseHandler(() => callback(), callbackDomain);
+    const onError = bindPromiseHandler(callback, callbackDomain);
+
     (async () => {
       if (!writer) {
         const selectedFormat = autoDetect ? 'deflate' : format;
@@ -340,9 +344,6 @@ function initializeZlibStream(output, format, operation, autoDetect) {
 
       await writer.close();
       writerClosed = true;
-    const callbackDomain = runtimeBridge.domainContext.active;
-    const onSuccess = bindPromiseHandler(() => callback(), callbackDomain);
-    const onError = bindPromiseHandler(callback, callbackDomain);
     })().then(onSuccess, onError);
   };
 
