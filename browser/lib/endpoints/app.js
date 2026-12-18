@@ -1785,13 +1785,7 @@
       return await new Promise((resolve, reject) => {
         const method = request.method || 'GET';
         const headers = request.headers || {};
-        let body = null;
-        if (request && request.body !== undefined && request.body !== null) {
-          if (typeof request.body === 'string') body = request.body;
-          else if (request.body instanceof ArrayBuffer) body = new TextDecoder().decode(new Uint8Array(request.body));
-          else if (typeof Uint8Array !== 'undefined' && request.body instanceof Uint8Array) body = new TextDecoder().decode(request.body);
-          else body = String(request.body);
-        }
+        const body = request?.body ?? null;
 
         const requestPath = urlObj.pathname + urlObj.search;
         const req = new httpModule.IncomingMessage(requestPath, method, headers, body);
@@ -4068,8 +4062,9 @@
     async _handleNetworkRequest(request, type) {
       await this.ready;
       if (this.loadError) throw this.loadError;
-      let body = null;
-      try { if (request?.body) body = await request.clone().text(); } catch (_) {}
+      const body = request?.body
+        ? await request.clone().arrayBuffer()
+        : null;
       const plainRequest = {
         url: request?.url || '', method: request?.method || 'GET',
         headers: request?.headers ? Object.fromEntries(request.headers.entries()) : {},
