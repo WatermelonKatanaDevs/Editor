@@ -118,9 +118,6 @@ function createWebHeaders(headers = {}) {
     : Object.entries(headers || {});
 
   for (const [name, value] of entries) {
-    validateHeaderName(name);
-    validateHeaderValue(name, value);
-
     if (Array.isArray(value)) {
       for (const item of value) result.append(name, item);
     } else {
