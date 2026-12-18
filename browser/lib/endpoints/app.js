@@ -4155,7 +4155,10 @@
         const info = args[0] || {};
         const bridge = this._socketBridges.get(info.socketId);
         if (!bridge) return;
-        if (info.event === 'open') bridge._onOpen?.();
+        if (info.event === 'open') {
+          bridge.readyState = 1;
+          bridge._onOpen?.();
+        }
         else if (info.event === 'data') bridge._onServerData?.(info.args?.[0]);
         else if (info.event === 'close') {
           bridge.readyState = 3;
@@ -4465,7 +4468,7 @@
       const socketId = result.socketId;
       const bridge = {
         socketId,
-        readyState: 1,
+        readyState: 0,
         _onOpen: null,
         _onServerData: null,
         _onClose: null,
