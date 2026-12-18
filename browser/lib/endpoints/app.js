@@ -4293,7 +4293,54 @@
       };
       const result = await this._sendWorkerRpc('handleRequest', { request: plainRequest, type });
       if (!result) return null;
-      return new Response(result.body ?? null, { status: result.status, statusText: result.statusText, headers: result.headers || [] });
+
+      let responseBody = result.body ?? null;
+      if (result.streamId != null) {
+        const emulator = this;
+        const state = {
+          streamId: result.streamId,
+          controller: null,
+          queue: [],
+          waitingPull: false,
+          ended: false,
+          error: null,
+          cancelled: false
+        };
+        this._responseStreams.set(state.streamId, state);
+
+        responseBody = new ReadableStream({
+          start(controller) {
+            state.controller = controller;
+          },
+          pull() {
+            state.waitingPull = true;
+            emulator._deliverResponseStream(state);
+          },
+          cancel(reason) {
+            emulator._cancelResponseStream(state, reason);
+          }
+        });
+
+        const pendingMessages = this._pendingResponseStreamMessages.get(state.streamId) || [];
+        this._pendingResponseStreamMessages.delete(state.streamId);
+        for (const message of pendingMessages) {
+          this._handleResponseStreamMessage(message);
+        }
+      }
+
+      try {
+        return new Response(responseBody, {
+          status: result.status,
+          statusText: result.statusText,
+          headers: result.headers || []
+        });
+      } catch (error) {
+        if (result.streamId != null) {
+          const state = this._responseStreams.get(result.streamId);
+          if (state) this._cancelResponseStream(state, error);
+        }
+        throw error;
+      }
     }
 
     async _handleNetworkSocket(absoluteUrl, protocols) {
