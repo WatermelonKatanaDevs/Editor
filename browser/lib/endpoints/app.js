@@ -189,6 +189,14 @@
         return fetchModuleAsset(url, options);
       }
     });
+    const runtimeBridgeDomainContext = Object.freeze({
+      get active() {
+        return activeDomain;
+      },
+      runInScope(domain, callback, thisArg, args = []) {
+        return runInDomainScope(domain, callback, thisArg, args);
+      }
+    });
     const runtimeBridge = Object.freeze({
       kind: 'worker',
       fileSystem: fileSystemCapability,
@@ -196,6 +204,7 @@
       network: runtimeBridgeNetwork,
       events: runtimeBridgeEvents,
       moduleAssets: runtimeBridgeModuleAssets,
+      domainContext: runtimeBridgeDomainContext,
       get environment() {
         return ENV_SETTINGS;
       },
