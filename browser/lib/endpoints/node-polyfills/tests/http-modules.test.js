@@ -401,14 +401,11 @@ test('worker and legacy loaders expose each internal HTTP module as an asset-bac
     '_http_client',
     '_http_server'
   ]) {
-    assert.match(
-      workerSource,
-      new RegExp('\\["' + name + '"\\s*,\\s*\\{"asset":"' + name + '\\.js","prefix":"optional","implementation":"polyfill"')
-    );
-    assert.match(
-      legacySource,
-      new RegExp("\\['" + name + "', '" + name + "\\.js'\\]")
-    );
+    const workerEntry = '["' + name + '", {"asset":"' + name + '.js","prefix":"optional","implementation":"polyfill"';
+    const legacyEntry = "['" + name + "', '" + name + ".js']";
+
+    assert.ok(workerSource.includes(workerEntry), 'Worker loader is missing ' + name);
+    assert.ok(legacySource.includes(legacyEntry), 'Legacy loader is missing ' + name);
   }
 });
 
