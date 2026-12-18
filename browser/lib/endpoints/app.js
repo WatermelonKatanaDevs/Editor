@@ -4828,9 +4828,52 @@
           if (callback) { queueMicrotask(() => callback(null, output)); return; }
           return output;
         };
-        cryptoModule.randomFillSync = function(buffer, offset = 0, size = buffer.length - offset) {
+        function getRandomFillBytes(buffer, offset, size) {
+          const isArrayBuffer = buffer instanceof ArrayBuffer;
+          const isView = ArrayBuffer.isView(buffer);
+          if (!isArrayBuffer && !isView) {
+            const error = new TypeError('The "buffer" argument must be an ArrayBuffer or an instance of TypedArray or DataView.');
+            error.code = 'ERR_INVALID_ARG_TYPE';
+            throw error;
+          }
+
+          const isDataView = isView && Object.prototype.toString.call(buffer) === '[object DataView]';
+          const isTypedArray = isView && !isDataView;
+          const unitSize = isTypedArray ? buffer.BYTES_PER_ELEMENT : 1;
+          const length = isTypedArray ? buffer.length : buffer.byteLength;
+          const start = offset === undefined ? 0 : offset;
+          if (!Number.isInteger(start) || start < 0 || start > length) {
+            const error = new RangeError('"offset" is out of range.');
+            error.code = 'ERR_OUT_OF_RANGE';
+            throw error;
+          }
+
+          const count = size === undefined ? length - start : size;
+          if (!Number.isInteger(count) || count < 0 || count > length - start) {
+            const error = new RangeError('"size" is out of range.');
+            error.code = 'ERR_OUT_OF_RANGE';
+            throw error;
+          }
+
+          const byteOffset = start * unitSize;
+          const byteLength = count * unitSize;
+          if (byteLength > 0x7fffffff) {
+            const error = new RangeError('"size" exceeds the maximum supported size.');
+            error.code = 'ERR_OUT_OF_RANGE';
+            throw error;
+          }
+
+          return isArrayBuffer
+            ? new Uint8Array(buffer, byteOffset, byteLength)
+            : new Uint8Array(buffer.buffer, buffer.byteOffset + byteOffset, byteLength);
+        }
+
+        cryptoModule.randomFillSync = function(buffer, offset, size) {
+          const bytes = getRandomFillBytes(buffer, offset, size);
           if (!globalThis.crypto?.getRandomValues) throw new Error('Secure random generation is unavailable.');
-          globalThis.crypto.getRandomValues(buffer.subarray(offset, offset + size));
+          for (let position = 0; position < bytes.length; position += 65536) {
+            globalThis.crypto.getRandomValues(bytes.subarray(position, Math.min(position + 65536, bytes.length)));
+          }
           return buffer;
         };
         cryptoModule.createHash = cryptoModule.createHmac = function() {
@@ -7792,16 +7835,35 @@
         return difference === 0;
       };
       cryptoModule.randomFill = function(buffer, offset, size, callback) {
-        if (typeof offset === 'function') { callback = offset; offset = 0; size = buffer.length; }
-        else if (typeof size === 'function') { callback = size; size = buffer.length - (offset || 0); }
-        offset = offset || 0;
-        size = size == null ? buffer.length - offset : size;
-        const work = () => cryptoModule.randomFillSync(buffer, offset, size);
-        if (callback) { queueMicrotask(() => { try { callback(null, work()); } catch (error) { callback(error); } }); return; }
-        return Promise.resolve().then(work);
+        if (typeof offset === 'function') {
+          callback = offset;
+          offset = undefined;
+          size = undefined;
+        } else if (typeof size === 'function') {
+          callback = size;
+          size = undefined;
+        }
+        if (typeof callback !== 'function') {
+          const error = new TypeError('The "callback" argument must be of type function.');
+          error.code = 'ERR_INVALID_ARG_TYPE';
+          throw error;
+        }
+
+        queueMicrotask(() => {
+          let result;
+          try {
+            result = cryptoModule.randomFillSync(buffer, offset, size);
+          } catch (error) {
+            callback(error);
+            return;
+          }
+          callback(null, result);
+        });
       };
-      cryptoModule.randomFill[ PROMISIFY ] = (buffer, offset = 0, size = buffer.length - offset) =>
-        new Promise((resolve, reject) => cryptoModule.randomFill(buffer, offset, size, (error, result) => error ? reject(error) : resolve(result)));
+      cryptoModule.randomFill[PROMISIFY] = (buffer, offset, size) =>
+        new Promise((resolve, reject) => {
+          cryptoModule.randomFill(buffer, offset, size, (error, result) => error ? reject(error) : resolve(result));
+        });
       cryptoModule.randomInt = function(min, max, callback) {
         if (typeof max === 'function') { callback = max; max = min; min = 0; }
         if (max === undefined) { max = min; min = 0; }
