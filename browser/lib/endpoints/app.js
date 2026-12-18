@@ -1768,18 +1768,58 @@
 
 
     globalThis.getServer = function(urlObj) {
-      // Safely parse your custom domain variable to get the target hostname
-      const targetDomainObj = typeof domain !== 'undefined' ? new URL(domain) : null;
-      const targetHostname = targetDomainObj ? targetDomainObj.hostname : 'localhost';
-      if (urlObj.hostname !== targetHostname) return null;
-      const targetPort = targetDomainObj?.port || ((targetDomainObj?.protocol || '') === 'https:' ? '443' : '80');
-      if (targetPort && urlObj.port && urlObj.port !== targetPort) return null;
+      const targetDomainObj = typeof domain !== 'undefined'
+        ? (() => {
+            try { return new URL(domain); } catch (_) { return null; }
+          })()
+        : null;
+      const targetHostname = String(targetDomainObj?.hostname || 'localhost').toLowerCase();
+      const hostname = String(urlObj.hostname || '')
+        .replace(/^\[|\]$/g, '')
+        .replace(/\.$/, '')
+        .toLowerCase();
+      const isLoopback =
+        hostname === 'localhost' ||
+        hostname.endsWith('.localhost') ||
+        hostname === '::1' ||
+        /^127(?:\.\d{1,3}){3}$/.test(hostname);
 
-      // Find the active HTTP server.
-      // Checks process.env.PORT first, falls back to 443 (as defined in your script), then 3000
-      const envPort = typeof process !== 'undefined' && process.env ? process.env.PORT : null;
-      const server = serverRegistry.get(String(envPort)) || serverRegistry.get('443') || serverRegistry.get('3000');
-      return server;
+      // The configured public domain and local loopback URLs address the same
+      // in-process Node server. Browsers commonly request assets from
+      // https://localhost:<port> even when the page itself uses a custom domain.
+      if (!isLoopback && hostname !== targetHostname) return null;
+
+      const targetPort = targetDomainObj?.port ||
+        ((targetDomainObj?.protocol || '') === 'https:' ? '443' : '80');
+      if (!isLoopback && urlObj.port && targetPort && urlObj.port !== targetPort) {
+        return null;
+      }
+
+      const envPort = typeof process !== 'undefined' && process.env
+        ? String(process.env.PORT || '')
+        : '';
+      const requestedPort = String(
+        urlObj.port || (urlObj.protocol === 'https:' ? '443' : '80')
+      );
+      const listeningPorts = serverRegistry.getListeningPorts();
+      const candidates = isLoopback
+        ? [requestedPort, envPort, targetPort, '443', '3000']
+        : [envPort, targetPort, '443', '3000'];
+
+      for (const port of new Set(candidates.filter(Boolean).map(String))) {
+        const server = serverRegistry.get(port);
+        if (server?.listening) return server;
+      }
+
+      // A loopback URL is an alias for this emulator, not a real TCP listener.
+      // If the process has exactly one HTTP server, use it even when the
+      // requested URL's port differs from the port registered by listen().
+      if (isLoopback && listeningPorts.length === 1) {
+        const server = serverRegistry.get(listeningPorts[0]);
+        if (server?.listening) return server;
+      }
+
+      return null;
     };
 
     globalThis.handleRequest = async function(request,type) {
@@ -3624,6 +3664,7 @@
       this.fileSystemSync = options.fileSystemSync !== false;
       this.network = options.network || new Network();
       this.endpoint = new NodeEndpoint(this);
+      this.network.replaceRuntimeEndpoint?.(this.endpoint);
       this.worker = null;
       this.workerUrl = null;
       this.context = null;
@@ -4491,6 +4532,7 @@
 
     destroy() {
       this._destroyed = true;
+      this.network.removeRuntimeEndpoint?.(this.endpoint);
       this._filesystemUnsubscribe?.();
       this._filesystemUnsubscribe = null;
       this._filesystemFlushUnsubscribe?.();

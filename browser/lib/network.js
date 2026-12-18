@@ -390,7 +390,7 @@ class Network extends EventHandler {
     this.dispatchEvent('requeststart',request,type);
     // Endpoints decide whether they can handle a request. Keep routing generic
     // so adding a new endpoint never requires protocol-specific changes here.
-    const endpointList = this.endpoints;
+    const endpointList = this.endpoints.slice();
     const response = await this.searchEndpoints(async function(endp) {
       endp.dispatchEvent('handlerequest',request,type);
       var response = await endp.handleRequest(request.clone(), type);
@@ -504,6 +504,14 @@ class Network extends EventHandler {
     }
     this.dispatchEvent('endpointschange', this.endpoints);
     return endpoint || null;
+  }
+  removeRuntimeEndpoint(endpoint) {
+    if (!endpoint || !endpoint.__editorRuntimeEndpoint) return false;
+    const index = this.endpoints.indexOf(endpoint);
+    if (index < 0) return false;
+    this.endpoints.splice(index, 1);
+    this.dispatchEvent('endpointschange', this.endpoints);
+    return true;
   }
   getEndpointInfo() {
     return this.endpoints.map((endpoint, index) => ({
