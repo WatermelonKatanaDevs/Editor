@@ -4028,6 +4028,7 @@
               .then(value => {
                 const transfer = [];
                 if (value && value.body instanceof ArrayBuffer) transfer.push(value.body);
+                if (value && value.chunk instanceof ArrayBuffer) transfer.push(value.chunk);
                 for (const entry of value?.authoritative || []) {
                   if (entry?.data instanceof ArrayBuffer) transfer.push(entry.data);
                 }
@@ -4299,8 +4300,7 @@
       if (method === 'network.request') {
         const requestId = payload?.requestId;
         const controller = new AbortController();
-        this._networkRequestControllers ||= new Map();
-        if (requestId != null) this._networkRequestControllers.set(requestId, controller);
+        this._networkRequestControllers.set(requestId, controller);
 
         try {
           const requestData = { ...(payload.data || {}), signal: controller.signal };
@@ -4310,23 +4310,87 @@
             requestData,
             payload.type || 'fetch'
           );
-          if (!response) return null;
-          const body = response.body ? await response.arrayBuffer() : null;
+          if (!response) {
+            this._networkRequestControllers.delete(requestId);
+            return null;
+          }
+
+          let streamId = null;
+          if (response.body) {
+            streamId = this._networkResponseStreamId++;
+            this._networkResponseStreams.set(streamId, {
+              requestId,
+              reader: response.body.getReader(),
+              controller
+            });
+          } else {
+            this._networkRequestControllers.delete(requestId);
+          }
+
           return {
             status: response.status,
             statusText: response.statusText,
             headers: Array.from(response.headers.entries()),
-            body
+            body: null,
+            streamId
           };
-        } finally {
-          if (requestId != null) this._networkRequestControllers.delete(requestId);
+        } catch (error) {
+          this._networkRequestControllers.delete(requestId);
+          throw error;
+        }
+      }
+      if (method === 'network.readResponseStream') {
+        const streamId = payload?.streamId;
+        const state = this._networkResponseStreams.get(streamId);
+        if (!state) return { done: true };
+
+        try {
+          const result = await state.reader.read();
+          if (result.done) {
+            this._networkResponseStreams.delete(streamId);
+            this._networkRequestControllers.delete(state.requestId);
+            try { state.reader.releaseLock(); } catch (_) {}
+            return { done: true };
+          }
+
+          const value = result.value;
+          const bytes = value instanceof Uint8Array
+            ? value
+            : new Uint8Array(value);
+          const chunk = bytes.buffer.slice(
+            bytes.byteOffset,
+            bytes.byteOffset + bytes.byteLength
+          );
+          return { done: false, chunk };
+        } catch (error) {
+          this._networkResponseStreams.delete(streamId);
+          this._networkRequestControllers.delete(state.requestId);
+          try { state.reader.releaseLock(); } catch (_) {}
+          throw error;
         }
       }
       if (method === 'network.cancelRequest') {
-        const controller = this._networkRequestControllers?.get(payload?.requestId);
-        if (!controller) return false;
-        controller.abort(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' }));
-        return true;
+        const requestId = payload?.requestId;
+        const controller = this._networkRequestControllers.get(requestId);
+        const reason = Object.assign(
+          new Error(payload?.reason || 'The operation was aborted.'),
+          { name: 'AbortError' }
+        );
+        if (controller && !controller.signal.aborted) controller.abort(reason);
+
+        const matchingStreams = [...this._networkResponseStreams.entries()]
+          .filter(([, state]) => state.requestId === requestId);
+        await Promise.all(matchingStreams.map(async ([streamId, state]) => {
+          this._networkResponseStreams.delete(streamId);
+          try {
+            await state.reader.cancel(reason);
+          } catch (_) {
+          } finally {
+            try { state.reader.releaseLock(); } catch (_) {}
+          }
+        }));
+        this._networkRequestControllers.delete(requestId);
+        return !!controller || matchingStreams.length > 0;
       }
       if (method === 'npm.run') {
         const npm = this._getNpmManager();
