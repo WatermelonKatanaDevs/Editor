@@ -14,7 +14,7 @@ function unsupportedBuiltin(operation) {
 
 function notConnectedError() {
   const error = new Error(
-    'The inspector session is not connected. Call session.connect() before posting messages.'
+    'The inspector session is not connected because this browser runtime does not provide a V8 inspector backend.'
   );
   error.code = 'ERR_INSPECTOR_NOT_CONNECTED';
   return error;
@@ -31,7 +31,6 @@ function invalidArgumentType(name, expected, value) {
 class Session extends EventEmitter {
   constructor() {
     super();
-    this._connected = false;
   }
 
   connect() {
@@ -42,9 +41,7 @@ class Session extends EventEmitter {
     throw unsupportedBuiltin('inspector.Session.connectToMainThread');
   }
 
-  disconnect() {
-    this._connected = false;
-  }
+  disconnect() {}
 
   post(method, params, callback) {
     if (typeof method !== 'string') {
@@ -65,15 +62,7 @@ class Session extends EventEmitter {
       throw invalidArgumentType('callback', 'of type function', callback);
     }
 
-    if (!this._connected) throw notConnectedError();
-
-    const error = unsupportedBuiltin('inspector protocol method ' + method);
-    if (callback) {
-      queueMicrotask(() => callback(error));
-      return;
-    }
-
-    throw error;
+    throw notConnectedError();
   }
 
   _emitNotification(message) {
@@ -115,7 +104,7 @@ const networkMethods = [
   'dataReceived'
 ];
 
-const Network = Object.freeze(Object.fromEntries(
+const Network = Object.fromEntries(
   networkMethods.map(method => [
     method,
     function unsupportedNetworkMethod() {
@@ -124,23 +113,23 @@ const Network = Object.freeze(Object.fromEntries(
   ])
 ));
 
-const NetworkResources = Object.freeze({
+const NetworkResources = {
   put() {
     throw unsupportedBuiltin('inspector.NetworkResources.put');
   }
-});
+};
 
 module.exports = {
-  url: () => undefined,
-  console: inspectorConsole,
-  Network,
-  NetworkResources,
   open() {
     throw unsupportedBuiltin('inspector.open');
   },
   close() {},
+  url: () => undefined,
   waitForDebugger() {
     throw unsupportedBuiltin('inspector.waitForDebugger');
   },
-  Session
+  console: inspectorConsole,
+  Session,
+  Network,
+  NetworkResources
 };
