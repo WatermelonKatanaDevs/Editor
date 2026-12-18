@@ -70,7 +70,7 @@ class TerminalOutput extends Writable {
     try {
       const text = typeof chunk === 'string'
         ? chunk
-        : Buffer.from(chunk).toString(encoding || 'utf8');
+        : Buffer.from(chunk).toString(encoding && encoding !== 'buffer' ? encoding : 'utf8');
       runtimeBridge.terminal.write(text, this.channel);
       callback();
     } catch (error) {
