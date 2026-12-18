@@ -619,12 +619,16 @@
       ["readline", {"asset":"readline.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["readline/promises", {"asset":"readline/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["repl", {"asset":"repl.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["sea", {"asset":"sea.js","prefix":"required","implementation":"polyfill","deprecated":false}],
+      ["sqlite", {"asset":"sqlite.js","prefix":"required","implementation":"polyfill","deprecated":false}],
       ["stream", {"asset":"stream.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["stream/consumers", {"asset":"stream/consumers.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["stream/promises", {"asset":"stream/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["stream/web", {"asset":"stream/web.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["string_decoder", {"asset":"string_decoder.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["sys", {"asset":"sys.js","prefix":"optional","implementation":"polyfill","deprecated":true}],
+      ["test", {"asset":"test.js","prefix":"required","implementation":"polyfill","deprecated":false}],
+      ["test/reporters", {"asset":"test/reporters.js","prefix":"required","implementation":"polyfill","deprecated":false}],
       ["timers", {"asset":"timers.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["timers/promises", {"asset":"timers/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["tls", {"asset":"tls.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
@@ -653,9 +657,7 @@
       ["_tls_common", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_tls_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["inspector/promises", {"asset":"inspector/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
-      ["test", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
-      ["test/reporters", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
-      ["sea", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
+,
       ["sqlite", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}]
     ].map(([name, metadata]) => [name, Object.freeze({ name, ...metadata })]));
 
