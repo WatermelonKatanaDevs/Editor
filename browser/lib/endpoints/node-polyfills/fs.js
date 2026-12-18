@@ -255,14 +255,7 @@ module.exports = (function() {
         // --- Streams ---
 
         exports.createReadStream = function(filePath, options) {
-          const Readable = (typeof polyfills !== 'undefined' && require('stream')) 
-            ? require('stream').Readable 
-            : class {
-                constructor() { this._listeners = {}; }
-                push(data) { if (this.onData) this.onData(data); }
-                emit(event, err) { if (this._listeners[event]) this._listeners[event](err); }
-                on(event, fn) { this._listeners[event] = fn; }
-              };
+          const Readable = require('stream').Readable;
 
           const stream = new Readable();
           
