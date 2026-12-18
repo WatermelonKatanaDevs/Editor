@@ -3958,7 +3958,12 @@
               .catch(error => worker.postMessage({ type: 'hostResponse', id: message.id, ok: false, error: { name: error.name, message: error.message, stack: error.stack, code: error.code } }));
             return;
           }
-          if (message.type === 'event' || message.type === 'rpcResult' || message.type === 'initError') this._handleWorkerMessage(message);
+          if (message.type === 'event' ||
+              message.type === 'rpcResult' ||
+              message.type === 'rpcStreamChunk' ||
+              message.type === 'rpcStreamEnd' ||
+              message.type === 'rpcStreamError' ||
+              message.type === 'initError') this._handleWorkerMessage(message);
         };
         worker.onerror = event => {
           const error = event.error instanceof Error
@@ -3978,6 +3983,7 @@
             }
           }
           this._rpcPending.clear();
+          this._failResponseStreams(error);
           fail(error);
 
           try {
@@ -3987,7 +3993,11 @@
             console.error('[node worker] Original worker error:', error);
           }
         };
-        worker.onmessageerror = () => fail(new Error('Node emulator Worker message could not be deserialized'));
+        worker.onmessageerror = () => {
+          const error = new Error('Node emulator Worker message could not be deserialized');
+          this._failResponseStreams(error);
+          fail(error);
+        };
         try {
           const transfers = this._snapshotTransferList(config.files || []);
           worker.postMessage({ type: 'init', config }, transfers);
