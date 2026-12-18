@@ -55,22 +55,28 @@ function formatInspectValue(input, options, seen, depth) {
   if (seen.has(input)) return '[Circular]';
   if (depth > depthLimit) return Array.isArray(input) ? '[Array]' : '[Object]';
 
-  const customInspect = options.customInspect !== false && input[INSPECT_CUSTOM];
-  if (typeof customInspect === 'function') {
-    try {
-      const customValue = customInspect.call(input, depthLimit - depth, options, util.inspect);
-      if (typeof customValue === 'string') return customValue;
-      if (customValue !== undefined && customValue !== input) {
-        return formatInspectValue(customValue, options, seen, depth);
-      }
-    } catch (error) {
-      return '[Inspection threw (' + error + ')]';
-    }
-  }
-
   seen.add(input);
 
   try {
+    const customInspect = options.customInspect !== false && input[INSPECT_CUSTOM];
+    if (typeof customInspect === 'function') {
+      try {
+        const customValue = customInspect.call(
+          input,
+          depthLimit - depth,
+          options,
+          util.inspect
+        );
+
+        if (typeof customValue === 'string') return customValue;
+        if (customValue !== undefined && customValue !== input) {
+          return formatInspectValue(customValue, options, seen, depth);
+        }
+      } catch (error) {
+        return '[Inspection threw (' + error + ')]';
+      }
+    }
+
     if (input instanceof Error) return input.name + ': ' + input.message;
     if (input instanceof Date) return input.toISOString();
     if (input instanceof RegExp) return input.toString();
@@ -99,7 +105,7 @@ function formatInspectValue(input, options, seen, depth) {
       .map(key => {
         const label = typeof key === 'symbol'
           ? '[' + key.toString() + ']'
-          : (/^[A-Za-z_$][\w$]*$/.test(key) ? key : quote(key));
+          : (/^[A-Za-z_$][\\w$]*$/.test(key) ? key : quote(key));
 
         return label + ': ' + formatInspectValue(input[key], options, seen, depth + 1);
       });
