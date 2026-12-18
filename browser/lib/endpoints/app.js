@@ -9349,6 +9349,8 @@
       Object.setPrototypeOf(legacyFs, extractedFs);
     }
     polyfills.fs = extractedFs;
+    polyfills.net = await requireModule('net');
+    polyfills.http = await requireModule('http');
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
