@@ -315,6 +315,24 @@ test('ServerResponse reports response-construction failures instead of hanging',
   assert.equal(response.destroyed, true);
 });
 
+test('ServerResponse preserves null bodies for no-content statuses', async () => {
+  const loader = createRuntimeLoader();
+  const { http } = assertModuleIdentities(loader);
+
+  for (const statusCode of [204, 304]) {
+    const webResponse = await new Promise((resolve, reject) => {
+      const response = new http.ServerResponse(resolve);
+      response.on('error', reject);
+      response.statusCode = statusCode;
+      response.end();
+    });
+
+    assert.equal(webResponse.status, statusCode);
+    assert.equal(webResponse.body, null);
+    assert.equal(await webResponse.arrayBuffer().then(body => body.byteLength), 0);
+  }
+});
+
 test('ServerResponse writes a Web Response through its inherited Writable implementation', async () => {
   const loader = createRuntimeLoader();
   const { http } = assertModuleIdentities(loader);
