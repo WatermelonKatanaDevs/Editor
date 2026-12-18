@@ -3339,8 +3339,11 @@
             signal?.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
           const cancelRequest = () => {
             responseStreamCancelled = true;
-            if (responseController) {
-              try { responseController.error(getAbortError()); } catch (_) {}
+            const controller = responseController;
+            responseController = null;
+            signal?.removeEventListener('abort', cancelRequest);
+            if (controller) {
+              try { controller.error(getAbortError()); } catch (_) {}
             }
             hostRpc('network.cancelRequest', {
               requestId,
