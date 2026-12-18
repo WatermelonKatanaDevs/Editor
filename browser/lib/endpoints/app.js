@@ -4153,7 +4153,11 @@
         if (!bridge) return;
         if (info.event === 'open') bridge._onOpen?.();
         else if (info.event === 'data') bridge._onServerData?.(info.args?.[0]);
-        else if (info.event === 'close') { bridge._onClose?.(info.args?.[0], info.args?.[1]); this._socketBridges.delete(info.socketId); }
+        else if (info.event === 'close') {
+          bridge.readyState = 3;
+          bridge._onClose?.(info.args?.[0], info.args?.[1]);
+          this._socketBridges.delete(info.socketId);
+        }
       }
     }
 
@@ -4457,12 +4461,25 @@
       const socketId = result.socketId;
       const bridge = {
         socketId,
+        readyState: 1,
         _onOpen: null,
         _onServerData: null,
         _onClose: null,
         onClientMessage: data => this._sendWorkerRpc('socket.clientMessage', { socketId, data }),
-        onClientClose: (code = 1000, reason = '') => { this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {}); },
-        close: (code = 1000, reason = '') => { this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {}); },
+        onClientClose: (code = 1000, reason = '') => {
+          if (bridge.readyState >= 2) return;
+          bridge.readyState = 2;
+          this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {
+            bridge.readyState = 3;
+          });
+        },
+        close: (code = 1000, reason = '') => {
+          if (bridge.readyState >= 2) return;
+          bridge.readyState = 2;
+          this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {
+            bridge.readyState = 3;
+          });
+        },
         sendToClient: data => this._sendWorkerRpc('socket.sendToClient', { socketId, data }).catch(() => {})
       };
       this._socketBridges.set(socketId, bridge);
