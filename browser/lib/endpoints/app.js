@@ -2,6 +2,9 @@
 // Replaces the old hidden iframe runtime while preserving the CommonJS/polyfill/HTTP/WebSocket/terminal API.
 // dependencies: network.js, filesystem.js
 (function() {
+  const currentScriptUrl = document.currentScript?.src;
+  if (!currentScriptUrl) throw new Error('The Node runtime script URL is unavailable.');
+  const HTTP_POLYFILL_MODULE_URL = new URL('./node-polyfills/http.js', currentScriptUrl).href;
   function normalizeNodePath(path) {
     const parts = String(path || "/").replace(/\\/g, "/").split("/").filter(Boolean);
     const out = [];
@@ -15,11 +18,10 @@
 
   const nodeExecution =   function nodeExecution(boot = {}) {
     const nodeEmulator = boot.nodeEmulator || {};
-    if (typeof boot.httpPolyfillFactory !== 'string' || !boot.httpPolyfillFactory) {
-      throw new Error('The shared Node HTTP polyfill factory was not supplied.');
+    const httpPolyfillModule = boot.httpPolyfillModule;
+    if (!httpPolyfillModule || typeof httpPolyfillModule.createCore !== 'function') {
+      throw new Error('The Node HTTP polyfill module was not loaded.');
     }
-    const createHttpPolyfillRuntime = new Function('return (' + boot.httpPolyfillFactory + ')')();
-    const httpPolyfillRuntime = createHttpPolyfillRuntime();
     const rpc = boot.rpc || (async () => { throw new Error("Worker RPC is not available"); });
 
     globalThis.global = globalThis;
@@ -1908,7 +1910,7 @@
       /**
        * http
        */
-      polyfills.http = httpPolyfillRuntime.createCore({ polyfills, activeServers, nodeEmulator });
+      polyfills.http = httpPolyfillModule.createCore({ polyfills, activeServers, nodeEmulator });
 
       /**
        * https
@@ -6131,7 +6133,7 @@
         };
       }
 
-      httpPolyfillRuntime.installClient({ polyfills });
+      httpPolyfillModule.installClient({ polyfills });
     })();
 
 
@@ -8375,7 +8377,7 @@
 
 
     // Route HTTP message objects through the shared stream implementation.
-    httpPolyfillRuntime.finalizeStreams({ polyfills });
+    httpPolyfillModule.finalizeStreams({ polyfills });
 
     // Match Node's POSIX path edge cases and querystring result semantics.
     (function finalizePathAndQuerystring() {
@@ -8876,7 +8878,7 @@
         }
       };
 
-      httpPolyfillRuntime.installHeaderMetadata({ polyfills });
+      httpPolyfillModule.installHeaderMetadata({ polyfills });
     })();
 
 
@@ -9038,7 +9040,7 @@
 
 
     // Apply Node HTTP header validation to outgoing ClientRequest instances too.
-    httpPolyfillRuntime.validateOutgoingHeaders({ polyfills });
+    httpPolyfillModule.validateOutgoingHeaders({ polyfills });
 
     // Finish Node Buffer typed-array conversion and integer read/write methods.
     (function completeBufferNumerics() {
@@ -11451,6 +11453,8 @@
   
       try {
         if (config.enableESModules !== false) loadModuleParserRuntime(config);
+        if (!config.httpPolyfillModuleUrl) throw new Error('The Node HTTP polyfill module URL was not supplied.');
+        const httpPolyfillModule = await import(config.httpPolyfillModuleUrl);
         const fn = new Function(`return (${config.nodeExecution});`)();
         fn({
           
@@ -11461,7 +11465,7 @@
           currentPageUrl: config.currentPageUrl,
           baseOrigin: config.baseOrigin,
           location: compat.__nodeLocation,
-          httpPolyfillFactory: config.httpPolyfillFactory
+          httpPolyfillModule
         });
 
         // nodeExecution installs its runtime APIs directly on `global`.
@@ -11882,7 +11886,7 @@
         moduleParserUrls,
         capabilityToken: this._capabilityToken,
         nodeExecution: `(${nodeExecution.toString()})`,
-        httpPolyfillFactory: globalThis.NodeHttpPolyfillFactory.toString()
+        httpPolyfillModuleUrl: HTTP_POLYFILL_MODULE_URL
       };
     }
 
