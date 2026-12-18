@@ -158,7 +158,7 @@ class REPLServer extends readline.Interface {
     if (error) {
       const message = error.stack || error.message || String(error);
       this.output.write(String(message) + '\n');
-      this.emit('error', error);
+      if (this.listenerCount('error') > 0) this.emit('error', error);
       return;
     }
 
