@@ -663,11 +663,15 @@ filesystem.readSync = function readSync(fd, buffer, offset = 0, length, position
     throw createFSError('ENOENT', 'read', descriptor.path, 'no such file or directory, read');
   }
 
-  const bytes = BufferClass.from(raw);
+  const bytes = raw instanceof ArrayBuffer
+    ? new Uint8Array(raw)
+    : (ArrayBuffer.isView(raw)
+      ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+      : BufferClass.from(raw));
   const source = typeof underlying.readFileRangeSync === 'function'
     ? bytes
     : bytes.subarray(start);
-  const count = Math.max(0, Math.min(targetLength, source.length));
+  const count = Math.max(0, Math.min(targetLength, source.byteLength));
 
   buffer.set(source.subarray(0, count), targetOffset);
   if (position == null) descriptor.position += count;
