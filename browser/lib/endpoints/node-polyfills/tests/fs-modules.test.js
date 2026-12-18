@@ -9,27 +9,33 @@ const polyfillDirectory = path.resolve(__dirname, '..');
 
 function createRuntimeLoader(fileBytes) {
   const moduleCache = new Map();
+  const files = new Map([['asset.bin', new Uint8Array(fileBytes)]]);
   const runtimeBridge = {
     domainContext: { active: null },
     fileSystem: {
       rootfolder: '',
       instance: {
         existsSync(filePath) {
-          return filePath === 'asset.bin';
+          return files.has(filePath);
         },
         isDirectorySync() {
           return false;
         },
         getFileSize(filePath) {
-          return filePath === 'asset.bin' ? fileBytes.byteLength : null;
+          return files.has(filePath) ? files.get(filePath).byteLength : null;
         },
         readFileRangeSync(filePath, position, length) {
-          if (filePath !== 'asset.bin') return null;
-          return fileBytes.slice(position, position + length);
+          if (!files.has(filePath)) return null;
+          return files.get(filePath).slice(position, position + length);
         },
         readFileSync(filePath) {
-          if (filePath !== 'asset.bin') return null;
-          throw new Error('ReadStream should use bounded range reads.');
+          return files.has(filePath) ? new Uint8Array(files.get(filePath)) : null;
+        },
+        writeFileSync(filePath, data) {
+          files.set(filePath, new Uint8Array(data));
+        },
+        deleteFileSync(filePath) {
+          return files.delete(filePath);
         }
       }
     }
@@ -104,5 +110,24 @@ test('fs.ReadStream delivers binary asset bytes and closes its descriptor after 
 
   assert.deepEqual(Buffer.concat(chunks), Buffer.from(fileBytes));
   assert.deepEqual(events, ['open', 'ready', 'end', 'close']);
+  assert.equal(filesystem._descriptors.size, 0);
+});
+
+
+test('fs.WriteStream close callbacks settle both before and after close', async () => {
+  const filesystem = createRuntimeLoader(new Uint8Array([1])).load('fs');
+  const expected = Buffer.from([9, 8, 7, 0, 255]);
+  const output = filesystem.createWriteStream('/output.bin');
+
+  await new Promise((resolve, reject) => {
+    output.once('error', reject);
+    output.end(expected, resolve);
+  });
+
+  await new Promise(resolve => output.close(resolve));
+  await new Promise(resolve => output.close(resolve));
+
+  assert.equal(output.closed, true);
+  assert.deepEqual(Buffer.from(filesystem.readFileSync('/output.bin')), expected);
   assert.equal(filesystem._descriptors.size, 0);
 });
