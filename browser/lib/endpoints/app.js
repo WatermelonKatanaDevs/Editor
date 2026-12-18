@@ -808,7 +808,9 @@
     // entered the module cache; unsupported registry entries return their shim.
     function getBuiltinModuleExports(specifier) {
       if (typeof specifier !== 'string') {
-        throw new TypeError('The "id" argument must be of type string.');
+        const error = new TypeError('The "id" argument must be of type string.');
+        error.code = 'ERR_INVALID_ARG_TYPE';
+        throw error;
       }
 
       const entry = resolveBuiltinEntry(specifier);
