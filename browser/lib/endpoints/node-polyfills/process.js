@@ -181,8 +181,8 @@ setFunctionFallback(processObject, 'nextTick', (callback, ...args) => {
   globalThis.queueMicrotask(() => Reflect.apply(callback, undefined, args));
 });
 
-  // Synchronous lookup is limited to already-preloaded assets because the
-  // runtime deliberately keeps builtin asset loading lazy.
+  // Builtin assets are preloaded before user code runs. Keep this lookup
+  // synchronous so callers never trigger network or asynchronous loading.
   setFunctionFallback(processObject, 'getBuiltinModule', specifier =>
     runtimeBridge.moduleSystem.getBuiltinModule(specifier)
   );
