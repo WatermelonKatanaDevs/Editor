@@ -1,7 +1,20 @@
 'use strict';
 
+const runtimeBridge = require('editor:runtime-bridge');
 const stream = require('stream');
 const BufferClass = require('buffer').Buffer;
+
+function bindPromiseHandler(callback, domain = runtimeBridge.domainContext.active) {
+  if (!domain) return callback;
+
+  if (typeof runtimeBridge.domainContext.bindPromiseHandler === 'function') {
+    return runtimeBridge.domainContext.bindPromiseHandler(domain, callback);
+  }
+
+  return function(...args) {
+    return runtimeBridge.domainContext.runInScope(domain, callback, this, args);
+  };
+}
 
 const CompressionStreamClass = () => globalThis.CompressionStream;
 const DecompressionStreamClass = () => globalThis.DecompressionStream;
@@ -124,10 +137,10 @@ function createAsyncMethod(name, format, operation) {
     const promise = transformBuffer(input, format, operation);
 
     if (callback) {
-      promise.then(
-        result => callback(null, result),
-        error => callback(error)
-      );
+      const callbackDomain = runtimeBridge.domainContext.active;
+      const onSuccess = bindPromiseHandler(result => callback(null, result), callbackDomain);
+      const onError = bindPromiseHandler(error => callback(error), callbackDomain);
+      promise.then(onSuccess, onError);
       return undefined;
     }
 
@@ -152,10 +165,10 @@ function createUnzipMethod() {
     const promise = unzipBuffer(input);
 
     if (callback) {
-      promise.then(
-        result => callback(null, result),
-        error => callback(error)
-      );
+      const callbackDomain = runtimeBridge.domainContext.active;
+      const onSuccess = bindPromiseHandler(result => callback(null, result), callbackDomain);
+      const onError = bindPromiseHandler(error => callback(error), callbackDomain);
+      promise.then(onSuccess, onError);
       return undefined;
     }
 
@@ -188,7 +201,8 @@ function createBrotliAsyncUnsupported(name) {
       if (typeof queueMicrotask === 'function') {
         queueMicrotask(() => callback(error));
       } else {
-        Promise.resolve().then(() => callback(error));
+        const callbackDomain = runtimeBridge.domainContext.active;
+        Promise.resolve().then(bindPromiseHandler(() => callback(error), callbackDomain));
       }
       return undefined;
     }
@@ -250,12 +264,15 @@ function initializeZlibStream(output, format, operation, autoDetect) {
   }
 
   function writeToTransform(chunk, bytesToCount, callback) {
-    Promise.resolve()
-      .then(() => writer.write(chunk))
-      .then(() => {
-        output.bytesWritten += bytesToCount;
-        callback();
-      }, callback);
+    const callbackDomain = runtimeBridge.domainContext.active;
+    const write = bindPromiseHandler(() => writer.write(chunk), callbackDomain);
+    const onWrite = bindPromiseHandler(() => {
+      output.bytesWritten += bytesToCount;
+      callback();
+    }, callbackDomain);
+    const onError = bindPromiseHandler(callback, callbackDomain);
+
+    Promise.resolve().then(write).then(onWrite, onError);
   }
 
   output._read = pumpReadable;
@@ -323,7 +340,10 @@ function initializeZlibStream(output, format, operation, autoDetect) {
 
       await writer.close();
       writerClosed = true;
-    })().then(() => callback(), callback);
+    const callbackDomain = runtimeBridge.domainContext.active;
+    const onSuccess = bindPromiseHandler(() => callback(), callbackDomain);
+    const onError = bindPromiseHandler(callback, callbackDomain);
+    })().then(onSuccess, onError);
   };
 
   output._destroy = function(error, callback) {
@@ -342,7 +362,8 @@ function initializeZlibStream(output, format, operation, autoDetect) {
       );
     }
 
-    Promise.allSettled(cleanupTasks).then(results => {
+    const callbackDomain = runtimeBridge.domainContext.active;
+    const onCleanupComplete = bindPromiseHandler(results => {
       let cleanupError = null;
 
       for (const result of results) {
@@ -358,7 +379,9 @@ function initializeZlibStream(output, format, operation, autoDetect) {
       catch (releaseError) { if (!cleanupError) cleanupError = releaseError; }
 
       callback(error || cleanupError);
-    });
+    }, callbackDomain);
+
+    Promise.allSettled(cleanupTasks).then(onCleanupComplete);
   };
 
   if (!autoDetect) startTransform(format);
