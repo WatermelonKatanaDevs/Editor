@@ -10,6 +10,7 @@ const polyfillDirectory = path.resolve(__dirname, '..');
 function createRuntimeLoader(fileBytes) {
   const moduleCache = new Map();
   const rangeReadSizes = [];
+  let fullReadCount = 0;
   const files = new Map([['asset.bin', new Uint8Array(fileBytes)]]);
   const runtimeBridge = {
     domainContext: { active: null },
@@ -31,6 +32,7 @@ function createRuntimeLoader(fileBytes) {
           return files.get(filePath).slice(position, position + length);
         },
         readFileSync(filePath) {
+          fullReadCount++;
           return files.has(filePath) ? new Uint8Array(files.get(filePath)) : null;
         },
         writeFileSync(filePath, data) {
@@ -82,7 +84,7 @@ function createRuntimeLoader(fileBytes) {
     return module.exports;
   }
 
-  return { load, rangeReadSizes };
+  return { load, rangeReadSizes, get fullReadCount() { return fullReadCount; } };
 }
 
 test('fs.ReadStream delivers binary asset bytes and closes its descriptor after end', async () => {
@@ -115,11 +117,13 @@ test('fs.ReadStream delivers binary asset bytes and closes its descriptor after 
   assert.deepEqual(events, ['open', 'ready', 'end', 'close']);
   assert.ok(loader.rangeReadSizes.length > 1);
   assert.ok(loader.rangeReadSizes.every(size => size <= 65536));
+  assert.equal(loader.fullReadCount, 0);
   assert.equal(filesystem._descriptors.size, 0);
 });
 
 test('breaking from an fs.ReadStream async iterator closes its descriptor', async () => {
-  const filesystem = createRuntimeLoader(new Uint8Array(100000)).load('fs');
+  const loader = createRuntimeLoader(new Uint8Array(100000));
+  const filesystem = loader.load('fs');
   const readable = filesystem.createReadStream('/asset.bin');
 
   for await (const chunk of readable) {
@@ -128,6 +132,7 @@ test('breaking from an fs.ReadStream async iterator closes its descriptor', asyn
   }
 
   assert.equal(readable.destroyed, true);
+  assert.equal(loader.fullReadCount, 0);
   assert.equal(filesystem._descriptors.size, 0);
 });
 
