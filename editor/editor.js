@@ -2752,7 +2752,7 @@ window.__editorInitPromise = (async function () {
       });
       state.nodeEmulator = emulator;
       emulator.addEventListener?.('filesystemchange', () => {
-        state.fileManager?.refresh?.();
+        state.fileManager?.refresh?.({deferDuringInlineEdit:true});
         state.markDirty?.();
         updateStatus();
       });
