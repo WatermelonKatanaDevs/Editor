@@ -8347,6 +8347,14 @@
           return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) !== undefined;
         },
         isUint8Array: value => value instanceof Uint8Array,
+        isUint8ClampedArray: value => {
+          if (!ArrayBuffer.isView(value)) return false;
+          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+            Object.getPrototypeOf(Uint8Array.prototype),
+            Symbol.toStringTag
+          )?.get;
+          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) === 'Uint8ClampedArray';
+        },
         isAsyncFunction: value => typeof value === 'function' && Object.prototype.toString.call(value) === '[object AsyncFunction]',
         isProxy: () => false
       });
