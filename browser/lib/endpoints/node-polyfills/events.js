@@ -217,3 +217,97 @@ module.exports = (function() {
         module.exports.EventEmitter = EventEmitter;
         return module.exports;
       })();
+
+const EventEmitter = module.exports;
+(function addEventEmitterCompatibility() {
+      EventEmitter.prototype.prependListener = EventEmitter.prototype.prependListener || function(type, listener) {
+        if (typeof listener !== 'function') throw new TypeError('The listener must be a function.');
+        if (!this._events) { this._events = Object.create(null); this._eventsCount = 0; }
+        const current = this._events[type];
+        if (!current) { this._events[type] = listener; this._eventsCount++; }
+        else if (typeof current === 'function') this._events[type] = [listener, current];
+        else current.unshift(listener);
+        return this;
+      };
+      EventEmitter.prototype.prependOnceListener = function(type, listener) {
+        const wrapped = (...args) => { this.removeListener(type, wrapped); return listener.apply(this, args); };
+        wrapped.listener = listener;
+        return this.prependListener(type, wrapped);
+      };
+      EventEmitter.prototype.rawListeners = function(type) {
+        const listeners = this._events?.[type];
+        return !listeners ? [] : (typeof listeners === 'function' ? [listeners] : listeners.slice());
+      };
+      EventEmitter.prototype.eventNames = function() {
+        return this._events ? Reflect.ownKeys(this._events).filter(key => this._events[key]) : [];
+      };
+      EventEmitter.prototype.listeners = function(type) {
+        return this.rawListeners(type).map(listener => listener.listener || listener);
+      };
+
+
+})();
+(function addModernEventAliases() {
+      const events = module.exports;
+      const EventEmitter = events;
+      events.once ||= function(emitter, eventName, options = {}) {
+        return new Promise((resolve, reject) => {
+          const cleanup = () => {
+            emitter.removeListener(eventName, onEvent);
+            emitter.removeListener('error', onError);
+            options.signal?.removeEventListener('abort', onAbort);
+          };
+          const onEvent = (...args) => { cleanup(); resolve(args); };
+          const onError = error => { cleanup(); reject(error); };
+          const onAbort = () => {
+            cleanup();
+            const error = options.signal.reason || new DOMException('The operation was aborted.', 'AbortError');
+            reject(error);
+          };
+          emitter.once(eventName, onEvent);
+          if (eventName !== 'error') emitter.once('error', onError);
+          if (options.signal) {
+            if (options.signal.aborted) onAbort();
+            else options.signal.addEventListener('abort', onAbort, { once: true });
+          }
+        });
+      };
+      events.on ||= function(emitter, eventName, options = {}) {
+        return {
+          async *[Symbol.asyncIterator]() {
+            const queue = [];
+            const waiters = [];
+            let finished = false;
+            const onEvent = (...args) => {
+              if (waiters.length) waiters.shift()({ value: args, done: false });
+              else queue.push(args);
+            };
+            const onError = error => {
+              finished = true;
+              while (waiters.length) waiters.shift()({ error, done: true });
+            };
+            const cleanup = () => {
+              emitter.removeListener(eventName, onEvent);
+              emitter.removeListener('error', onError);
+              options.signal?.removeEventListener('abort', onAbort);
+            };
+            const onAbort = () => { onError(options.signal.reason || new DOMException('Aborted', 'AbortError')); cleanup(); };
+            emitter.on(eventName, onEvent);
+            if (eventName !== 'error') emitter.on('error', onError);
+            options.signal?.addEventListener('abort', onAbort, { once: true });
+            try {
+              while (!finished) {
+                if (queue.length) { yield queue.shift(); continue; }
+                const next = await new Promise(resolve => waiters.push(resolve));
+                if (next.error) throw next.error;
+                if (!next.done) yield next.value;
+              }
+            } finally { cleanup(); }
+          }
+        };
+      };
+      events.errorMonitor ||= Symbol('events.errorMonitor');
+      events.captureRejectionSymbol ||= Symbol.for('nodejs.rejection');
+
+
+})();
