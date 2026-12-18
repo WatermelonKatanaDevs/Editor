@@ -6794,7 +6794,6 @@
       this.workers = new Map();
       this.nextWorkerId = 0;
       this.webSockets = new Set();
-      this.documentTransitionDepth = 0;
 
       this.parent = false;
       this.children = [];
@@ -6848,7 +6847,7 @@
     }
 
     registerWebSocket(socket) {
-      if (!socket || this.__removed || this.documentTransitionDepth > 0) return false;
+      if (!socket || this.__removed) return false;
       this.webSockets.add(socket);
       return true;
     }
@@ -6884,43 +6883,43 @@
     async setDocument(rawHtml, processHtml = true, baseUrlOverride = null) {
       if (this.__removed) return;
 
-      this.documentTransitionDepth++;
       this.closeWebSockets(1001, 'Document was replaced');
-      try {
-        // A document replacement discards every nested browsing context from
-        // the previous document. Release those PageEmulators before preprocessHtml
-        // creates the child frames belonging to the new document.
-        for (const child of (this.children || []).slice()) {
-          this.sendEvent('iframe-remove', { iframe: child.iframe, page: child, reason: 'document-replaced' });
-          if (this.children?.includes(child)) child.remove();
-        }
 
-        // Keep the exact source supplied to the emulator. DevTools Sources uses
-        // this as the iframe's Original document, including dynamically-created
-        // frames whose source was fetched after the parent page loaded.
-        this.rawDocument = String(rawHtml ?? '');
-        const finalHtml = await sandboxSource(rawHtml,this,processHtml,baseUrlOverride);
-        if (this.__removed || !this.iframe) return;
+      // A document replacement discards every nested browsing context from
+      // the previous document. Release those PageEmulators before preprocessHtml
+      // creates the child frames belonging to the new document.
+      for (const child of (this.children || []).slice()) {
+        this.sendEvent('iframe-remove', { iframe: child.iframe, page: child, reason: 'document-replaced' });
+        if (this.children?.includes(child)) child.remove();
+      }
 
-        // Use the native srcdoc setter exactly once. Assigning it twice starts
-        // two separate iframe navigations and can leave a stale browsing context.
-        const iframe = this.iframe;
-        iframe.removeAttribute('src');
-        iframe.removeAttribute('srcdoc');
+      // Keep the exact source supplied to the emulator. DevTools Sources uses
+      // this as the iframe's Original document, including dynamically-created
+      // frames whose source was fetched after the parent page loaded.
+      this.rawDocument = String(rawHtml ?? '');
+      const finalHtml = await sandboxSource(rawHtml,this,processHtml,baseUrlOverride);
+      if (this.__removed || !this.iframe) return;
 
-        let srcdocSetter = null;
-        for (let prototype = Object.getPrototypeOf(iframe); prototype && !srcdocSetter; prototype = Object.getPrototypeOf(prototype)) {
-          const descriptor = Object.getOwnPropertyDescriptor(prototype, 'srcdoc');
-          if (typeof descriptor?.set === 'function') srcdocSetter = descriptor.set;
-        }
+      // Scripts can still run in the previous document while its replacement
+      // is being prepared. Close any sockets they opened before replacing it.
+      this.closeWebSockets(1001, 'Document was replaced');
 
-        if (srcdocSetter) {
-          Reflect.apply(srcdocSetter, iframe, [finalHtml]);
-        } else {
-          iframe.setAttribute('srcdoc', finalHtml);
-        }
-      } finally {
-        this.documentTransitionDepth = Math.max(0, this.documentTransitionDepth - 1);
+      // Use the native srcdoc setter exactly once. Assigning it twice starts
+      // two separate iframe navigations and can leave a stale browsing context.
+      const iframe = this.iframe;
+      iframe.removeAttribute('src');
+      iframe.removeAttribute('srcdoc');
+
+      let srcdocSetter = null;
+      for (let prototype = Object.getPrototypeOf(iframe); prototype && !srcdocSetter; prototype = Object.getPrototypeOf(prototype)) {
+        const descriptor = Object.getOwnPropertyDescriptor(prototype, 'srcdoc');
+        if (typeof descriptor?.set === 'function') srcdocSetter = descriptor.set;
+      }
+
+      if (srcdocSetter) {
+        Reflect.apply(srcdocSetter, iframe, [finalHtml]);
+      } else {
+        iframe.setAttribute('srcdoc', finalHtml);
       }
     }
 
