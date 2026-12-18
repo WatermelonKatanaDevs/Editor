@@ -380,6 +380,32 @@ test('ServerResponse streams chunks and waits for body reader demand', async () 
   assert.equal(serverResponse.writableFinished, true);
 });
 
+test('ServerResponse streams large assets across repeated backpressure cycles', async () => {
+  const loader = createRuntimeLoader();
+  const { http } = assertModuleIdentities(loader);
+  const expected = Buffer.alloc(384 * 1024);
+
+  for (let index = 0; index < expected.length; index++) {
+    expected[index] = (index * 31 + 17) & 0xff;
+  }
+
+  const webResponsePromise = new Promise((resolve, reject) => {
+    const response = new http.ServerResponse(resolve);
+    response.once('error', reject);
+
+    for (let offset = 0; offset < expected.length; offset += 65536) {
+      response.write(expected.subarray(offset, offset + 65536));
+    }
+    response.end();
+  });
+
+  const webResponse = await webResponsePromise;
+  const actual = Buffer.from(await webResponse.arrayBuffer());
+
+  assert.equal(actual.length, expected.length);
+  assert.deepEqual(actual, expected);
+});
+
 test('destroying a partially written ServerResponse rejects its body stream', async () => {
   const loader = createRuntimeLoader();
   const { http } = assertModuleIdentities(loader);

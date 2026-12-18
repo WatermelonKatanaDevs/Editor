@@ -3175,8 +3175,8 @@
       if (streamId !== null) {
         responseStreams.set(streamId, {
           reader: response.body.getReader(),
-          ackResolve: null,
-          cancelled: false
+          pendingChunk: null,
+          pendingOffset: 0
         });
       }
 
@@ -3189,69 +3189,6 @@
       };
     }
 
-    async function pumpResponseStream(streamId) {
-      const state = responseStreams.get(streamId);
-      if (!state) return;
-
-      try {
-        while (!state.cancelled) {
-          if (!state.pendingChunk) {
-            const result = await state.reader.read();
-            if (result.done) {
-              if (!state.cancelled) self.postMessage({ type: 'rpcStreamEnd', streamId });
-              return;
-            }
-
-            state.pendingChunk = result.value instanceof Uint8Array
-              ? result.value
-              : new Uint8Array(result.value);
-            state.pendingOffset = 0;
-          }
-
-          const bytes = state.pendingChunk;
-          const start = state.pendingOffset;
-          const end = Math.min(start + 65536, bytes.byteLength);
-          const chunk = bytes.buffer.slice(
-            bytes.byteOffset + start,
-            bytes.byteOffset + end
-          );
-
-          const acknowledged = await new Promise((resolve, reject) => {
-            state.ackResolve = resolve;
-            try {
-              self.postMessage({ type: 'rpcStreamChunk', streamId, chunk }, [chunk]);
-            } catch (error) {
-              state.ackResolve = null;
-              reject(error);
-            }
-          });
-          state.ackResolve = null;
-          if (!acknowledged) break;
-
-          state.pendingOffset = end;
-          if (end >= bytes.byteLength) {
-            state.pendingChunk = null;
-            state.pendingOffset = 0;
-          }
-        }
-      } catch (error) {
-        if (!state.cancelled) {
-          try {
-            self.postMessage({
-              type: 'rpcStreamError',
-              streamId,
-              error: serializeThrown(error)
-            });
-          } catch (_) {}
-        }
-      } finally {
-        responseStreams.delete(streamId);
-        try {
-          state.reader.releaseLock();
-        } catch (_) {}
-      }
-    }
-  
     function serializeThrown(error) {
       return safeClone(error instanceof Error ? error : new Error(String(error)));
     }
@@ -3266,6 +3203,62 @@
         case 'handleRequest': {
           const response = await global.handleRequest(message.payload.request, message.payload.type);
           return await serializeResponse(response);
+        }
+        case 'readResponseStream': {
+          const streamId = message.payload.streamId;
+          const state = responseStreams.get(streamId);
+          if (!state) return { done: true };
+
+          try {
+            if (!state.pendingChunk) {
+              const result = await state.reader.read();
+              if (result.done) {
+                responseStreams.delete(streamId);
+                try { state.reader.releaseLock(); } catch (_) {}
+                return { done: true };
+              }
+
+              state.pendingChunk = result.value instanceof Uint8Array
+                ? result.value
+                : new Uint8Array(result.value);
+              state.pendingOffset = 0;
+            }
+
+            const bytes = state.pendingChunk;
+            const start = state.pendingOffset;
+            const end = Math.min(start + 65536, bytes.byteLength);
+            const chunk = bytes.buffer.slice(
+              bytes.byteOffset + start,
+              bytes.byteOffset + end
+            );
+
+            state.pendingOffset = end;
+            if (end >= bytes.byteLength) {
+              state.pendingChunk = null;
+              state.pendingOffset = 0;
+            }
+
+            return { done: false, chunk };
+          } catch (error) {
+            responseStreams.delete(streamId);
+            try { state.reader.releaseLock(); } catch (_) {}
+            throw error;
+          }
+        }
+        case 'cancelResponseStream': {
+          const streamId = message.payload.streamId;
+          const state = responseStreams.get(streamId);
+          if (!state) return false;
+
+          responseStreams.delete(streamId);
+          state.pendingChunk = null;
+          state.pendingOffset = 0;
+          try {
+            await state.reader.cancel(message.payload.reason || undefined);
+          } finally {
+            try { state.reader.releaseLock(); } catch (_) {}
+          }
+          return true;
         }
         case 'handleSocket': {
           const backend = await global.handleSocket(message.payload.url, message.payload.protocols);
@@ -3551,36 +3544,6 @@
           else pending.reject(Object.assign(new Error(message.error?.message || 'Host RPC failed'), message.error || {}));
           return;
         }
-        if (message.type === 'rpcStreamAck') {
-          const state = responseStreams.get(message.streamId);
-          if (!state?.ackResolve) return;
-          const resolve = state.ackResolve;
-          state.ackResolve = null;
-          resolve(true);
-          return;
-        }
-        if (message.type === 'rpcStreamCancel') {
-          const state = responseStreams.get(message.streamId);
-          if (!state) {
-            self.postMessage({ type: 'rpcStreamCancelled', streamId: message.streamId });
-            return;
-          }
-
-          state.cancelled = true;
-          state.pendingChunk = null;
-          state.pendingOffset = 0;
-          const resolve = state.ackResolve;
-          state.ackResolve = null;
-          resolve?.(false);
-
-          try {
-            await state.reader.cancel(message.reason || undefined);
-          } catch (_) {
-          } finally {
-            self.postMessage({ type: 'rpcStreamCancelled', streamId: message.streamId });
-          }
-          return;
-        }
         if (message.type === 'hostContext') {
           applyWorkerHostContext(message.context);
           return;
@@ -3598,17 +3561,6 @@
         if (message.type === 'rpc') {
           const value = await handleRpc(message);
           self.postMessage({ type: 'rpcResult', id: message.id, ok: true, value });
-          if (value?.streamId != null) {
-            pumpResponseStream(value.streamId).catch(error => {
-              try {
-                self.postMessage({
-                  type: 'rpcStreamError',
-                  streamId: value.streamId,
-                  error: serializeThrown(error)
-                });
-              } catch (_) {}
-            });
-          }
           return;
         }
       } catch (error) {
@@ -3679,8 +3631,6 @@
       this._rpcId = 1;
       this._rpcPending = new Map();
       this._responseStreams = new Map();
-      this._pendingResponseStreamMessages = new Map();
-      this._cancelledResponseStreams = new Set();
       this._networkRequestControllers = new Map();
       this._networkResponseStreams = new Map();
       this._networkResponseStreamId = 1;
@@ -4054,10 +4004,6 @@
           }
           if (message.type === 'event' ||
               message.type === 'rpcResult' ||
-              message.type === 'rpcStreamChunk' ||
-              message.type === 'rpcStreamEnd' ||
-              message.type === 'rpcStreamError' ||
-              message.type === 'rpcStreamCancelled' ||
               message.type === 'initError') this._handleWorkerMessage(message);
         };
         worker.onerror = event => {
@@ -4112,124 +4058,19 @@
       });
     }
 
-    _handleResponseStreamMessage(message) {
-      const streamId = message.streamId;
-      if (message.type === 'rpcStreamCancelled') {
-        this._cancelledResponseStreams.delete(streamId);
-        return;
-      }
-      if (this._cancelledResponseStreams.has(streamId)) return;
-
-      const state = this._responseStreams.get(streamId);
-      if (!state) {
-        let pending = this._pendingResponseStreamMessages.get(streamId);
-        if (!pending) this._pendingResponseStreamMessages.set(streamId, pending = []);
-        pending.push(message);
-        return;
-      }
-
-      if (message.type === 'rpcStreamChunk') {
-        state.queue.push(new Uint8Array(message.chunk || new ArrayBuffer(0)));
-      } else if (message.type === 'rpcStreamEnd') {
-        state.ended = true;
-      } else if (message.type === 'rpcStreamError') {
-        state.error = Object.assign(
-          new Error(message.error?.message || 'Node response stream failed'),
-          message.error || {}
-        );
-      }
-
-      this._deliverResponseStream(state);
-    }
-
-    _deliverResponseStream(state) {
-      if (!state.controller || !state.waitingPull) return;
-
-      if (state.queue.length) {
-        const chunk = state.queue.shift();
-        const controller = state.controller;
-        state.waitingPull = false;
-        try {
-          controller.enqueue(chunk);
-          this.worker?.postMessage({
-            type: 'rpcStreamAck',
-            streamId: state.streamId
-          });
-        } catch (error) {
-          this._cancelResponseStream(state, error);
-          try { controller.error(error); } catch (_) {}
-        }
-        return;
-      }
-
-      if (state.error) {
-        state.waitingPull = false;
-        const controller = state.controller;
-        state.controller = null;
-        try { controller.error(state.error); } catch (_) {}
-        this._cleanupResponseStream(state);
-        return;
-      }
-
-      if (state.ended) {
-        state.waitingPull = false;
-        const controller = state.controller;
-        state.controller = null;
-        try { controller.close(); } catch (_) {}
-        this._cleanupResponseStream(state);
-      }
-    }
-
-    _cleanupResponseStream(state) {
-      this._responseStreams.delete(state.streamId);
-      this._pendingResponseStreamMessages.delete(state.streamId);
-    }
-
-    _cancelResponseStream(state, reason) {
-      if (state.cancelled) return;
-      state.cancelled = true;
-      const needsWorkerCancellation = !state.ended && !state.error &&
-        !!this.worker && !this._destroyed;
-      state.queue.length = 0;
-      state.controller = null;
-      this._cleanupResponseStream(state);
-
-      if (!needsWorkerCancellation) return;
-      this._cancelledResponseStreams.add(state.streamId);
-      try {
-        this.worker.postMessage({
-          type: 'rpcStreamCancel',
-          streamId: state.streamId,
-          reason: String(reason?.message || reason || '')
-        });
-      } catch (_) {
-        this._cancelledResponseStreams.delete(state.streamId);
-      }
-    }
-
     _failResponseStreams(error) {
       for (const state of this._responseStreams.values()) {
-        state.error = error;
-        state.queue.length = 0;
+        state.cancelled = true;
+        state.closed = true;
         if (state.controller) {
           try { state.controller.error(error); } catch (_) {}
           state.controller = null;
         }
       }
       this._responseStreams.clear();
-      this._pendingResponseStreamMessages.clear();
-      this._cancelledResponseStreams.clear();
     }
 
     _handleWorkerMessage(message) {
-      if (message.type === 'rpcStreamChunk' ||
-          message.type === 'rpcStreamEnd' ||
-          message.type === 'rpcStreamError' ||
-          message.type === 'rpcStreamCancelled') {
-        this._handleResponseStreamMessage(message);
-        return;
-      }
-
       if (message.type === 'rpcResult') {
         const pending = this._rpcPending.get(message.id);
         if (!pending) return;
@@ -4493,11 +4334,8 @@
         const state = {
           streamId: result.streamId,
           controller: null,
-          queue: [],
-          waitingPull: false,
-          ended: false,
-          error: null,
-          cancelled: false
+          cancelled: false,
+          closed: false
         };
         this._responseStreams.set(state.streamId, state);
 
@@ -4505,20 +4343,53 @@
           start(controller) {
             state.controller = controller;
           },
-          pull() {
-            state.waitingPull = true;
-            emulator._deliverResponseStream(state);
-          },
-          cancel(reason) {
-            emulator._cancelResponseStream(state, reason);
-          }
-        });
+          async pull(controller) {
+            if (state.cancelled || state.closed) return;
 
-        const pendingMessages = this._pendingResponseStreamMessages.get(state.streamId) || [];
-        this._pendingResponseStreamMessages.delete(state.streamId);
-        for (const message of pendingMessages) {
-          this._handleResponseStreamMessage(message);
-        }
+            try {
+              const chunkResult = await emulator._sendWorkerRpc(
+                'readResponseStream',
+                { streamId: state.streamId }
+              );
+              if (state.cancelled || state.closed) return;
+
+              if (chunkResult.done) {
+                state.closed = true;
+                state.controller = null;
+                emulator._responseStreams.delete(state.streamId);
+                controller.close();
+                return;
+              }
+
+              const chunk = chunkResult.chunk instanceof ArrayBuffer
+                ? new Uint8Array(chunkResult.chunk)
+                : new Uint8Array(chunkResult.chunk || []);
+              controller.enqueue(chunk);
+            } catch (error) {
+              if (state.cancelled || state.closed) return;
+              state.closed = true;
+              state.controller = null;
+              emulator._responseStreams.delete(state.streamId);
+              try { controller.error(error); } catch (_) {}
+            }
+          },
+          async cancel(reason) {
+            if (state.cancelled || state.closed) return;
+            state.cancelled = true;
+            state.controller = null;
+            emulator._responseStreams.delete(state.streamId);
+
+            try {
+              await emulator._sendWorkerRpc('cancelResponseStream', {
+                streamId: state.streamId,
+                reason: String(reason?.message || reason || '')
+              });
+            } catch (_) {
+              // The emulator may already be shutting down; its Worker owns
+              // and releases any remaining response readers during teardown.
+            }
+          }
+        }, { highWaterMark: 0 });
       }
 
       try {
