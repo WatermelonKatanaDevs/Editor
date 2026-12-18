@@ -278,6 +278,21 @@ test('IncomingMessage buffers its body and uses the shared Readable implementati
   assert.strictEqual(incoming.complete, true);
 });
 
+test('ServerResponse reports response-construction failures instead of hanging', async () => {
+  const loader = createRuntimeLoader();
+  const { http } = assertModuleIdentities(loader);
+  const response = new http.ServerResponse();
+  response.statusCode = 0;
+
+  const error = await new Promise(resolve => {
+    response.once('error', resolve);
+    response.end();
+  });
+
+  assert.ok(error instanceof Error);
+  assert.equal(response.destroyed, true);
+});
+
 test('ServerResponse writes a Web Response through its inherited Writable implementation', async () => {
   const loader = createRuntimeLoader();
   const { http } = assertModuleIdentities(loader);
