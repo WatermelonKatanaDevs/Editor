@@ -4461,7 +4461,8 @@
         _onServerData: null,
         _onClose: null,
         onClientMessage: data => this._sendWorkerRpc('socket.clientMessage', { socketId, data }),
-        onClientClose: (code, reason) => { this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {}); },
+        onClientClose: (code = 1000, reason = '') => { this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {}); },
+        close: (code = 1000, reason = '') => { this._sendWorkerRpc('socket.closeClient', { socketId, code, reason }).catch(() => {}); },
         sendToClient: data => this._sendWorkerRpc('socket.sendToClient', { socketId, data }).catch(() => {})
       };
       this._socketBridges.set(socketId, bridge);
