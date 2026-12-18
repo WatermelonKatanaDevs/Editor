@@ -274,6 +274,31 @@ test('IncomingMessage preserves binary request bodies', async () => {
   assert.equal(incoming.complete, true);
 });
 
+test('IncomingMessage keeps an unconsumed empty polling request open at EOF', async () => {
+  const loader = createRuntimeLoader();
+  const { IncomingMessage } = loader.load('_http_incoming');
+  const request = new IncomingMessage('/socket.io/?EIO=4&transport=polling', 'GET', {}, null);
+  const events = [];
+
+  request.on('end', () => events.push('end'));
+  request.on('close', () => events.push('close'));
+
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(request.complete, true);
+  assert.equal(request._readableState.ended, true);
+  assert.equal(request.readableEnded, false);
+  assert.equal(request.destroyed, false);
+  assert.deepEqual(events, []);
+
+  const closed = new Promise(resolve => request.once('close', resolve));
+  request.resume();
+  await closed;
+
+  assert.deepEqual(events, ['end', 'close']);
+  assert.equal(request.destroyed, true);
+});
+
 test('shared header validation is exposed and used by outgoing messages', () => {
   const loader = createRuntimeLoader();
   const { common, http } = assertModuleIdentities(loader);
