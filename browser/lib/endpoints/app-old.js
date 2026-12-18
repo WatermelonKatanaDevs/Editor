@@ -8098,6 +8098,7 @@
       ['url', 'url.js'],
       ['crypto', 'crypto.js'],
       ['zlib', 'zlib.js'],
+      ['perf_hooks', 'perf_hooks.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9277,6 +9278,7 @@
     const extractedZlib = await requireModule('zlib');
     Object.assign(polyfills.zlib, extractedZlib);
     polyfills.zlib = extractedZlib;
+    polyfills.perf_hooks = await requireModule('perf_hooks');
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
