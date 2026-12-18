@@ -1689,28 +1689,6 @@
       })();
 
       /**
-       * os
-       */
-      polyfills.os = (function() {
-        const module = { exports: {} };
-        const exports = module.exports;
-
-        exports.hostname = () => 'localhost';
-        exports.platform = () => 'browser';
-        exports.arch = () => 'x64';
-        exports.release = () => '1.0.0';
-        exports.uptime = () => 0;
-        exports.loadavg = () => [0, 0, 0];
-        exports.totalmem = () => 1024 * 1024 * 1024;
-        exports.freemem = () => 512 * 1024 * 1024;
-        exports.cpus = () => [{ model: 'Virtual Browser CPU', speed: 2000 }];
-        exports.networkInterfaces = () => ({});
-        exports.EOL = '\n';
-
-        return module.exports;
-      })();
-
-      /**
        * url
        */
       polyfills.vm = (function() {
@@ -8151,7 +8129,11 @@
       // module.createRequire must use the same resolver and cache as ordinary require().
       polyfills.module ||= {};
       polyfills.module.createRequire = filename => createRequireSync(polyfills.path.resolve(filename));
-      polyfills.module.isBuiltin = specifier => !!getBuiltinPolyfill(String(specifier).replace(/^node:/, ''));
+      polyfills.module.isBuiltin = specifier => {
+        const cleanSpecifier = String(specifier).replace(/^node:/, '');
+        return !internalRuntimeModules.has(cleanSpecifier) &&
+          (!!getBuiltinPolyfill(cleanSpecifier) || builtinModuleAssets.has(cleanSpecifier));
+      };
       polyfills.module.builtinModules = Object.keys(polyfills);
       polyfills.module.syncBuiltinESMExports ||= function() {};
       polyfills.module.Module ||= class Module {
@@ -9216,7 +9198,8 @@
       ['internal/server-registry', runtimeServices.serverRegistry]
     ]);
     const builtinModuleAssets = new Map([
-      ['querystring', 'querystring.js']
+      ['querystring', 'querystring.js'],
+      ['os', 'os.js']
     ]);
     if (polyfills.module) {
       const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
