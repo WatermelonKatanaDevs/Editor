@@ -34,10 +34,20 @@
           if (!Number.isFinite(sample) || sample < 0) throw new RangeError('Histogram values must be finite non-negative numbers.');
           this._values.push(sample);
           if (this._values.length > this._maxSamples) this._values.shift();
-          this.min = this.count ? Math.min(this.min, sample) : sample;
+          if (sample > 0xffffffff) this.exceeds++;
+          if (this.count === 0) {
+            this.min = sample;
+            this.max = sample;
+            this.mean = sample;
+            this.stddev = 0;
+            this.count = 1;
+            this.sum = sample;
+            this._m2 = 0;
+            return;
+          }
+          this.min = Math.min(this.min, sample);
           this.max = Math.max(this.max, sample);
           this.count++;
-          if (sample > 0xffffffff) this.exceeds++;
           this.sum += sample;
           const delta = sample - this.mean;
           this.mean += delta / this.count;
@@ -51,10 +61,10 @@
         }
         reset() {
           this._values = [];
-          this.min = 0;
+          this.min = Number(0x7fffffffffffffffn);
           this.max = 0;
-          this.mean = 0;
-          this.stddev = 0;
+          this.mean = NaN;
+          this.stddev = NaN;
           this.count = 0;
           this.sum = 0;
           this._m2 = 0;
@@ -79,10 +89,10 @@
           return result;
         }
         get percentileBigIntMap() { return this.percentilesBigInt; }
-        get minBigInt() { return BigInt(Math.max(0, Math.floor(this.min))); }
+        get minBigInt() {
+          return this.count === 0 ? 0x7fffffffffffffffn : BigInt(Math.floor(this.min));
+        }
         get maxBigInt() { return BigInt(Math.max(0, Math.floor(this.max))); }
-        get meanBigInt() { return BigInt(Math.max(0, Math.floor(this.mean))); }
-        get stddevBigInt() { return BigInt(Math.max(0, Math.floor(this.stddev))); }
       }
 
       class PerformanceObserver {
@@ -207,7 +217,7 @@
           };
 
           histogram.enable = function enable() {
-            if (enabled) return true;
+            if (enabled) return false;
             enabled = true;
             expected = now() * 1e6 + resolutionNanoseconds;
             timer = globalThis.setTimeout(sample, resolution);
