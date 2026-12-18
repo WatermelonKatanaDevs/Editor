@@ -4940,7 +4940,11 @@
             settled = true;
             if (timer !== undefined) globalThis.clearTimeout(timer);
             cleanup();
-            reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+            const error = new Error('The operation was aborted');
+            error.code = 'ABORT_ERR';
+            error.name = 'AbortError';
+            if (signal?.reason !== undefined) error.cause = signal.reason;
+            reject(error);
           };
           const onTimeout = () => {
             if (settled) return;
