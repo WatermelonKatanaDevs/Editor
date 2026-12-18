@@ -166,12 +166,23 @@ class ClientRequest extends OutgoingMessage {
       }
 
       const bodyStream = Stream.Readable.fromWeb(response.body);
-      bodyStream.on('data', chunk => incoming.push(chunk));
+
+      // Couple the Web response reader to the Node readable's demand. Without
+      // this, a slow consumer lets the IncomingMessage buffer grow without bound.
+      incoming._read = () => bodyStream.resume();
+      bodyStream.on('data', chunk => {
+        if (!incoming.push(chunk)) bodyStream.pause();
+      });
       bodyStream.once('end', () => {
         incoming.complete = true;
         incoming.push(null);
       });
       bodyStream.once('error', error => incoming.destroy(error));
+      incoming.once('close', () => {
+        if (!incoming.readableEnded && !bodyStream.destroyed) {
+          bodyStream.destroy();
+        }
+      });
     }, requestDomain);
 
     const onError = bindPromiseHandler(error => {
