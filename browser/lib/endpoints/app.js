@@ -581,6 +581,8 @@
     const modulePreloadPromises = new Map(); // Canonical path -> in-flight dependency preload
     const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
     const preloadErrors = new Map(); // Key: "parentDir|specifier" -> original preload failure
+    const builtinAssetDependencies = new Map(); // Key: "parent builtin|relative specifier" -> asset location
+    const builtinAssetDependencyErrors = new Map(); // Same key -> failed private asset resolution
 
     // Node.js v22.24.0 public builtin compatibility registry. Entries describe both
     // the resolution rules and the implementation available in this browser runtime.
@@ -706,11 +708,116 @@
     // Resolve every special module ID before ordinary package resolution.
     // A node: request is either a registered builtin or an error; it must
     // never be interpreted as a userland package.
+    function isRelativeBuiltinAssetSpecifier(specifier, parentPath) {
+      return typeof specifier === 'string' &&
+        String(parentPath || '').startsWith('node:') &&
+        (specifier.startsWith('./') || specifier.startsWith('../'));
+    }
+
+    function getBuiltinAssetDependencyKey(specifier, parentPath) {
+      return String(parentPath || '') + '|' + String(specifier || '');
+    }
+
+    async function resolveBuiltinAssetDependency(specifier, parentPath) {
+      if (!isRelativeBuiltinAssetSpecifier(specifier, parentPath)) return null;
+
+      const dependencyKey = getBuiltinAssetDependencyKey(specifier, parentPath);
+      const cached = builtinAssetDependencies.get(dependencyKey);
+      if (cached) return cached;
+
+      const previousError = builtinAssetDependencyErrors.get(dependencyKey);
+      if (previousError) throw previousError;
+
+      if (!moduleAssetBaseUrl) {
+        throw new Error('Cannot resolve a relative import from a Node builtin: module asset base URL is unavailable.');
+      }
+      if (!fetchModuleAsset) {
+        throw new Error('Cannot resolve a relative import from a Node builtin: native fetch is unavailable.');
+      }
+
+      try {
+        const baseUrl = new URL(moduleAssetBaseUrl);
+        if (!baseUrl.pathname.endsWith('/')) baseUrl.pathname += '/';
+
+        const parentSpecifier = String(parentPath).slice(5);
+        const parentEntry = resolveBuiltinEntry(parentPath);
+        const parentAsset = parentEntry?.asset || parentSpecifier;
+        const parentUrl = new URL(parentAsset, baseUrl);
+        const requestedUrl = new URL(specifier, parentUrl);
+
+        if (
+          requestedUrl.origin !== baseUrl.origin ||
+          !requestedUrl.pathname.startsWith(baseUrl.pathname) ||
+          requestedUrl.search ||
+          requestedUrl.hash
+        ) {
+          const error = new Error(
+            "Relative Node builtin dependency '" + specifier + "' escapes the builtin asset directory."
+          );
+          error.code = 'ERR_INVALID_MODULE_SPECIFIER';
+          throw error;
+        }
+
+        const requestedPath = decodeURIComponent(
+          requestedUrl.pathname.slice(baseUrl.pathname.length)
+        );
+        const candidatePaths = /\\.[^/]+$/.test(requestedPath)
+          ? [requestedPath]
+          : [
+              requestedPath,
+              requestedPath + '.js',
+              requestedPath + '.cjs',
+              requestedPath + '.json',
+              requestedPath.replace(/\\/+$/, '') + '/index.js'
+            ];
+
+        for (const candidatePath of candidatePaths) {
+          const candidateUrl = new URL(candidatePath, baseUrl);
+          const response = await fetchModuleAsset(candidateUrl.href, { credentials: 'same-origin' });
+          if (response.status === 404 || response.status === 410) continue;
+          if (!response.ok) {
+            throw new Error(
+              "Failed to load relative Node builtin dependency '" + specifier +
+              "' (" + response.status + " " + response.statusText + ")."
+            );
+          }
+
+          const location = {
+            isBuiltinAsset: true,
+            isPrivateBuiltinAsset: true,
+            resolvedPath: 'node:' + candidatePath,
+            assetUrl: candidateUrl.href,
+            sourceText: await response.text()
+          };
+          builtinAssetDependencies.set(dependencyKey, location);
+          return location;
+        }
+
+        const error = new Error(
+          "Cannot find relative Node builtin dependency '" + specifier +
+          "' required from '" + parentPath + "'."
+        );
+        error.code = 'ERR_MODULE_NOT_FOUND';
+        error.module = specifier;
+        throw error;
+      } catch (error) {
+        builtinAssetDependencyErrors.set(dependencyKey, error);
+        throw error;
+      }
+    }
+
     function resolveBuiltinRequest(specifier, parentPath) {
       if (typeof specifier !== 'string') {
         const error = new TypeError('The "id" argument must be of type string.');
         error.code = 'ERR_INVALID_ARG_TYPE';
         throw error;
+      }
+
+      if (isRelativeBuiltinAssetSpecifier(specifier, parentPath)) {
+        const dependency = builtinAssetDependencies.get(
+          getBuiltinAssetDependencyKey(specifier, parentPath)
+        );
+        if (dependency) return dependency;
       }
 
       const runtimeModule = getRuntimeBridgeModule(specifier, parentPath);
@@ -951,6 +1058,10 @@
     async function lookupFileInZip(moduleSpecifier, parentDir, parentPath) {
       const builtin = resolveBuiltinRequest(moduleSpecifier, parentPath);
       if (builtin) return builtin;
+
+      if (isRelativeBuiltinAssetSpecifier(moduleSpecifier, parentPath)) {
+        return await resolveBuiltinAssetDependency(moduleSpecifier, parentPath);
+      }
 
       let targetPath = '';
 
@@ -1346,7 +1457,9 @@
         }
 
         let rawSource;
-        if (location.isBuiltinAsset) {
+        if (typeof location.sourceText === 'string') {
+          rawSource = location.sourceText;
+        } else if (location.isBuiltinAsset) {
           if (!fetchModuleAsset) {
             throw new Error('Native fetch is unavailable for Node built-in module assets.');
           }
@@ -1421,20 +1534,36 @@
             return executeModuleSync(builtinPath);
           }
 
+          const dependencyKey = getBuiltinAssetDependencyKey(moduleSpecifier, currentFilePath);
+          const dependencyError = builtinAssetDependencyErrors.get(dependencyKey);
+          const builtinName = builtin.builtinEntry?.name || builtinPath;
           const preloadKeys = [
             `${parentDir}|${moduleSpecifier}`,
-            `${parentDir}|${builtin.builtinEntry.name}`,
-            `${parentDir}|node:${builtin.builtinEntry.name}`
+            `${parentDir}|${builtinName}`,
+            `${parentDir}|node:${builtinName}`
           ];
-          const preloadError = preloadKeys
+          const preloadError = dependencyError || preloadKeys
             .map(key => preloadErrors.get(key))
             .find(Boolean);
           const error = new Error(
-            `Node.js builtin '${moduleSpecifier}' is registered but was not preloaded before synchronous module execution.` +
+            `Node.js builtin dependency '${moduleSpecifier}' was registered but was not preloaded before synchronous module execution.` +
             (preloadError ? ` Preloading failed: ${preloadError.message || preloadError}` : '')
           );
           error.code = 'ERR_BUILTIN_NOT_PRELOADED';
-          error.module = builtin.builtinEntry.name;
+          error.module = builtinName;
+          if (preloadError) error.cause = preloadError;
+          throw error;
+        }
+
+        if (isRelativeBuiltinAssetSpecifier(moduleSpecifier, currentFilePath)) {
+          const dependencyKey = getBuiltinAssetDependencyKey(moduleSpecifier, currentFilePath);
+          const preloadError = builtinAssetDependencyErrors.get(dependencyKey);
+          const error = new Error(
+            `Relative dependency '${moduleSpecifier}' from Node builtin '${currentFilePath}' was not preloaded.` +
+            (preloadError ? ` Preloading failed: ${preloadError.message || preloadError}` : '')
+          );
+          error.code = 'ERR_BUILTIN_NOT_PRELOADED';
+          error.module = moduleSpecifier;
           if (preloadError) error.cause = preloadError;
           throw error;
         }
