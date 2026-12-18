@@ -195,6 +195,68 @@
         return nodeEmulator.dispatchEvent(...args);
       }
     });
+    let nextTerminalRequestId = 1;
+    const runtimeBridgeTerminal = Object.freeze({
+      write(text, stream = 'stdout') {
+        if (typeof nodeEmulator.dispatchEvent !== 'function') {
+          throw new Error('Runtime terminal output capability is unavailable.');
+        }
+        nodeEmulator.dispatchEvent('terminalwrite', String(stream || 'stdout'), String(text ?? ''));
+        return true;
+      },
+      readLine(options = {}) {
+        const signal = options?.signal;
+        if (signal != null && (
+          typeof signal.addEventListener !== 'function' ||
+          typeof signal.removeEventListener !== 'function'
+        )) {
+          return Promise.reject(new TypeError('The terminal input signal must be an AbortSignal.'));
+        }
+        const requestId = nextTerminalRequestId++;
+        const payload = {
+          requestId,
+          password: !!options?.password,
+          echo: options?.echo !== false
+        };
+        const getAbortReason = () => {
+          if (signal && signal.reason !== undefined) return signal.reason;
+          const error = new Error('The operation was aborted.');
+          error.name = 'AbortError';
+          error.code = 'ABORT_ERR';
+          return error;
+        };
+
+        return new Promise((resolve, reject) => {
+          let settled = false;
+          const cleanup = () => signal?.removeEventListener('abort', onAbort);
+          const finish = (callback, value) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            callback(value);
+          };
+          const onAbort = () => {
+            finish(reject, getAbortReason());
+            rpc('terminal.cancelReadLine', { requestId }).catch(() => {});
+          };
+
+          if (signal?.aborted) {
+            reject(getAbortReason());
+            return;
+          }
+          signal?.addEventListener('abort', onAbort, { once: true });
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+
+          rpc('terminal.readLine', payload).then(
+            value => finish(resolve, String(value ?? '')),
+            error => finish(reject, error)
+          );
+        });
+      }
+    });
     const runtimeBridgeModuleAssets = Object.freeze({
       get baseUrl() {
         return moduleAssetBaseUrl;
@@ -278,6 +340,7 @@
       serverRegistry,
       network: runtimeBridgeNetwork,
       events: runtimeBridgeEvents,
+      terminal: runtimeBridgeTerminal,
       moduleAssets: runtimeBridgeModuleAssets,
       domainContext: runtimeBridgeDomainContext,
       asyncContext: runtimeBridgeAsyncContext,
@@ -2963,6 +3026,8 @@
       this.loadError = null;
       this._rpcId = 1;
       this._rpcPending = new Map();
+      this._terminalInputHandler = null;
+      this._terminalInputOwner = null;
       this._socketBridges = new Map();
       this._serverState = new Map();
       this.npm = null;
@@ -3394,6 +3459,8 @@
       const args = Array.isArray(message.args) ? message.args : [];
       if (message.name === 'console') {
         this.dispatchEvent('console', args[0], args[1] || []);
+      } else if (message.name === 'terminalwrite') {
+        this.dispatchEvent('terminalwrite', String(args[0] || 'stdout'), String(args[1] ?? ''));
       } else if (message.name === 'error') {
         this.dispatchEvent('error', args[0], args[1] || '[node runtime env]');
       } else if (message.name === 'serverstart') {
@@ -3418,7 +3485,31 @@
       }
     }
 
+    setTerminalInputHandler(handler, owner = handler) {
+      if (handler == null) {
+        if (owner != null && this._terminalInputOwner !== owner) return false;
+        this._terminalInputHandler = null;
+        this._terminalInputOwner = null;
+        return true;
+      }
+      if (typeof handler.requestInput !== 'function' || typeof handler.cancelInput !== 'function') {
+        throw new TypeError('A terminal input handler must implement requestInput() and cancelInput().');
+      }
+      this._terminalInputHandler = handler;
+      this._terminalInputOwner = owner ?? handler;
+      return true;
+    }
+
     async _handleHostRequest(method, payload) {
+      if (method === 'terminal.readLine') {
+        if (!this._terminalInputHandler) {
+          throw new Error('Interactive readline input requires an attached editor terminal.');
+        }
+        return await this._terminalInputHandler.requestInput(payload || {});
+      }
+      if (method === 'terminal.cancelReadLine') {
+        return this._terminalInputHandler?.cancelInput(payload?.requestId) || false;
+      }
       if (method === 'fs.mutate') {
         return this._applyWorkerFilesystemMutation(payload);
       }
@@ -3592,6 +3683,9 @@
       for (const [, pending] of this._rpcPending) pending.reject(new Error('Node emulator destroyed'));
       this._rpcPending.clear();
       this._socketBridges.clear();
+      this._terminalInputHandler?.cancelInput?.();
+      this._terminalInputHandler = null;
+      this._terminalInputOwner = null;
       try { this.worker?.terminate(); } catch (_) {}
       this.worker = null;
       this.context = null;
