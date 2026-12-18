@@ -33,7 +33,7 @@ function applyTo(targetCrypto) {
 
   // Random generation always uses the browser's cryptographically secure
   // random source. Large requests are split to respect getRandomValues limits.
-cryptoModule.randomBytes = function(size, callback) {
+  cryptoModule.randomBytes = function(size, callback) {
     const output = BufferClass.alloc(size);
     if (!globalThis.crypto?.getRandomValues) throw new Error('Secure random generation is unavailable.');
     for (let offset = 0; offset < output.length; offset += 65536) {
@@ -125,13 +125,6 @@ cryptoModule.randomFill = function(buffer, offset, size, callback) {
   cryptoModule.randomFill[PROMISIFY] = (buffer, offset, size) =>
     new Promise((resolve, reject) => {
       cryptoModule.randomFill(buffer, offset, size, (error, result) => error ? reject(error) : resolve(result));
-    });
-
-  cryptoModule.randomFill[PROMISIFY] = (buffer, offset, size) =>
-    new Promise((resolve, reject) => {
-      cryptoModule.randomFill(buffer, offset, size, (error, result) =>
-        error ? reject(error) : resolve(result)
-      );
     });
 
   // Shared byte conversion, digest normalization, and hash implementations.
@@ -472,6 +465,7 @@ function toBytes(value, encoding) {
       throw error;
     }
   };
+  return targetCrypto;
 }
 
 module.exports.applyTo = applyTo;
