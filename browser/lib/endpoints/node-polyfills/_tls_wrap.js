@@ -9,7 +9,7 @@ const {
 } = require('_tls_common');
 
 if (!net) {
-  throw new Error("[Polyfill Error] 'net' module must be defined before '_tls_wrap'");
+  throw new Error("[Polyfill Error] 'net' module must be defined before 'tls'");
 }
 
 /**
