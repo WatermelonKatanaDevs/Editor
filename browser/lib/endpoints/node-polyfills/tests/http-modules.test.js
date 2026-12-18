@@ -580,20 +580,14 @@ test('Worker WebSocket server socket configures stream watermarks through stream
 
   const socketSource = workerSource.slice(socketStart, socketEnd);
 
-  assert.doesNotMatch(
-    socketSource,
-    /this\\.(?:readable|writable)HighWaterMark\\s*=/,
-    'stream high-water marks are getter-only and must not be assigned on the socket'
-  );
-  assert.match(
-    socketSource,
-    /Object\\.assign\\(this\\._readableState,\\s*\\{[\\s\\S]*?highWaterMark:\\s*16\\s*\\*\\s*1024/,
-    'readable high-water mark should be configured on its internal state'
-  );
-  assert.match(
-    socketSource,
-    /Object\\.assign\\(this\\._writableState,\\s*\\{[\\s\\S]*?highWaterMark:\\s*16\\s*\\*\\s*1024/,
-    'writable high-water mark should be configured on its internal state'
+  assert.equal(socketSource.includes('this.readableHighWaterMark ='), false);
+  assert.equal(socketSource.includes('this.writableHighWaterMark ='), false);
+  assert.ok(socketSource.includes('Object.assign(this._readableState, {'));
+  assert.ok(socketSource.includes('Object.assign(this._writableState, {'));
+  assert.equal(
+    socketSource.split('highWaterMark: 16 * 1024').length - 1,
+    2,
+    'readable and writable watermarks should be configured on their internal states'
   );
 
   const { Socket } = createRuntimeLoader().load('net');
