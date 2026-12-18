@@ -3,12 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const { EventEmitter } = require('node:events');
 
 const InternalReadable = require('./_stream_readable');
 const InternalWritable = require('./_stream_writable');
 const InternalDuplex = require('./_stream_duplex');
 const InternalTransform = require('./_stream_transform');
 const InternalPassThrough = require('./_stream_passthrough');
+const wrapLegacyStream = require('./_stream_wrap');
 const stream = require('./stream');
 
 const {
@@ -39,6 +41,7 @@ test('public and internal entry points expose the same constructors', () => {
   assert.strictEqual(Duplex, InternalDuplex);
   assert.strictEqual(Transform, InternalTransform);
   assert.strictEqual(PassThrough, InternalPassThrough);
+  assert.strictEqual(Readable.prototype.wrap, wrapLegacyStream);
   assert.strictEqual(Stream, InternalReadable.Stream);
   assert.strictEqual(Stream, InternalWritable.Stream);
   assert.strictEqual(Stream, InternalDuplex.Stream);
@@ -212,6 +215,67 @@ test('Duplex.fromWeb composes the readable and writable adapters', async () => {
   duplex.end('duplex-output');
   assert.deepEqual(await collect(duplex), ['duplex-input']);
   assert.deepEqual(written, ['duplex-output']);
+});
+
+
+test('Readable.wrap retains legacy stream compatibility', async () => {
+  const legacy = new EventEmitter();
+  const readable = new Readable({ objectMode: true }).wrap(legacy);
+  const collected = collect(readable);
+
+  legacy.emit('data', 'legacy-data');
+  legacy.emit('end');
+
+  assert.deepEqual(await collected, ['legacy-data']);
+});
+
+test('readable, writable, and duplex toWeb adapters remain available', async () => {
+  const { ReadableStream, WritableStream } = require('node:stream/web');
+
+  const readableWeb = Readable.toWeb(Readable.from(['readable-to-web']));
+  assert.ok(readableWeb instanceof ReadableStream);
+  const readableReader = readableWeb.getReader();
+  assert.deepEqual(await readableReader.read(), { value: 'readable-to-web', done: false });
+  assert.equal((await readableReader.read()).done, true);
+
+  const written = [];
+  const writable = new Writable({
+    objectMode: true,
+    write(chunk, encoding, callback) {
+      written.push(chunk);
+      callback();
+    }
+  });
+  const writableWeb = Writable.toWeb(writable);
+  assert.ok(writableWeb instanceof WritableStream);
+  const writer = writableWeb.getWriter();
+  await writer.write('writable-to-web');
+  await writer.close();
+  assert.deepEqual(written, ['writable-to-web']);
+
+  const duplexWritten = [];
+  const duplex = new Duplex({
+    objectMode: true,
+    read() {
+      this.push('duplex-readable');
+      this.push(null);
+    },
+    write(chunk, encoding, callback) {
+      duplexWritten.push(chunk);
+      callback();
+    }
+  });
+  const pair = Duplex.toWeb(duplex);
+  assert.ok(pair.readable instanceof ReadableStream);
+  assert.ok(pair.writable instanceof WritableStream);
+
+  const duplexReader = pair.readable.getReader();
+  const duplexWriter = pair.writable.getWriter();
+  await duplexWriter.write('duplex-writable');
+  await duplexWriter.close();
+  assert.deepEqual(await duplexReader.read(), { value: 'duplex-readable', done: false });
+  assert.equal((await duplexReader.read()).done, true);
+  assert.deepEqual(duplexWritten, ['duplex-writable']);
 });
 
 test('stream entry point initializes in a fresh process without circular loading', () => {
