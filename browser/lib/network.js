@@ -477,13 +477,26 @@ class Network extends EventHandler {
     var responseError = null;
     var firstFallbackResponse = null;
     var lastResponse = null;
+    var selectedResponse = null;
+    var responses = [];
     var lastError = null;
+
+    const cancelResponseBody = response => {
+      if (!response?.body || response.bodyUsed) return;
+      try {
+        const cancellation = response.body.cancel();
+        cancellation?.catch?.(() => {});
+      } catch (_) {}
+    };
+
     for (var i = 0; i < endpointList.length; i++) {
       var endp = endpointList[i];
       if (endp?.enabled == false) continue;
       try {
         var response = await callback.call(this, endp);
         if (!response) continue;
+        responses.push(response);
+
         // Default-error endpoints provide a last-resort response. Keep their
         // response, but do not let them short-circuit the endpoint chain, even
         // when the caller's response filter would otherwise accept an HTTP error.
@@ -491,22 +504,30 @@ class Network extends EventHandler {
           responseError = response;
           continue;
         }
+
         // A later successful endpoint always wins over an earlier HTML error
         // page. Keep only the first eligible fallback while continuing the
         // chain so endpoint priority remains deterministic.
-        if (filter(response)) return response;
+        if (filter(response)) {
+          selectedResponse = response;
+          break;
+        }
         if (!firstFallbackResponse && fallbackFilter && fallbackFilter(response)) {
           firstFallbackResponse = response;
         }
         lastResponse = response;
-      } catch (e) {
-        console.log('[networkRequest] Endpoint error:', e && e.message || e);
-        lastError = e;
+      } catch (error) {
+        console.log('[networkRequest] Endpoint error:', error && error.message || error);
+        lastError = error;
       }
     }
-    if (firstFallbackResponse || responseError || lastResponse) {
-      return firstFallbackResponse || responseError || lastResponse;
+
+    selectedResponse = selectedResponse || firstFallbackResponse || responseError || lastResponse || null;
+    for (const response of new Set(responses)) {
+      if (response !== selectedResponse) cancelResponseBody(response);
     }
+
+    if (selectedResponse) return selectedResponse;
     if (lastError) throw lastError;
   }
 }
