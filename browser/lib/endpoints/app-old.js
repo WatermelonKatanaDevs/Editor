@@ -1123,51 +1123,6 @@
       })();
 
       /**
-       * tty
-       */
-      polyfills.tty = (function() {
-        const module = { exports: {} };
-        const exports = module.exports;
-        const Stream = polyfills.stream;
-
-        exports.isatty = function(fd) {
-          return false; // Browser standard output stream is not a TTY terminal device
-        };
-
-        function ReadStream() {
-          if (Stream && Stream.Readable) {
-            Stream.Readable.call(this);
-          }
-          this.isRaw = false;
-          this.isTTY = false;
-        }
-        if (Stream && Stream.Readable) {
-          Object.setPrototypeOf(ReadStream.prototype, Stream.Readable.prototype);
-        }
-        ReadStream.prototype.setRawMode = function(mode) {
-          this.isRaw = !!mode;
-          return this;
-        };
-
-        function WriteStream() {
-          if (Stream && Stream.Writable) {
-            Stream.Writable.call(this);
-          }
-          this.columns = 80;
-          this.rows = 24;
-          this.isTTY = false;
-        }
-        if (Stream && Stream.Writable) {
-          Object.setPrototypeOf(WriteStream.prototype, Stream.Writable.prototype);
-        }
-
-        exports.ReadStream = ReadStream;
-        exports.WriteStream = WriteStream;
-
-        return module.exports;
-      })();
-
-      /**
        * util
        */
       polyfills.util = (function() {
@@ -9199,7 +9154,8 @@
     ]);
     const builtinModuleAssets = new Map([
       ['querystring', 'querystring.js'],
-      ['os', 'os.js']
+      ['os', 'os.js'],
+      ['tty', 'tty.js']
     ]);
     if (polyfills.module) {
       const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
