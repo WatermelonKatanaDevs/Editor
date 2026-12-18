@@ -3978,6 +3978,14 @@
           )?.get;
           return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) === 'Uint8ClampedArray';
         },
+        isUint16Array: value => {
+          if (!ArrayBuffer.isView(value)) return false;
+          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+            Object.getPrototypeOf(Uint8Array.prototype),
+            Symbol.toStringTag
+          )?.get;
+          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) === 'Uint16Array';
+        },
         isAsyncFunction: value => typeof value === 'function' && Object.prototype.toString.call(value) === '[object AsyncFunction]',
         isProxy: () => false
       });
