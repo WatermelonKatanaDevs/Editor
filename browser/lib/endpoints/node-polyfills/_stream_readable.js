@@ -704,9 +704,9 @@ Readable.prototype[Symbol.asyncIterator] = function asyncIterator() {
           resolve({ value: undefined, done: true });
         };
 
-        source.once('close', complete);
-        if (!source.destroyed) source.destroy();
-        else if (source._closeEmitted) complete();
+        // Use destroy's callback rather than waiting only for close emission.
+        // Streams can disable close events with emitClose: false.
+        source.destroy(undefined, complete);
       });
     },
 
