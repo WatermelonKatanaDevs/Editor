@@ -1045,6 +1045,11 @@
         };
 
         exports.promisify = function(fn) {
+          if (typeof fn !== 'function') {
+            throw new TypeError('The "original" argument must be of type Function.');
+          }
+          const customPromisified = fn[exports.promisify.custom];
+          if (customPromisified) return customPromisified;
           return function(...args) {
             return new Promise((resolve, reject) => {
               fn.call(this, ...args, (err, result) => {
@@ -1054,6 +1059,7 @@
             });
           };
         };
+        exports.promisify.custom = Symbol.for('nodejs.util.promisify.custom');
 
         exports.deprecate = function(fn, msg) {
           return function(...args) {
