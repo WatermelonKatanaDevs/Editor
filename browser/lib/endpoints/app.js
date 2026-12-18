@@ -50,22 +50,32 @@
           : (input && typeof input.url === 'string' ? input.url : String(input));
         const resolvedUrl = new URL(fetchUrl, CURRENT_PAGE_URL).href;
 
-        let requestData = data;
-        if (input && typeof input === 'object' && typeof input.method === 'string' &&
-            typeof input.url === 'string' && input !== data) {
-          try {
-            requestData = {
-              method: input.method,
-              headers: Object.fromEntries(new Headers(input.headers || {}).entries()),
-              body: input.body || undefined,
-              credentials: input.credentials,
-              mode: input.mode,
-              cache: input.cache,
-              redirect: input.redirect,
-              referrer: input.referrer,
-              referrerPolicy: input.referrerPolicy
-            };
-          } catch (_) {}
+        let requestData = { ...(data || {}) };
+        if (input instanceof Request) {
+          const inputBody = input.body ? await input.clone().arrayBuffer() : undefined;
+          requestData = {
+            method: input.method,
+            headers: Object.fromEntries(new Headers(input.headers || {}).entries()),
+            body: inputBody,
+            credentials: input.credentials,
+            mode: input.mode,
+            cache: input.cache,
+            redirect: input.redirect,
+            referrer: input.referrer,
+            referrerPolicy: input.referrerPolicy,
+            signal: input.signal,
+            ...requestData
+          };
+          if (data?.headers === undefined) {
+            requestData.headers = Object.fromEntries(new Headers(input.headers || {}).entries());
+          }
+          if (data?.signal === undefined) requestData.signal = input.signal;
+        }
+
+        // Fetch Request bodies are streams; materialize them before the Worker
+        // RPC so the host receives bytes rather than an empty plain object.
+        if (requestData.body && typeof requestData.body.getReader === 'function') {
+          requestData.body = await new Response(requestData.body).arrayBuffer();
         }
 
         const response = await nodeEmulator.network.request(
