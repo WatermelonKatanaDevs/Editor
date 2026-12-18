@@ -81,13 +81,60 @@ class Session extends EventEmitter {
       throw invalidArgumentType('message.method', 'of type string', message?.method);
     }
 
-    this.emit(message.method, message);
-    this.emit('inspectorNotification', message);
+    try {
+      this.emit(message.method, message);
+      this.emit('inspectorNotification', message);
+    } catch (error) {
+      if (typeof globalThis.process?.emitWarning === 'function') {
+        globalThis.process.emitWarning(error);
+      } else {
+        throw error;
+      }
+    }
   }
 }
 
+const inspectorConsole = new Proxy(Object.create(null), {
+  get(target, property) {
+    if (property === 'then') return undefined;
+    if (property === Symbol.toStringTag) return 'InspectorConsole';
+    if (typeof property === 'symbol') return undefined;
+
+    return function unsupportedInspectorConsoleMethod() {
+      throw unsupportedBuiltin('inspector.console.' + String(property));
+    };
+  }
+});
+
+const networkMethods = [
+  'requestWillBeSent',
+  'responseReceived',
+  'loadingFinished',
+  'loadingFailed',
+  'dataSent',
+  'dataReceived'
+];
+
+const Network = Object.freeze(Object.fromEntries(
+  networkMethods.map(method => [
+    method,
+    function unsupportedNetworkMethod() {
+      throw unsupportedBuiltin('inspector.Network.' + method);
+    }
+  ])
+));
+
+const NetworkResources = Object.freeze({
+  put() {
+    throw unsupportedBuiltin('inspector.NetworkResources.put');
+  }
+});
+
 module.exports = {
   url: () => undefined,
+  console: inspectorConsole,
+  Network,
+  NetworkResources,
   open() {
     throw unsupportedBuiltin('inspector.open');
   },
