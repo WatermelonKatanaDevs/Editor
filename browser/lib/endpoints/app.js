@@ -3424,7 +3424,7 @@
             });
           } catch (error) {
             signal?.removeEventListener('abort', cancelRequest);
-            cancelRequest();
+            if (!responseStreamCancelled) cancelRequest();
             if (signal?.aborted) throw getAbortError();
             throw error;
           }
