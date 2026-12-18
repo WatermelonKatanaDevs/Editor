@@ -4006,6 +4006,8 @@
         };
         worker.onmessageerror = () => {
           const error = new Error('Node emulator Worker message could not be deserialized');
+          for (const pending of this._rpcPending.values()) pending.reject(error);
+          this._rpcPending.clear();
           this._failResponseStreams(error);
           fail(error);
         };
@@ -4314,6 +4316,9 @@
       };
       const result = await this._sendWorkerRpc('handleRequest', { request: plainRequest, type });
       if (!result) return null;
+      if (this._destroyed) {
+        throw new Error('Node emulator destroyed before the HTTP response was delivered.');
+      }
 
       let responseBody = result.body ?? null;
       if (result.streamId != null) {
