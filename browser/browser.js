@@ -1918,11 +1918,21 @@ function createNewPage(iframe,parentPage=null) {
       return;
     }
 
-    page2.setLocation(targetUrl.href,targetUrl.origin);
+    const isAboutBlank = targetUrl.protocol === 'about:' && targetUrl.pathname.toLowerCase() === 'blank';
+    const inheritedOrigin = isAboutBlank
+      ? (page.location?.origin || 'http://localhost:3000')
+      : targetUrl.origin;
+
+    page2.setLocation(targetUrl.href,inheritedOrigin);
     if (page2.tab) page2.tab.url = targetUrl.href;
 
     let res;
-    if (targetUrl.protocol === 'data:') {
+    if (isAboutBlank) {
+      // about:blank is a local, initially empty document. Its origin is
+      // inherited from the creator and it must never enter the network stack.
+      res = new Response('', { headers: { 'Content-Type': 'text/html;charset=UTF-8' } });
+      res.source_url = targetUrl.href;
+    } else if (targetUrl.protocol === 'data:') {
       // Data URLs are local Fetch-scheme resources, not requests for a proxy
       // endpoint. Decode them in the browser shell so their HTML can be
       // installed with the normal PageEmulator runtime interceptor.

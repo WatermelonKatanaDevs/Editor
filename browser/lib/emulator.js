@@ -69,12 +69,19 @@
   };
 
   function getPageBaseUrl(page) {
-    if (page && page.location && page.location.url === "about:srcdoc") {
-      try {
-        if (page.parent && page.parent !== false && page.parent.location && page.parent.location.url) return page.parent.location.url;
-      } catch (e) {}
+    // about:blank and about:srcdoc inherit their fallback base URL from the
+    // document that created them. Walk ancestors so nested blank documents
+    // continue to resolve relative resources against the nearest real page.
+    let basePage = page;
+    while (
+      basePage &&
+      basePage !== false &&
+      /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(basePage.location?.url || '')
+    ) {
+      basePage = basePage.parent;
     }
-    return page?.location?.url || "http://localhost:3000/";
+
+    return basePage?.location?.url || page?.location?.url || "http://localhost:3000/";
   }
 
   const javascriptMimeTypes = new Set([

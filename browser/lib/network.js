@@ -66,6 +66,18 @@ function isEmulatedLoopbackRequest(request) {
   }
 }
 
+function isFetchSupportedScheme(request) {
+  try {
+    const protocol = new URL(request.url).protocol;
+    return protocol === 'http:' ||
+      protocol === 'https:' ||
+      protocol === 'data:' ||
+      protocol === 'blob:';
+  } catch (_) {
+    return false;
+  }
+}
+
 function createSocketAbortError(signal) {
   const reason = signal && signal.reason;
   if (reason instanceof Error) return reason;
@@ -519,15 +531,16 @@ class NetworkEndpoint extends EventHandler {
   }
   async handleRequest(request,type) {
     // The native browser endpoint cannot serve virtual workspace or loopback
-    // origins. Those requests belong to the corresponding in-process endpoint.
-    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
+    // origins, or schemes unsupported by Fetch. Those requests belong to the
+    // corresponding in-process endpoint or must be handled by their caller.
+    if (isEmulatedLoopbackRequest(request) || !isFetchSupportedScheme(request)) return null;
     return await originalFetch(request);
   }
   handleSyncRequest(request) {
     // Specialized endpoints must explicitly implement sync behavior. Only the
     // plain default endpoint should fall through to a direct native request.
     if (this.constructor !== NetworkEndpoint) return null;
-    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
+    if (isEmulatedLoopbackRequest(request) || !isFetchSupportedScheme(request)) return null;
     return performSynchronousNetworkRequest(request, request.url);
   }
   async handleSocket(url,protocols) {
@@ -543,9 +556,9 @@ class ProxyNetworkEndpoint extends NetworkEndpoint {
     this.__browserProxyEndpoint = true;
   }
   async handleRequest(request,type) {
-    // A proxy endpoint handles external requests, not virtual workspace or
-    // emulated loopback origins.
-    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
+    // A proxy endpoint handles external Fetch-supported requests, not virtual
+    // workspace or emulated loopback origins.
+    if (isEmulatedLoopbackRequest(request) || !isFetchSupportedScheme(request)) return null;
     const targetProxyUrl = buildProxyRequestURL(this.proxy, request.url, this.obscureURL);
     try {
       const proxyRequest = new Request(targetProxyUrl, request);
@@ -558,7 +571,7 @@ class ProxyNetworkEndpoint extends NetworkEndpoint {
     }
   }
   handleSyncRequest(request) {
-    if (isEmulatedLoopbackRequest(request) || new URL(request.url).protocol === 'file:') return null;
+    if (isEmulatedLoopbackRequest(request) || !isFetchSupportedScheme(request)) return null;
     const targetProxyUrl = buildProxyRequestURL(this.proxy, request.url, this.obscureURL);
     return performSynchronousNetworkRequest(request, targetProxyUrl);
   }
