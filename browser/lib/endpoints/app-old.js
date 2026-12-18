@@ -1347,7 +1347,7 @@
         function getFS() {
           const fsInstance = runtimeServices.fileSystem.instance;
           if (!fsInstance || typeof fsInstance.existsSync !== 'function') {
-            throw new Error("FileSystem Error: window.fileSystem is not ready or initialized.");
+            throw new Error("FileSystem Error: runtime filesystem is not ready or initialized.");
           }
           return fsInstance;
         }
@@ -9371,7 +9371,7 @@
      */
     async function resolveZipPath(absolutePath) {
       const filesystem = runtimeServices.fileSystem.instance;
-      if (!filesystem) throw new Error("FileSystem not found on window.fileSystem.");
+      if (!filesystem) throw new Error("Runtime filesystem is not initialized.");
 
       const root = String(runtimeServices.fileSystem.rootfolder)
         .replace(/^\/+|\/+$/g,'');
