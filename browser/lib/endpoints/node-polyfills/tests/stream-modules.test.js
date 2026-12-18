@@ -93,6 +93,32 @@ test('Readable autoDestroy closes the stream after its end event', async () => {
   assert.equal(readable.destroyed, true);
 });
 
+test('Readable does not auto-destroy an unconsumed empty stream at EOF', async () => {
+  const events = [];
+  const readable = new Readable({
+    autoDestroy: true,
+    read() {}
+  });
+
+  readable.on('end', () => events.push('end'));
+  readable.on('close', () => events.push('close'));
+  readable.push(null);
+
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(events, []);
+  assert.equal(readable._readableState.ended, true);
+  assert.equal(readable.readableEnded, false);
+  assert.equal(readable.destroyed, false);
+
+  const closed = new Promise(resolve => readable.once('close', resolve));
+  readable.resume();
+  await closed;
+
+  assert.deepEqual(events, ['end', 'close']);
+  assert.equal(readable.destroyed, true);
+});
+
 test('Duplex autoDestroy waits for both sides to finish', async () => {
   const duplex = new Duplex({
     autoDestroy: true,
