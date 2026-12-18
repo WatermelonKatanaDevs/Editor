@@ -3583,7 +3583,6 @@
     }
     async handleSocket(absoluteUrl, protocols) {
       if (!this.emulator) return null;
-
       return await this.emulator._handleNetworkSocket(absoluteUrl, protocols);
     }
   }
