@@ -93,6 +93,25 @@ test('Readable autoDestroy closes the stream after its end event', async () => {
   assert.equal(readable.destroyed, true);
 });
 
+test('Duplex autoDestroy waits for both sides to finish', async () => {
+  const duplex = new Duplex({
+    autoDestroy: true,
+    read() {
+      this.push(null);
+    },
+    write(chunk, encoding, callback) {
+      callback();
+    }
+  });
+
+  await collect(duplex);
+  assert.equal(duplex.destroyed, false);
+
+  await waitForFinish(duplex);
+  await new Promise(resolve => duplex.once('close', resolve));
+  assert.equal(duplex.destroyed, true);
+});
+
 test('Readable.from preserves iteration and readable buffering', async () => {
   const readable = Readable.from(['first', 'second']);
   assert.deepEqual(await collect(readable), ['first', 'second']);
