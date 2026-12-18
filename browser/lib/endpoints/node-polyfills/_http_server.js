@@ -144,6 +144,7 @@ class ServerResponse extends OutgoingMessage {
         },
         cancel() {
           response._responseCancelled = true;
+          response._bodyController = null;
           const callbacks = response._pendingWriteCallbacks.splice(0);
           for (const callback of callbacks) callback();
         }
