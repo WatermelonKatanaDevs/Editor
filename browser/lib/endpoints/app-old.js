@@ -7686,19 +7686,6 @@
       const BufferClass = polyfills.buffer.Buffer;
       const stream = polyfills.stream;
 
-      EventEmitter.prototype.emit = function(type, ...args) {
-        const listeners = this.rawListeners ? this.rawListeners(type) : [];
-        if (!listeners.length) {
-          if (type === 'error') {
-            const error = args[0] instanceof Error ? args[0] : new Error(args[0] == null ? 'Unhandled error event' : String(args[0]));
-            throw error;
-          }
-          return false;
-        }
-        for (const listener of listeners) listener.apply(this, args);
-        return true;
-      };
-
       BufferClass.compare = function(left, right) { return BufferClass.from(left).compare(right); };
       BufferClass.prototype.fill = function(value, start = 0, end = this.length, encoding) {
         if (typeof start === 'string') { encoding = start; start = 0; end = this.length; }
