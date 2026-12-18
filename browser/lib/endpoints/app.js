@@ -72,10 +72,24 @@
           if (data?.signal === undefined) requestData.signal = input.signal;
         }
 
-        // Fetch Request bodies are streams; materialize them before the Worker
-        // RPC so the host receives bytes rather than an empty plain object.
-        if (requestData.body && typeof requestData.body.getReader === 'function') {
-          requestData.body = await new Response(requestData.body).arrayBuffer();
+        // Normalize non-primitive BodyInit values before the Worker RPC.
+        // Blob, FormData, URLSearchParams, and ReadableStream are not plain
+        // enumerable objects and cannot be preserved by safeClone().
+        const body = requestData.body;
+        const isStreamBody = body && typeof body.getReader === 'function';
+        const isBinaryBody = body instanceof ArrayBuffer || ArrayBuffer.isView(body);
+        const isStructuredBody = typeof Blob === 'function' && body instanceof Blob ||
+          typeof FormData === 'function' && body instanceof FormData ||
+          body instanceof URLSearchParams ||
+          isStreamBody;
+
+        if (isStructuredBody && !isBinaryBody) {
+          const normalizedInit = isStreamBody
+            ? { ...requestData, duplex: 'half' }
+            : requestData;
+          const normalizedRequest = new Request(resolvedUrl, normalizedInit);
+          requestData.body = await normalizedRequest.arrayBuffer();
+          requestData.headers = Object.fromEntries(normalizedRequest.headers.entries());
         }
 
         const response = await nodeEmulator.network.request(
