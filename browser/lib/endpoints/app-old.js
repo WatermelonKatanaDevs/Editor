@@ -4317,35 +4317,6 @@
 
     // Complete browser-appropriate os and perf_hooks APIs, and validate HTTP headers.
     (function finalizeOsPerformanceAndHttp() {
-      const os = polyfills.os;
-      os.tmpdir ||= () => '/tmp';
-      os.homedir ||= () => '/home/user';
-      os.type ||= () => 'Browser';
-      os.endianness ||= () => {
-        const bytes = new Uint8Array(new Uint16Array([1]).buffer);
-        return bytes[0] === 1 ? 'LE' : 'BE';
-      };
-      os.availableParallelism ||= () => Math.max(1, Number(globalThis.navigator?.hardwareConcurrency) || 1);
-      os.machine ||= () => 'x64';
-      os.devNull = '/dev/null';
-      os.userInfo ||= () => ({
-        uid: 0,
-        gid: 0,
-        username: 'browser',
-        homedir: os.homedir(),
-        shell: null
-      });
-      os.constants ||= {};
-      os.constants.signals ||= {
-        SIGINT: 2, SIGTERM: 15, SIGKILL: 9, SIGQUIT: 3, SIGABRT: 6,
-        SIGHUP: 1, SIGPIPE: 13, SIGALRM: 14, SIGCHLD: 17
-      };
-      os.constants.errno ||= {
-        EACCES: 13, EADDRINUSE: 98, ECONNREFUSED: 111, EEXIST: 17,
-        EINVAL: 22, EISDIR: 21, ENOENT: 2, ENOTDIR: 20, EPERM: 1,
-        EPIPE: 32, ETIMEDOUT: 110
-      };
-
       const nativePerformance = globalThis.performance || null;
       const observers = new Set();
       const now = () => nativePerformance?.now?.() ?? Date.now();
@@ -6957,20 +6928,6 @@
               };
       }
 
-
-      // Additional OS metadata expected by packages.
-      const os = polyfills.os;
-      if (os) {
-        os.tmpdir ||= () => '/tmp';
-        os.homedir ||= () => '/home/user';
-        os.type ||= () => 'Browser';
-        os.endianness ||= () => {
-          const bytes = new Uint8Array(new Uint16Array([1]).buffer);
-          return bytes[0] === 1 ? 'LE' : 'BE';
-        };
-        os.availableParallelism ||= () => 1;
-        os.machine ||= () => 'x64';
-      }
 
       // Timers and promise-based stream modules.
       polyfills['stream/promises'] = polyfills.stream.promises;
