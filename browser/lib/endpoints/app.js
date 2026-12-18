@@ -5003,63 +5003,6 @@
       }
 
 
-      // Add the small assert subset to the legacy runtime, which previously had none.
-      if (!polyfills.assert) {
-        const assert = function(value, message) {
-          if (!value) {
-            const error = new Error(message || 'The expression evaluated to a falsy value.');
-            error.name = 'AssertionError';
-            error.code = 'ERR_ASSERTION';
-            error.actual = value;
-            error.expected = true;
-            throw error;
-          }
-        };
-        assert.ok = assert;
-        assert.equal = (actual, expected, message) => { if (actual != expected) throw new Error(message || 'Values are not equal.'); };
-        assert.notEqual = (actual, expected, message) => { if (actual == expected) throw new Error(message || 'Values are equal.'); };
-        assert.strictEqual = (actual, expected, message) => { if (!Object.is(actual, expected)) throw new Error(message || 'Values are not strictly equal.'); };
-        assert.notStrictEqual = (actual, expected, message) => { if (Object.is(actual, expected)) throw new Error(message || 'Values are strictly equal.'); };
-        assert.deepStrictEqual = (actual, expected, message) => {
-          const equal = (left, right, seen = new Map()) => {
-            if (Object.is(left, right)) return true;
-            if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
-            if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
-            if (seen.get(left) === right) return true;
-            seen.set(left, right);
-            const leftKeys = Reflect.ownKeys(left), rightKeys = Reflect.ownKeys(right);
-            return leftKeys.length === rightKeys.length && leftKeys.every(key =>
-              rightKeys.includes(key) && equal(left[key], right[key], seen)
-            );
-          };
-          if (!equal(actual, expected)) throw new Error(message || 'Values are not deeply equal.');
-        };
-        assert.throws = (callback, expected, message) => {
-          let thrown;
-          try { callback(); } catch (error) { thrown = error; }
-          if (!thrown) throw new Error(message || 'Missing expected exception.');
-          if (expected instanceof RegExp && !expected.test(thrown.message)) throw thrown;
-          if (typeof expected === 'function' && !(thrown instanceof expected)) throw thrown;
-          return thrown;
-        };
-        assert.rejects = async (value, expected) => {
-          try { await (typeof value === 'function' ? value() : value); }
-          catch (error) {
-            if (expected instanceof RegExp && !expected.test(error.message)) throw error;
-            if (typeof expected === 'function' && !(error instanceof expected)) throw error;
-            return error;
-          }
-          throw new Error('Missing expected rejection.');
-        };
-        assert.ifError = error => { if (error) throw error; };
-        assert.fail = message => { throw new Error(message || 'Failed'); };
-        assert.AssertionError = Error;
-        assert.strict = Object.assign(function(value, message) { if (!value) throw new Error(message || 'Assertion failed.'); }, assert);
-        assert.strict.equal = assert.strict.strictEqual;
-        assert.strict.notEqual = assert.strict.notStrictEqual;
-        polyfills.assert = assert;
-      }
-
       // Additional OS metadata expected by packages.
       const os = polyfills.os;
       if (os) {
