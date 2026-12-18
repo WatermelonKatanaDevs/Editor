@@ -3332,9 +3332,22 @@
           const requestData = { ...(data || {}) };
           delete requestData.signal;
 
+          let responseController = null;
+          let responseStreamCancelled = false;
+          let responseStreamFinished = false;
+          const getAbortError = () =>
+            signal?.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
           const cancelRequest = () => {
-            hostRpc('network.cancelRequest', { requestId }).catch(() => {});
+            responseStreamCancelled = true;
+            if (responseController) {
+              try { responseController.error(getAbortError()); } catch (_) {}
+            }
+            hostRpc('network.cancelRequest', {
+              requestId,
+              reason: String(getAbortError().message || getAbortError())
+            }).catch(() => {});
           };
+
           signal?.addEventListener('abort', cancelRequest, { once: true });
 
           try {
@@ -3346,21 +3359,73 @@
               type
             });
             if (signal?.aborted) {
-              throw signal.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+              cancelRequest();
+              throw getAbortError();
             }
-            if (!result) return null;
-            return new Response(result.body ?? null, {
+            if (!result) {
+              signal?.removeEventListener('abort', cancelRequest);
+              return null;
+            }
+
+            let responseBody = result.body ?? null;
+            if (result.streamId != null) {
+              const streamId = result.streamId;
+              responseBody = new ReadableStream({
+                start(controller) {
+                  responseController = controller;
+                },
+                async pull(controller) {
+                  if (responseStreamCancelled || signal?.aborted) return;
+                  try {
+                    const chunkResult = await hostRpc('network.readResponseStream', { streamId });
+                    if (responseStreamCancelled) return;
+                    if (chunkResult.done) {
+                      responseStreamFinished = true;
+                      responseController = null;
+                      signal?.removeEventListener('abort', cancelRequest);
+                      controller.close();
+                      return;
+                    }
+
+                    const chunk = chunkResult.chunk instanceof ArrayBuffer
+                      ? new Uint8Array(chunkResult.chunk)
+                      : new Uint8Array(chunkResult.chunk || []);
+                    controller.enqueue(chunk);
+                  } catch (error) {
+                    if (responseStreamCancelled) return;
+                    responseStreamFinished = true;
+                    responseController = null;
+                    signal?.removeEventListener('abort', cancelRequest);
+                    try { controller.error(signal?.aborted ? getAbortError() : error); } catch (_) {}
+                  }
+                },
+                cancel(reason) {
+                  if (responseStreamCancelled || responseStreamFinished) return;
+                  responseStreamCancelled = true;
+                  responseController = null;
+                  signal?.removeEventListener('abort', cancelRequest);
+                  hostRpc('network.cancelRequest', {
+                    requestId,
+                    reason: String(reason?.message || reason || '')
+                  }).catch(() => {});
+                }
+              });
+            } else {
+              signal?.removeEventListener('abort', cancelRequest);
+            }
+
+            return new Response(responseBody, {
               status: result.status,
               statusText: result.statusText,
               headers: result.headers || []
             });
           } catch (error) {
+            signal?.removeEventListener('abort', cancelRequest);
             if (signal?.aborted) {
-              throw signal.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+              cancelRequest();
+              throw getAbortError();
             }
             throw error;
-          } finally {
-            signal?.removeEventListener('abort', cancelRequest);
           }
         },
         dispatchEvent: (name, ...args) => postEvent('network', name, ...args)
