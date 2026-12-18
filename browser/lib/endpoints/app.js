@@ -237,7 +237,9 @@
           };
           const onAbort = () => {
             finish(reject, getAbortReason());
-            rpc('terminal.cancelReadLine', { requestId }).catch(() => {});
+            rpc('terminal.cancelReadLine', { requestId }).catch(error => {
+              console.error('Failed to cancel terminal input:', error);
+            });
           };
 
           if (signal?.aborted) {
@@ -3494,6 +3496,9 @@
       }
       if (typeof handler.requestInput !== 'function' || typeof handler.cancelInput !== 'function') {
         throw new TypeError('A terminal input handler must implement requestInput() and cancelInput().');
+      }
+      if (this._terminalInputHandler && this._terminalInputHandler !== handler) {
+        this._terminalInputHandler.cancelInput();
       }
       this._terminalInputHandler = handler;
       this._terminalInputOwner = owner ?? handler;
