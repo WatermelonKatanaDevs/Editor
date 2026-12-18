@@ -606,6 +606,7 @@
       ["http2", {"asset":"http2.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["https", {"asset":"https.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["inspector", {"asset":"inspector.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
+      ["inspector/promises", {"asset":"inspector/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["module", {"asset":"module.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["net", {"asset":"net.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["os", {"asset":"os.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
@@ -656,7 +657,6 @@
       ["_stream_writable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_tls_common", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_tls_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["inspector/promises", {"asset":"inspector/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
 ,
       ["sqlite", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}]
     ].map(([name, metadata]) => [name, Object.freeze({ name, ...metadata })]));
