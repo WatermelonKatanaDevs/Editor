@@ -3930,6 +3930,7 @@
       Object.assign(util.types, {
         isArgumentsObject: value => Object.prototype.toString.call(value) === '[object Arguments]',
         isArrayBuffer: value => value instanceof ArrayBuffer,
+        isArrayBufferView: value => ArrayBuffer.isView(value),
         isAnyArrayBuffer: value => value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer),
         isBigInt64Array: value => value instanceof BigInt64Array,
         isBigUint64Array: value => value instanceof BigUint64Array,
@@ -6190,6 +6191,7 @@
         isNativeError: value => value instanceof Error,
         isPromise: value => !!value && typeof value.then === 'function',
         isArrayBuffer: value => value instanceof ArrayBuffer,
+        isArrayBufferView: value => ArrayBuffer.isView(value),
         isTypedArray: value => {
           if (!ArrayBuffer.isView(value)) return false;
           const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
