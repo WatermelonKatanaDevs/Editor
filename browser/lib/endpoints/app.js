@@ -2561,21 +2561,22 @@
             // Instantiate our InterceptableWebSocket
             this._ws = new globalThis.WebSocket(wsUrl, 'tcp-tunnel');
             this._ws.binaryType = 'arraybuffer'; // Crucial for raw byte streams
+            const bindDomainCallback = callback => this.domain ? this.domain.bind(callback) : callback;
 
-            this._ws.onopen = () => {
+            this._ws.onopen = bindDomainCallback(() => {
               this.connecting = false;
               this._resetTimeout();
               this.emit('connect');
-              
+
               // Flush any data written while the connection was establishing
               while (this._pendingWrites.length > 0) {
                 const { chunk, callback } = this._pendingWrites.shift();
                 this._ws.send(chunk);
                 if (callback) callback();
               }
-            };
+            });
 
-            this._ws.onmessage = (e) => {
+            this._ws.onmessage = bindDomainCallback((e) => {
               let data = e.data;
               if (data instanceof ArrayBuffer) {
                 // Fallback to Uint8Array if Buffer isn't polyfilled globally
@@ -2584,16 +2585,16 @@
               this.bytesRead += data.length;
               this._resetTimeout();
               this.push(data); // Push into the Node stream readable buffer
-            };
+            });
 
-            this._ws.onclose = () => {
+            this._ws.onclose = bindDomainCallback(() => {
               this._ws = null;
               this.destroy();
-            };
+            });
 
-            this._ws.onerror = (err) => {
+            this._ws.onerror = bindDomainCallback((err) => {
               this.emit('error', err);
-            };
+            });
 
             return this;
           }
