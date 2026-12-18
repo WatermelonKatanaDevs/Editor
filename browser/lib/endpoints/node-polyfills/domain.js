@@ -39,21 +39,24 @@ function markDomainCallback(boundCallback, domain, originalCallback) {
 function createDomainCallback(domain, callback, preservePromiseRejections = false) {
   validateCallback(callback);
 
-  const boundCallback = function(...args) {
-    if (preservePromiseRejections) {
-      return domainContext.runInScope(domain, callback, this, args);
-    }
+  const boundCallback = preservePromiseRejections &&
+      typeof domainContext.bindPromiseHandler === 'function'
+    ? domainContext.bindPromiseHandler(domain, callback)
+    : function(...args) {
+      if (preservePromiseRejections) {
+        return domainContext.runInScope(domain, callback, this, args);
+      }
 
-    return domainContext.invokeCallback(
-      domain,
-      callback,
-      this,
-      args,
-      null,
-      callback,
-      true
-    );
-  };
+      return domainContext.invokeCallback(
+        domain,
+        callback,
+        this,
+        args,
+        null,
+        callback,
+        true
+      );
+    };
 
   return markDomainCallback(boundCallback, domain, callback);
 }
