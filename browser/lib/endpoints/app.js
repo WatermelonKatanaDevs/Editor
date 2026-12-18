@@ -652,7 +652,7 @@
       ["_stream_writable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_tls_common", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_tls_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-      ["inspector/promises", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
+      ["inspector/promises", {"asset":"inspector/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["test", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
       ["test/reporters", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
       ["sea", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}]
