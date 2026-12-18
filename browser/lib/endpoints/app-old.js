@@ -3927,6 +3927,15 @@
       };
 
       util.types ||= {};
+      const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+        Object.getPrototypeOf(Uint8Array.prototype),
+        Symbol.toStringTag
+      )?.get;
+      const isTypedArrayOfType = (value, typeName) => {
+        if (!ArrayBuffer.isView(value) || typeof typedArrayTagGetter !== 'function') return false;
+        const actualType = typedArrayTagGetter.call(value);
+        return typeName === undefined ? actualType !== undefined : actualType === typeName;
+      };
       Object.assign(util.types, {
         isArgumentsObject: value => Object.prototype.toString.call(value) === '[object Arguments]',
         isArrayBuffer: value => value instanceof ArrayBuffer,
@@ -3961,31 +3970,11 @@
         isRegExp: value => value instanceof RegExp,
         isNativeError: value => value instanceof Error,
         isPromise: value => !!value && typeof value.then === 'function',
-        isTypedArray: value => {
-          if (!ArrayBuffer.isView(value)) return false;
-          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-            Object.getPrototypeOf(Uint8Array.prototype),
-            Symbol.toStringTag
-          )?.get;
-          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) !== undefined;
-        },
-        isUint8Array: value => value instanceof Uint8Array,
-        isUint8ClampedArray: value => {
-          if (!ArrayBuffer.isView(value)) return false;
-          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-            Object.getPrototypeOf(Uint8Array.prototype),
-            Symbol.toStringTag
-          )?.get;
-          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) === 'Uint8ClampedArray';
-        },
-        isUint16Array: value => {
-          if (!ArrayBuffer.isView(value)) return false;
-          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-            Object.getPrototypeOf(Uint8Array.prototype),
-            Symbol.toStringTag
-          )?.get;
-          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) === 'Uint16Array';
-        },
+        isTypedArray: value => isTypedArrayOfType(value),
+        isUint8Array: value => isTypedArrayOfType(value, 'Uint8Array'),
+        isUint8ClampedArray: value => isTypedArrayOfType(value, 'Uint8ClampedArray'),
+        isUint16Array: value => isTypedArrayOfType(value, 'Uint16Array'),
+        isUint32Array: value => isTypedArrayOfType(value, 'Uint32Array'),
         isAsyncFunction: value => typeof value === 'function' && Object.prototype.toString.call(value) === '[object AsyncFunction]',
         isProxy: () => false
       });
