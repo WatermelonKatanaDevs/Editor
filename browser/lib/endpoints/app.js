@@ -4841,6 +4841,11 @@
           const isTypedArray = isView && !isDataView;
           const unitSize = isTypedArray ? buffer.BYTES_PER_ELEMENT : 1;
           const length = isTypedArray ? buffer.length : buffer.byteLength;
+          if (length * unitSize > 0x7fffffff) {
+            const error = new RangeError('"buffer" exceeds the maximum supported size.');
+            error.code = 'ERR_OUT_OF_RANGE';
+            throw error;
+          }
           const start = offset === undefined ? 0 : offset;
           if (!Number.isInteger(start) || start < 0 || start > length) {
             const error = new RangeError('"offset" is out of range.');
