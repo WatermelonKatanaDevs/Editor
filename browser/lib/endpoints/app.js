@@ -2686,7 +2686,9 @@
     let pendingHostContext = null;
     let nextHostRequestId = 1;
     let nextNetworkRequestId = 1;
+    let nextResponseStreamId = 1;
     const hostRequests = new Map();
+    const responseStreams = new Map();
 
     function applyWorkerHostContext(context) {
       if (!context || typeof context !== 'object') return false;
@@ -3166,15 +3168,76 @@
       return w;
     }
   
-    async function serializeResponse(response) {
+    function serializeResponse(response) {
       if (!response) return null;
-      const body = response.body ? await response.arrayBuffer() : null;
+
+      const streamId = response.body ? nextResponseStreamId++ : null;
+      if (streamId !== null) {
+        responseStreams.set(streamId, {
+          reader: response.body.getReader(),
+          ackResolve: null,
+          cancelled: false
+        });
+      }
+
       return {
         status: response.status,
         statusText: response.statusText,
         headers: Array.from(response.headers.entries()),
-        body
+        body: null,
+        streamId
       };
+    }
+
+    async function pumpResponseStream(streamId) {
+      const state = responseStreams.get(streamId);
+      if (!state) return;
+
+      try {
+        while (!state.cancelled) {
+          const result = await state.reader.read();
+          if (result.done) {
+            self.postMessage({ type: 'rpcStreamEnd', streamId });
+            return;
+          }
+
+          const value = result.value;
+          const bytes = value instanceof Uint8Array
+            ? value
+            : new Uint8Array(value);
+          const chunk = bytes.buffer.slice(
+            bytes.byteOffset,
+            bytes.byteOffset + bytes.byteLength
+          );
+
+          const acknowledged = await new Promise((resolve, reject) => {
+            state.ackResolve = resolve;
+            try {
+              self.postMessage({ type: 'rpcStreamChunk', streamId, chunk }, [chunk]);
+            } catch (error) {
+              state.ackResolve = null;
+              reject(error);
+            }
+          });
+          state.ackResolve = null;
+          if (!acknowledged) break;
+        }
+      } catch (error) {
+        if (!state.cancelled) {
+          try {
+            self.postMessage({
+              type: 'rpcStreamError',
+              streamId,
+              error: serializeThrown(error)
+            });
+          } catch (_) {}
+        }
+      } finally {
+        responseStreams.delete(streamId);
+        try {
+          state.reader.releaseLock();
+        } catch (_) {}
+      }
     }
   
     function serializeThrown(error) {
@@ -3410,6 +3473,24 @@
           else pending.reject(Object.assign(new Error(message.error?.message || 'Host RPC failed'), message.error || {}));
           return;
         }
+        if (message.type === 'rpcStreamAck') {
+          const state = responseStreams.get(message.streamId);
+          if (!state?.ackResolve) return;
+          const resolve = state.ackResolve;
+          state.ackResolve = null;
+          resolve(true);
+          return;
+        }
+        if (message.type === 'rpcStreamCancel') {
+          const state = responseStreams.get(message.streamId);
+          if (!state) return;
+          state.cancelled = true;
+          const resolve = state.ackResolve;
+          state.ackResolve = null;
+          resolve?.(false);
+          Promise.resolve(state.reader.cancel(message.reason || undefined)).catch(() => {});
+          return;
+        }
         if (message.type === 'hostContext') {
           applyWorkerHostContext(message.context);
           return;
@@ -3426,9 +3507,18 @@
         }
         if (message.type === 'rpc') {
           const value = await handleRpc(message);
-          const transfer = [];
-          if (value && value.body instanceof ArrayBuffer) transfer.push(value.body);
-          self.postMessage({ type: 'rpcResult', id: message.id, ok: true, value }, transfer);
+          self.postMessage({ type: 'rpcResult', id: message.id, ok: true, value });
+          if (value?.streamId != null) {
+            pumpResponseStream(value.streamId).catch(error => {
+              try {
+                self.postMessage({
+                  type: 'rpcStreamError',
+                  streamId: value.streamId,
+                  error: serializeThrown(error)
+                });
+              } catch (_) {}
+            });
+          }
           return;
         }
       } catch (error) {
