@@ -1294,7 +1294,7 @@
     await requireModule('punycode');
     await requireModule('events');
     const bufferModule = await requireModule('buffer');
-    globalThis.Buffer = bufferModule.Buffer;
+    if (!globalThis.Buffer) globalThis.Buffer = bufferModule.Buffer;
     await requireModule('stream');
     await requireModule('util');
     await requireModule('url');
