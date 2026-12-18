@@ -6616,116 +6616,6 @@
       polyfills['stream/promises'] = polyfills.stream.promises;
       polyfills['fs/promises'] = fs.promises;
       polyfills['util/types'] = polyfills.util.types || {};
-      polyfills['readline'] = (function() {
-        const readline = {};
-        function Interface(options = {}) {
-          EventEmitter.call(this);
-          this.input = options.input;
-          this.output = options.output;
-          this.terminal = !!options.terminal;
-          this.closed = false;
-          this._lineBuffer = '';
-          this._questionCallbacks = [];
-          this._onData = chunk => {
-            this._lineBuffer += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk, { stream: true });
-            const lines = this._lineBuffer.split(/\r?\n/);
-            this._lineBuffer = lines.pop();
-            for (const line of lines) {
-              this.emit('line', line);
-              const callback = this._questionCallbacks.shift();
-              if (callback) callback(line);
-            }
-          };
-          this._onEnd = () => { if (this._lineBuffer) this.emit('line', this._lineBuffer); this.close(); };
-          this.input?.on?.('data', this._onData);
-          this.input?.once?.('end', this._onEnd);
-        }
-        Object.setPrototypeOf(Interface.prototype, EventEmitter.prototype);
-        Interface.prototype.setPrompt = function(prompt) { this.promptText = String(prompt); };
-        Interface.prototype.prompt = function() { this.output?.write?.(this.promptText || '> '); };
-        Interface.prototype.question = function(query, callback) {
-          this.output?.write?.(String(query));
-          if (typeof callback === 'function') this._questionCallbacks.push(callback);
-        };
-        Interface.prototype.close = function() {
-          if (this.closed) return;
-          this.closed = true;
-          this.input?.removeListener?.('data', this._onData);
-          this.input?.removeListener?.('end', this._onEnd);
-          this.emit('close');
-        };
-        Interface.prototype.pause = function() { this.input?.pause?.(); return this; };
-        Interface.prototype.resume = function() { this.input?.resume?.(); return this; };
-        readline.Interface = Interface;
-        readline.createInterface = options => new Interface(options);
-        return readline;
-      })();
-      polyfills['readline/promises'] = (function() {
-        function getAbortReason(signal) {
-          if (signal && signal.reason !== undefined) return signal.reason;
-          const error = new Error('The operation was aborted.');
-          error.name = 'AbortError';
-          error.code = 'ABORT_ERR';
-          return error;
-        }
-
-        class Interface extends polyfills.readline.Interface {
-          question(query, options = {}) {
-            if (typeof query !== 'string') {
-              throw new TypeError('The "query" argument must be of type string.');
-            }
-            if (options === null || typeof options !== 'object') {
-              throw new TypeError('The "options" argument must be of type object.');
-            }
-            if (this.closed) return Promise.reject(new Error('The readline interface is closed.'));
-
-            const signal = options.signal;
-            if (signal != null && (
-              typeof signal.addEventListener !== 'function' ||
-              typeof signal.removeEventListener !== 'function'
-            )) {
-              throw new TypeError('The "options.signal" argument must be an AbortSignal.');
-            }
-            if (signal?.aborted) return Promise.reject(getAbortReason(signal));
-
-            return new Promise((resolve, reject) => {
-              let settled = false;
-              const onLine = answer => finish(resolve, answer);
-              const onClose = () => finish(reject, new Error('The readline interface closed before the question was answered.'));
-              const onAbort = () => finish(reject, getAbortReason(signal));
-
-              const cleanup = () => {
-                const callbacks = this._questionCallbacks || [];
-                const callbackIndex = callbacks.indexOf(onLine);
-                if (callbackIndex >= 0) callbacks.splice(callbackIndex, 1);
-                signal?.removeEventListener('abort', onAbort);
-                this.removeListener('close', onClose);
-              };
-              const finish = (callback, value) => {
-                if (settled) return;
-                settled = true;
-                cleanup();
-                callback(value);
-              };
-
-              this.once('close', onClose);
-              signal?.addEventListener('abort', onAbort, { once: true });
-              try {
-                super.question(query, onLine);
-                this.resume();
-              } catch (error) {
-                finish(reject, error);
-              }
-            });
-          }
-        }
-
-        return {
-          Interface,
-          createInterface: options => new Interface(options)
-        };
-      })();
-
       // Native browser crypto is secure; never substitute a fake digest.
       if (polyfills.crypto) {
         polyfills.crypto.webcrypto = globalThis.crypto;
@@ -7575,37 +7465,6 @@
         }
         require(specifier) { return createRequireSync(this.filename)(specifier); }
       };
-
-      // readline promises interfaces need a real async iterator over line events.
-      if (polyfills.readline?.Interface) {
-        polyfills.readline.Interface.prototype[Symbol.asyncIterator] = function() {
-          const input = this;
-          const queue = [];
-          const waiters = [];
-          let closed = input.closed;
-          input.on('line', line => {
-            if (waiters.length) waiters.shift()({ value: line, done: false });
-            else queue.push(line);
-          });
-          input.once('close', () => {
-            closed = true;
-            while (waiters.length) waiters.shift()({ value: undefined, done: true });
-          });
-          return {
-            next() {
-              if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
-              if (closed) return Promise.resolve({ value: undefined, done: true });
-              return new Promise(resolve => waiters.push(resolve));
-            },
-            return() {
-              input.close();
-              return Promise.resolve({ value: undefined, done: true });
-            },
-            [Symbol.asyncIterator]() { return this; }
-          };
-        };
-      }
-
 
       // child_process supports the runtime's virtual terminal, not host OS processes.
       function unsupportedProcessOperation(operation) {
@@ -8544,7 +8403,9 @@
       ['string_decoder', 'string_decoder.js'],
       ['timers', 'timers.js'],
       ['timers/promises', 'timers/promises.js'],
-      ['diagnostics_channel', 'diagnostics_channel.js']
+      ['diagnostics_channel', 'diagnostics_channel.js'],
+      ['readline', 'readline.js'],
+      ['readline/promises', 'readline/promises.js']
     ]);
     if (polyfills.module) {
       const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
