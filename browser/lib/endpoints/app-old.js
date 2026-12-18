@@ -705,10 +705,6 @@
         return module.exports;
       })();
 
-      /**
-       * fs polyfill
-       */
-      polyfills.fs = {};
 
 
 
@@ -1148,7 +1144,6 @@
     (function enhanceCorePolyfills() {
       const BufferClass = polyfills.buffer.Buffer;
       const path = polyfills.path;
-      const fs = polyfills.fs;
       const EventEmitter = polyfills.events;
 
             // The complete process API is loaded from the asset-backed process module.
@@ -1386,7 +1381,6 @@
 
     // Filesystem, utility, crypto and built-in module compatibility additions.
     (function completeRuntimePolyfills() {
-      const fs = polyfills.fs;
       const path = polyfills.path;
       const BufferClass = polyfills.buffer.Buffer;
       const stream = polyfills.stream;
@@ -1433,7 +1427,6 @@
     // Remaining common Node APIs and explicit compatibility boundaries.
     (function addCommonNodeModules() {
       const EventEmitter = polyfills.events;
-      const fs = polyfills.fs;
 
       // Timers and promise-based stream modules.
 
@@ -1732,7 +1725,6 @@
     // Finish frequently imported Node built-ins and expose unsupported host APIs explicitly.
     (function finishBuiltinCoverage() {
       const path = polyfills.path;
-      const fs = polyfills.fs;
       const util = polyfills.util;
 
       if (polyfills.url) {
@@ -3066,14 +3058,7 @@
     polyfills.domain = await requireModule('domain');
     polyfills.module = await requireModule('module');
     polyfills.child_process = await requireModule('child_process');
-    const extractedFs = await requireModule('fs');
-    const legacyFs = polyfills.fs;
-    if (legacyFs && legacyFs !== extractedFs) {
-      Object.setPrototypeOf(legacyFs, extractedFs);
-      extractedFs.applyTo(legacyFs);
-      Object.assign(extractedFs, legacyFs);
-    }
-    polyfills.fs = extractedFs;
+    await requireModule('fs');
     const extractedNet = await requireModule('net');
     const legacyNet = polyfills.net;
     const bootstrapSocket = legacyNet.Socket;
