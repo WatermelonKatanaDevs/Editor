@@ -193,8 +193,34 @@
       get active() {
         return activeDomain;
       },
+      setActive(domain) {
+        setActiveDomain(domain);
+      },
       runInScope(domain, callback, thisArg, args = []) {
         return runInDomainScope(domain, callback, thisArg, args);
+      },
+      invokeCallback(domain, callback, thisArg, args, emitter = null, bound = null, thrown = true) {
+        return invokeDomainCallback(domain, callback, thisArg, args, emitter, bound, thrown);
+      },
+      enter(domain) {
+        domainStack.push({ domain, previousDomain: activeDomain });
+        setActiveDomain(domain);
+      },
+      exit(domain) {
+        let frameIndex = -1;
+        for (let index = domainStack.length - 1; index >= 0; index--) {
+          if (domainStack[index].domain === domain) {
+            frameIndex = index;
+            break;
+          }
+        }
+        if (frameIndex === -1) {
+          if (activeDomain === domain) setActiveDomain(undefined);
+          return;
+        }
+        const previousDomain = frameIndex > 0 ? domainStack[frameIndex - 1].domain : undefined;
+        domainStack.length = frameIndex;
+        setActiveDomain(previousDomain);
       }
     });
     const runtimeBridgeAsyncContext = Object.freeze({
