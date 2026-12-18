@@ -204,6 +204,15 @@
 
     // --- Modular Polyfill Suite ---
     const polyfills = {};
+    const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(Uint8Array.prototype),
+      Symbol.toStringTag
+    )?.get;
+    const isTypedArrayOfType = (value, typeName) => {
+      if (!ArrayBuffer.isView(value) || typeof typedArrayTagGetter !== 'function') return false;
+      const actualType = typedArrayTagGetter.call(value);
+      return typeName === undefined ? actualType !== undefined : actualType === typeName;
+    };
 
     // Minimal synchronous AsyncResource support. The browser runtime does not
     // provide Node's async_hooks machinery, so this preserves resource identity
@@ -3980,15 +3989,6 @@
       };
 
       util.types ||= {};
-      const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-        Object.getPrototypeOf(Uint8Array.prototype),
-        Symbol.toStringTag
-      )?.get;
-      const isTypedArrayOfType = (value, typeName) => {
-        if (!ArrayBuffer.isView(value) || typeof typedArrayTagGetter !== 'function') return false;
-        const actualType = typedArrayTagGetter.call(value);
-        return typeName === undefined ? actualType !== undefined : actualType === typeName;
-      };
       Object.assign(util.types, {
         isArgumentsObject: value => Object.prototype.toString.call(value) === '[object Arguments]',
         isArrayBuffer: value => value instanceof ArrayBuffer,
@@ -6255,15 +6255,8 @@
         isPromise: value => !!value && typeof value.then === 'function',
         isArrayBuffer: value => value instanceof ArrayBuffer,
         isArrayBufferView: value => ArrayBuffer.isView(value),
-        isTypedArray: value => {
-          if (!ArrayBuffer.isView(value)) return false;
-          const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-            Object.getPrototypeOf(Uint8Array.prototype),
-            Symbol.toStringTag
-          )?.get;
-          return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) !== undefined;
-        },
-        isUint8Array: value => value instanceof Uint8Array,
+        isTypedArray: value => isTypedArrayOfType(value),
+        isUint8Array: value => isTypedArrayOfType(value, 'Uint8Array'),
         isMap: value => value instanceof Map,
         isSet: value => value instanceof Set
       };
