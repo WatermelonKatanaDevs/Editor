@@ -349,13 +349,71 @@
           this.domain = activeDomain;
         }
 
+        let defaultMaxListeners = 10;
+        const eventTargetMaxListeners = new WeakMap();
+
+        function validateMaxListeners(value, argumentName) {
+          if (typeof value !== 'number') {
+            const error = new TypeError(`The "${argumentName}" argument must be of type number. Received type ${typeof value}`);
+            error.code = 'ERR_INVALID_ARG_TYPE';
+            throw error;
+          }
+          if (Number.isNaN(value) || value < 0) {
+            const error = new RangeError(`The value of "${argumentName}" is out of range. It must be a non-negative number. Received ${value}`);
+            error.code = 'ERR_OUT_OF_RANGE';
+            throw error;
+          }
+        }
+
+        function isEventTarget(value) {
+          return typeof EventTarget === 'function' && value instanceof EventTarget;
+        }
+
+        Object.defineProperty(EventEmitter, 'defaultMaxListeners', {
+          enumerable: true,
+          configurable: true,
+          get: () => defaultMaxListeners,
+          set: value => {
+            validateMaxListeners(value, 'defaultMaxListeners');
+            defaultMaxListeners = value;
+          }
+        });
+
         EventEmitter.prototype.setMaxListeners = function(n) {
+          validateMaxListeners(n, 'setMaxListeners');
           this._maxListeners = n;
           return this;
         };
 
         EventEmitter.prototype.getMaxListeners = function() {
-          return this._maxListeners === undefined ? 10 : this._maxListeners;
+          return this._maxListeners === undefined ? EventEmitter.defaultMaxListeners : this._maxListeners;
+        };
+
+        EventEmitter.setMaxListeners = function(n = EventEmitter.defaultMaxListeners, ...eventTargets) {
+          validateMaxListeners(n, 'setMaxListeners');
+          if (eventTargets.length === 0) {
+            EventEmitter.defaultMaxListeners = n;
+            return;
+          }
+
+          for (const target of eventTargets) {
+            if (!(target instanceof EventEmitter) && !isEventTarget(target)) {
+              throw new TypeError('The "eventTargets" argument must contain only EventEmitter or EventTarget instances.');
+            }
+          }
+
+          for (const target of eventTargets) {
+            if (target instanceof EventEmitter) target.setMaxListeners(n);
+            else eventTargetMaxListeners.set(target, n);
+          }
+        };
+
+        EventEmitter.getMaxListeners = function(emitterOrTarget) {
+          if (emitterOrTarget instanceof EventEmitter) return emitterOrTarget.getMaxListeners();
+          if (isEventTarget(emitterOrTarget)) {
+            return eventTargetMaxListeners.get(emitterOrTarget) ?? EventEmitter.defaultMaxListeners;
+          }
+          throw new TypeError('The "emitterOrTarget" argument must be an EventEmitter or EventTarget instance.');
         };
 
         EventEmitter.prototype.on = function(type, listener) {
@@ -7189,7 +7247,6 @@
       };
       events.errorMonitor ||= Symbol('events.errorMonitor');
       events.captureRejectionSymbol ||= Symbol.for('nodejs.rejection');
-      events.defaultMaxListeners = 10;
 
       // Web-standard stream constructors are available natively in current browsers.
       polyfills['stream/web'] ||= {
