@@ -147,13 +147,64 @@
       get cwd() {
         return String(nodeEmulator.cwd || '/');
       },
-      get nodeEmulator() {
-        return nodeEmulator;
-      }
     });
     const runtimeServices = Object.freeze({
       fileSystem: fileSystemCapability,
       serverRegistry
+    });
+    // Private capability surface shared by extracted polyfill modules. It
+    // deliberately exposes services rather than the emulator/runtime object.
+    const runtimeBridgeNetwork = Object.freeze({
+      request(...args) {
+        const network = nodeEmulator.network;
+        if (!network || typeof network.request !== 'function') {
+          throw new Error('Runtime network capability is unavailable.');
+        }
+        return network.request(...args);
+      },
+      dispatchEvent(...args) {
+        const network = nodeEmulator.network;
+        if (!network || typeof network.dispatchEvent !== 'function') {
+          throw new Error('Runtime network event capability is unavailable.');
+        }
+        return network.dispatchEvent(...args);
+      }
+    });
+    const runtimeBridgeEvents = Object.freeze({
+      dispatch(...args) {
+        if (typeof nodeEmulator.dispatchEvent !== 'function') {
+          throw new Error('Runtime event dispatch capability is unavailable.');
+        }
+        return nodeEmulator.dispatchEvent(...args);
+      }
+    });
+    const runtimeBridgeModuleAssets = Object.freeze({
+      get baseUrl() {
+        return moduleAssetBaseUrl;
+      },
+      fetch(url, options) {
+        if (!fetchModuleAsset) {
+          throw new Error('Runtime module asset fetch capability is unavailable.');
+        }
+        return fetchModuleAsset(url, options);
+      }
+    });
+    const runtimeBridge = Object.freeze({
+      kind: 'worker',
+      fileSystem: fileSystemCapability,
+      serverRegistry,
+      network: runtimeBridgeNetwork,
+      events: runtimeBridgeEvents,
+      moduleAssets: runtimeBridgeModuleAssets,
+      get environment() {
+        return ENV_SETTINGS;
+      },
+      get domain() {
+        return domain;
+      },
+      get pathPrefix() {
+        return pathPrefix;
+      }
     });
     // Retain the historical global as a compatibility view of the same map.
     globalThis.activeServers = serverRegistryMap;
@@ -8163,8 +8214,10 @@
     // Private module IDs expose runtime-owned capabilities to extracted
     // polyfills without binding them to globals or nodeExecution's lexical scope.
     const internalRuntimeModules = new Map([
-      ['internal/filesystem', runtimeServices.fileSystem],
-      ['internal/server-registry', runtimeServices.serverRegistry]
+      ['editor:runtime-bridge', runtimeBridge],
+      // Compatibility aliases for modules migrated before the bridge landed.
+      ['internal/filesystem', runtimeBridge.fileSystem],
+      ['internal/server-registry', runtimeBridge.serverRegistry]
     ]);
     const builtinModuleAssets = new Map([
       ['querystring', 'querystring.js'],
