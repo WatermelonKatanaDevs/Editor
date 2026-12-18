@@ -4256,13 +4256,7 @@
 
       polyfills['fs/promises'] = fs.promises;
       polyfills['util/types'] = util.types;
-      polyfills.string_decoder = {
-        StringDecoder: class StringDecoder {
-          constructor(encoding = 'utf-8') { this.decoder = new TextDecoder(encoding); }
-          write(buffer) { return this.decoder.decode(buffer, { stream: true }); }
-          end(buffer) { return (buffer ? this.write(buffer) : '') + this.decoder.decode(); }
-        }
-      };
+
     })();
 
 
@@ -4879,13 +4873,7 @@
           yield: () => polyfills['timers/promises'].setImmediate()
         }
       };
-      polyfills.string_decoder ||= {
-        StringDecoder: class StringDecoder {
-          constructor(encoding = 'utf-8') { this.decoder = new TextDecoder(encoding); }
-          write(buffer) { return this.decoder.decode(buffer, { stream: true }); }
-          end(buffer) { return (buffer ? this.write(buffer) : '') + this.decoder.decode(); }
-        }
-      };
+
       polyfills.module ||= {
         createRequire: filename => createRequireSync(path.resolve(filename))
       };
@@ -9197,7 +9185,8 @@
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
       ['assert', 'assert.js'],
-      ['assert/strict', 'assert/strict.js']
+      ['assert/strict', 'assert/strict.js'],
+      ['string_decoder', 'string_decoder.js']
     ]);
     if (polyfills.module) {
       const builtinModules = [...new Set(polyfills.module.builtinModules || [])];
