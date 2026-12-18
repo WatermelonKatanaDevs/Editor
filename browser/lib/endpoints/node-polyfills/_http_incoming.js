@@ -4,6 +4,8 @@ const EventEmitter = require('events');
 const Stream = require('stream');
 
 class IncomingMessage extends Stream.Readable {
+  _read() {}
+
   constructor(url, method = 'GET', headers = {}, body = null, deferBodyEnd = false) {
     super();
 
