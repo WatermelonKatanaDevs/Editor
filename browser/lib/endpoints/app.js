@@ -3165,14 +3165,15 @@
       return w;
     }
   
-    function serializeResponse(response) {
+    async function serializeResponse(response) {
       if (!response) return null;
-      return response.arrayBuffer().then(async body => ({
+      const body = response.body ? await response.arrayBuffer() : null;
+      return {
         status: response.status,
         statusText: response.statusText,
         headers: Array.from(response.headers.entries()),
         body
-      }));
+      };
     }
   
     function serializeThrown(error) {
@@ -3284,7 +3285,7 @@
               throw signal.reason || Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
             }
             if (!result) return null;
-            return new Response(result.body, {
+            return new Response(result.body ?? null, {
               status: result.status,
               statusText: result.statusText,
               headers: result.headers || []
@@ -4008,7 +4009,7 @@
             payload.type || 'fetch'
           );
           if (!response) return null;
-          const body = await response.arrayBuffer();
+          const body = response.body ? await response.arrayBuffer() : null;
           return {
             status: response.status,
             statusText: response.statusText,
@@ -4087,7 +4088,7 @@
       };
       const result = await this._sendWorkerRpc('handleRequest', { request: plainRequest, type });
       if (!result) return null;
-      return new Response(result.body, { status: result.status, statusText: result.statusText, headers: result.headers || [] });
+      return new Response(result.body ?? null, { status: result.status, statusText: result.statusText, headers: result.headers || [] });
     }
 
     async _handleNetworkSocket(absoluteUrl, protocols) {
