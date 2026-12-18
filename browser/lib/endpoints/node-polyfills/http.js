@@ -16,7 +16,6 @@ module.exports = {
   validateHeaderValue: common.validateHeaderValue,
 
   Agent: agent.Agent,
-  globalAgent: agent.globalAgent,
 
   IncomingMessage: incoming.IncomingMessage,
   OutgoingMessage: outgoing.OutgoingMessage,
@@ -28,3 +27,14 @@ module.exports = {
   request: client.request,
   get: client.get
 };
+
+Object.defineProperty(module.exports, 'globalAgent', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    return agent.globalAgent;
+  },
+  set(value) {
+    agent.globalAgent = value;
+  }
+});
