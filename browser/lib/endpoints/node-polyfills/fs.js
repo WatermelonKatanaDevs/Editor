@@ -54,29 +54,6 @@ filesystem.ReadStream = ReadStream;
         if (typeof underlying.writeFileSync !== 'function') throw new Error('The workspace filesystem is read-only.');
         underlying.writeFileSync(resolvePhysicalPath(filePath), bytes);
       };
-      fs.mkdirSync = function(dirPath, options = {}) {
-        const underlying = getUnderlyingFS();
-        if (fs.existsSync(dirPath) && !options.recursive) throw fsError('EEXIST', 'mkdir', dirPath);
-        if (typeof underlying.mkdirSync !== 'function') throw new Error('Directory creation is unavailable.');
-        underlying.mkdirSync(resolvePhysicalPath(dirPath));
-      };
-      fs.unlinkSync = function(filePath) {
-        const underlying = getUnderlyingFS();
-        if (!fs.existsSync(filePath)) throw fsError('ENOENT', 'unlink', filePath);
-        if (typeof underlying.deleteFileSync !== 'function') throw new Error('File deletion is unavailable.');
-        underlying.deleteFileSync(resolvePhysicalPath(filePath));
-      };
-      fs.rmdirSync = function(dirPath, options = {}) {
-        const underlying = getUnderlyingFS();
-        if (typeof underlying.deleteDirectorySync !== 'function') throw new Error('Directory deletion is unavailable.');
-        const removed = underlying.deleteDirectorySync(resolvePhysicalPath(dirPath));
-        if (!removed && !options.recursive) throw fsError('ENOENT', 'rmdir', dirPath);
-      };
-      fs.rmSync = function(targetPath, options = {}) {
-        if (!fs.existsSync(targetPath)) { if (options.force) return; throw fsError('ENOENT', 'rm', targetPath); }
-        if (fs.statSync(targetPath).isDirectory()) return fs.rmdirSync(targetPath, { recursive: options.recursive !== false });
-        return fs.unlinkSync(targetPath);
-      };
       fs.renameSync = function(oldPath, newPath) {
         const underlying = getUnderlyingFS();
         if (!fs.existsSync(oldPath)) throw fsError('ENOENT', 'rename', oldPath);
@@ -187,91 +164,6 @@ filesystem.ReadStream = ReadStream;
         return error;
       }
 
-      const originalExistsSync = fs.existsSync.bind(fs);
-      fs.existsSync = function(filePath) {
-        try {
-          const underlying = getUnderlyingFS();
-          const physical = resolvePhysicalPath(filePath);
-          if (underlying.existsSync(physical) || underlying.isDirectorySync?.(physical)) return true;
-          return originalExistsSync(filePath);
-        } catch (_) { return false; }
-      };
-      fs.readdirSync = function(dirPath = '.', options = {}) {
-        if (typeof options === 'string') options = { encoding: options };
-        const underlying = getUnderlyingFS();
-        const physical = resolvePhysicalPath(dirPath);
-        const names = underlying.readdirSync?.(physical);
-        if (!names) {
-          const error = new Error("ENOENT: no such directory, scandir '" + dirPath + "'");
-          error.code = 'ENOENT';
-          error.syscall = 'scandir';
-          error.path = dirPath;
-          throw error;
-        }
-        const values = names.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-        if (!options.withFileTypes) return values;
-        return values.map(name => {
-          const fullPath = path.join(String(dirPath), name);
-          const directory = underlying.isDirectorySync?.(resolvePhysicalPath(fullPath)) || false;
-          return {
-            name, parentPath: String(dirPath), path: String(dirPath),
-            isFile: () => !directory, isDirectory: () => directory,
-            isBlockDevice: () => false, isCharacterDevice: () => false,
-            isSymbolicLink: () => false, isFIFO: () => false, isSocket: () => false
-          };
-        });
-      };
-
-      // Node's callback API is asynchronous. Keep callback execution outside
-      // the filesystem try/catch so exceptions thrown by user callbacks are
-      // not mistaken for filesystem failures or delivered a second time.
-      fs.readdir = function(dirPath, options, callback) {
-        if (typeof options === 'function') {
-          callback = options;
-          options = {};
-        } else if (options == null) {
-          options = {};
-        }
-        if (typeof callback !== 'function') {
-          throw new TypeError('The "callback" argument must be of type function.');
-        }
-        queueMicrotask(() => {
-          let entries;
-          try {
-            entries = fs.readdirSync(dirPath, options);
-          } catch (error) {
-            callback(error);
-            return;
-          }
-          callback(null, entries);
-        });
-      };
-      const originalStatSync = fs.statSync.bind(fs);
-      fs.statSync = function(filePath) {
-        const underlying = getUnderlyingFS();
-        const physical = resolvePhysicalPath(filePath);
-        if (underlying.isDirectorySync?.(physical)) {
-          const now = new Date();
-          return {
-            dev: 0, ino: 0, mode: 16877, nlink: 1, uid: 0, gid: 0, rdev: 0,
-            size: 0, blksize: 4096, blocks: 0, atime: now, mtime: now, ctime: now, birthtime: now,
-            isFile: () => false, isDirectory: () => true, isBlockDevice: () => false,
-            isCharacterDevice: () => false, isSymbolicLink: () => false, isFIFO: () => false, isSocket: () => false
-          };
-        }
-        const stats = originalStatSync(filePath);
-        stats.dev ??= 0; stats.nlink ??= 1; stats.blksize ??= 4096; stats.blocks ??= Math.ceil(stats.size / 512);
-        stats.atime ??= stats.mtime; stats.atimeMs ??= stats.atime?.getTime?.() || 0;
-        stats.mtimeMs ??= stats.mtime?.getTime?.() || 0; stats.ctimeMs ??= stats.ctime?.getTime?.() || 0;
-        stats.birthtimeMs ??= stats.birthtime?.getTime?.() || 0;
-        stats.isBlockDevice ||= () => false;
-        stats.isCharacterDevice ||= () => false;
-        stats.isSymbolicLink ||= () => false;
-        stats.isFIFO ||= () => false;
-        stats.isSocket ||= () => false;
-        return stats;
-      };
-      fs.lstatSync = fs.statSync;
       fs.rmdirSync = function(dirPath, options = {}) {
         const underlying = getUnderlyingFS();
         const physical = resolvePhysicalPath(dirPath);
@@ -308,27 +200,6 @@ filesystem.ReadStream = ReadStream;
       };
       fs.mkdirSync = function(dirPath, options = {}) {
         const underlying = getUnderlyingFS();
-        if (fs.existsSync(dirPath)) {
-          if (options.recursive) return undefined;
-          const error = new Error("EEXIST: file already exists, mkdir '" + dirPath + "'");
-          error.code = 'EEXIST';
-          throw error;
-        }
-        if (typeof underlying.mkdirSync !== 'function') throw new Error('Directory creation is unavailable.');
-        if (!options.recursive) {
-          const parent = path.dirname(path.resolve(dirPath));
-          if (parent !== '/' && !underlying.isDirectorySync?.(resolvePhysicalPath(parent))) {
-            const error = new Error("ENOENT: no such directory, mkdir '" + dirPath + "'");
-            error.code = 'ENOENT';
-            throw error;
-          }
-        }
-        underlying.mkdirSync(resolvePhysicalPath(dirPath));
-        return undefined;
-      };
-
-      fs.mkdirSync = function(dirPath, options = {}) {
-        const underlying = getUnderlyingFS();
         const physical = resolvePhysicalPath(dirPath);
         if (underlying.existsSync(physical) || underlying.isDirectorySync?.(physical)) {
           if (options.recursive && underlying.isDirectorySync?.(physical)) return undefined;
@@ -349,90 +220,6 @@ filesystem.ReadStream = ReadStream;
         if (!underlying.existsSync(physical)) throw createFSError('ENOENT', 'unlink', filePath);
         if (typeof underlying.deleteFileSync !== 'function') throw new Error('File deletion is unavailable.');
         if (!underlying.deleteFileSync(physical)) throw createFSError('ENOENT', 'unlink', filePath);
-      };
-
-      fs.createReadStream = function(filePath, options = {}) {
-        const output = new fs.ReadStream(filePath, options);
-        output.path = filePath;
-        output.bytesRead = 0;
-        output.closed = false;
-        output._read = function() {
-          if (output._readingFile || output.destroyed) return;
-          output._readingFile = true;
-          try {
-            if (!output._fileBytes) {
-              if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-                const error = new Error("ENOENT: no such file, open '" + filePath + "'");
-                error.code = 'ENOENT';
-                throw error;
-              }
-              output._fileBytes = BufferClass.from(fs.readFileSync(filePath));
-              output._fileOffset = Math.max(0, Number(options.start) || 0);
-              output._fileEnd = options.end == null ? output._fileBytes.length - 1 : Math.min(output._fileBytes.length - 1, Number(options.end));
-              queueMicrotask(() => { output.emit('open', null); output.emit('ready'); });
-            }
-            const chunkSize = Math.max(1, Number(options.highWaterMark) || 65536);
-            if (output._fileOffset > output._fileEnd) {
-              output.push(null);
-              output.closed = true;
-              queueMicrotask(() => output.emit('close'));
-              return;
-            }
-            const end = Math.min(output._fileEnd + 1, output._fileOffset + chunkSize);
-            let chunk = output._fileBytes.subarray(output._fileOffset, end);
-            output._fileOffset = end;
-            output.bytesRead += chunk.length;
-            if (options.encoding) chunk = chunk.toString(options.encoding);
-            output.push(chunk);
-          } catch (error) {
-            output.destroy(error);
-          } finally {
-            output._readingFile = false;
-          }
-        };
-        return output;
-      };
-      fs.openSync = function(filePath, flags = 'r') {
-        if (!fs.existsSync(filePath) && flags === 'r') {
-          const error = new Error("ENOENT: no such file, open '" + filePath + "'");
-          error.code = 'ENOENT';
-          throw error;
-        }
-        const descriptors = fs._descriptors || (fs._descriptors = new Map());
-        const fd = (fs._nextFd = (fs._nextFd || 100) + 1);
-        descriptors.set(fd, { path: filePath, flags: String(flags), position: 0 });
-        return fd;
-      };
-      fs.closeSync = function(fd) {
-        if (!fs._descriptors?.delete(fd)) {
-          const error = new Error('EBADF: bad file descriptor, close');
-          error.code = 'EBADF';
-          throw error;
-        }
-      };
-      fs.readSync = function(fd, buffer, offset = 0, length = buffer.length - offset, position = null) {
-        const descriptor = fs._descriptors?.get(fd);
-        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, read'); error.code = 'EBADF'; throw error; }
-        const data = BufferClass.from(fs.readFileSync(descriptor.path));
-        const start = position == null ? descriptor.position : position;
-        const count = Math.max(0, Math.min(length, data.length - start));
-        buffer.set(data.subarray(start, start + count), offset);
-        if (position == null) descriptor.position += count;
-        return count;
-      };
-      fs.writeSync = function(fd, data, offset, length, position) {
-        const descriptor = fs._descriptors?.get(fd);
-        if (!descriptor) { const error = new Error('EBADF: bad file descriptor, write'); error.code = 'EBADF'; throw error; }
-        const bytes = typeof data === 'string' ? BufferClass.from(data, typeof offset === 'string' ? offset : 'utf8') : BufferClass.from(data);
-        const source = typeof data === 'string' ? bytes : bytes.subarray(offset || 0, (offset || 0) + (length ?? bytes.length));
-        const current = fs.existsSync(descriptor.path) ? BufferClass.from(fs.readFileSync(descriptor.path)) : BufferClass.alloc(0);
-        const start = position == null ? descriptor.position : position;
-        const output = BufferClass.alloc(Math.max(current.length, start + source.length));
-        output.set(current);
-        output.set(source, start);
-        fs.writeFileSync(descriptor.path, output);
-        if (position == null) descriptor.position += source.length;
-        return source.length;
       };
 
       // Make callback-based APIs asynchronous and provide matching promise methods.
@@ -506,26 +293,6 @@ filesystem.ReadStream = ReadStream;
       const fs = filesystem;
       const BufferClass = require('buffer').Buffer;
       const util = require('util');
-
-      path.basename = function(input, suffix) {
-        let value = path.normalize(String(input || '.')).replace(/\/+$/g, '');
-        if (!value) return '/';
-        const base = value.slice(value.lastIndexOf('/') + 1);
-        return suffix && base.endsWith(suffix) ? base.slice(0, -suffix.length) : base;
-      };
-      path.dirname = function(input) {
-        const value = path.normalize(String(input || '.')).replace(/\/+$/g, '');
-        if (!value || value === '/') return value || '.';
-        const index = value.lastIndexOf('/');
-        if (index < 0) return '.';
-        if (index === 0) return '/';
-        return value.slice(0, index);
-      };
-      path.format = function(value = {}) {
-        const dir = value.dir || value.root || '';
-        const base = value.base || ((value.name || '') + (value.ext || ''));
-        return dir ? dir + (dir === value.root ? '' : path.sep) + base : base;
-      };
 
       // Descriptor-backed APIs. FileHandle methods remain asynchronous like Node's.
       const descriptors = fs._descriptors || (fs._descriptors = new Map());
@@ -946,7 +713,7 @@ filesystem.ReadStream = ReadStream;
         });
       };
       fs.createReadStream = function(filePath, options = {}) {
-        const output = new stream.Readable({
+        const output = new fs.ReadStream(filePath, {
           highWaterMark: options.highWaterMark || 65536,
           objectMode: false
         });
