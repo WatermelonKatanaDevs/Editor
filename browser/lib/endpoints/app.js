@@ -3056,7 +3056,7 @@
         }
 
         const end = size === Infinity ? data.byteLength : Math.min(data.byteLength, start + size);
-        return data.slice(start, end);
+        return data.subarray(start, end);
       }
       readFileSync(path, encoding) {
         const normalized = this._normalize(path);
