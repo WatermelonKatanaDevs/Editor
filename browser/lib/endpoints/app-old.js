@@ -75,6 +75,56 @@
     const domain = nodeEmulator.domain; 
     const rootfolder = nodeEmulator.rootfolder;
     const pathPrefix = nodeEmulator.pathPrefix || '/';
+    // Runtime capabilities are owned by this execution context and shared by
+    // endpoint dispatch and every Node polyfill loaded through the module loader.
+    const serverRegistryMap = new Map();
+    const serverRegistry = Object.freeze({
+      register(port, server) {
+        serverRegistryMap.set(String(port), server);
+        return server;
+      },
+      unregister(server) {
+        const ports = [];
+        for (const [port, registeredServer] of serverRegistryMap.entries()) {
+          if (registeredServer === server) {
+            serverRegistryMap.delete(port);
+            ports.push(port);
+          }
+        }
+        return ports;
+      },
+      get(port) {
+        return serverRegistryMap.get(String(port));
+      },
+      getListeningPorts() {
+        const ports = [];
+        for (const [port, server] of serverRegistryMap.entries()) {
+          if (server && server.listening) ports.push(String(port));
+        }
+        return ports;
+      }
+    });
+    const fileSystemCapability = Object.freeze({
+      get instance() {
+        return nodeEmulator.filesystem || globalThis.fileSystem || null;
+      },
+      get rootfolder() {
+        return String(nodeEmulator.rootfolder || rootfolder || '').replace(/^\/+|\/+$/g, '');
+      },
+      get cwd() {
+        return String(nodeEmulator.cwd || '/');
+      },
+      get nodeEmulator() {
+        return nodeEmulator;
+      }
+    });
+    const runtimeServices = Object.freeze({
+      fileSystem: fileSystemCapability,
+      serverRegistry
+    });
+    // Retain the historical global as a compatibility view of the same map.
+    window.activeServers = serverRegistryMap;
+
     ENV_SETTINGS.PWD = nodeEmulator.cwd || '/';
 
     function resolveWorkingPath(path = '.') {
@@ -125,7 +175,7 @@
     }
 
     // 1. Initialize Globals (Removed mockFileSystem per request)
-    window.activeServers = new Map(); // Active HTTP servers bound to ports/domains
+    // The active server map is owned by serverRegistry above.
     
     // Standard Node Globals
     window.global = window;
@@ -1295,7 +1345,7 @@
 
         // Dynamically retrieve the resolved FileSystem instance
         function getFS() {
-          const fsInstance = window.fileSystem;
+          const fsInstance = runtimeServices.fileSystem.instance;
           if (!fsInstance || typeof fsInstance.existsSync !== 'function') {
             throw new Error("FileSystem Error: window.fileSystem is not ready or initialized.");
           }
@@ -1319,7 +1369,7 @@
         }
 
         function getRootFolder() {
-          let root = (typeof rootfolder !== 'undefined' && rootfolder) ? rootfolder : '';
+          let root = runtimeServices.fileSystem.rootfolder;
           if (root && !root.startsWith('/')) root = '/' + root;
           if (root && !root.endsWith('/')) root = root + '/';
           return root;
@@ -1908,21 +1958,14 @@
             
             this.listening = true;
             this._port = Number(portNum) || 3000;
-            if (typeof activeServers !== 'undefined' && activeServers.set) {
-              activeServers.set(portNum, this);
-            }
+            serverRegistry.register(portNum, this);
             try { nodeEmulator?.dispatchEvent?.('serverstart', this, portNum); } catch (_) {}
             if (cb) cb();
             return this;
           }
 
           close(cb) {
-            const ports = [];
-            if (typeof activeServers !== 'undefined' && activeServers?.entries) {
-              for (const [port, server] of activeServers.entries()) {
-                if (server === this) { activeServers.delete(port); ports.push(port); }
-              }
-            }
+            const ports = serverRegistry.unregister(this);
             this.listening = false;
             try { nodeEmulator?.dispatchEvent?.('serverclose', this, ports[0] ?? null); } catch (_) {}
             if (cb) cb();
@@ -2649,9 +2692,7 @@
             const portNum = typeof port === 'number' || typeof port === 'string' ? String(port) : '3000';
             
             this.listening = true;
-            if (typeof activeServers !== 'undefined' && activeServers.set) {
-              activeServers.set(portNum, this);
-            }
+            serverRegistry.register(portNum, this);
             try { nodeEmulator?.dispatchEvent?.('serverstart', this, portNum); } catch (_) {}
             if (cb) cb();
             return this;
@@ -4135,12 +4176,7 @@
             : null;
         };
         Server.prototype.close = function(callback) {
-          const ports = [];
-          if (typeof activeServers !== 'undefined' && activeServers?.entries) {
-            for (const [port, server] of activeServers.entries()) {
-              if (server === this) { activeServers.delete(port); ports.push(port); }
-            }
-          }
+          const ports = serverRegistry.unregister(this);
           this.listening = false;
           try { nodeEmulator?.dispatchEvent?.('serverclose', this, ports[0] ?? null); } catch (_) {}
           if (callback) callback();
@@ -6150,13 +6186,13 @@
 
       // Expose the operations supported by the in-memory workspace filesystem.
       const getUnderlyingFS = () => {
-        const instance = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+        const instance = runtimeServices.fileSystem.instance;
         if (!instance) throw new Error('The workspace filesystem is not initialized.');
         return instance;
       };
       const resolvePhysicalPath = input => {
         const virtual = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
-        const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' : (globalThis.nodeEmulator?.rootfolder || '')).replace(/^\/+|\/+$/g, '');
+        const root = String(runtimeServices.fileSystem.rootfolder).replace(/^\/+|\/+$/g, '');
         return root && virtual !== root && !virtual.startsWith(root + '/') ? root + '/' + virtual : virtual;
       };
       function fsError(code, syscall, input) {
@@ -6536,13 +6572,13 @@
       const stream = polyfills.stream;
 
       const getUnderlyingFS = () => {
-        const instance = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+        const instance = runtimeServices.fileSystem.instance;
         if (!instance) throw new Error('The workspace filesystem is not initialized.');
         return instance;
       };
       const resolvePhysicalPath = input => {
         const virtual = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
-        const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' : (globalThis.nodeEmulator?.rootfolder || '')).replace(/^\/+|\/+$/g, '');
+        const root = String(runtimeServices.fileSystem.rootfolder).replace(/^\/+|\/+$/g, '');
         return root && virtual !== root && !virtual.startsWith(root + '/') ? root + '/' + virtual : virtual;
       };
       const originalExistsSync = fs.existsSync.bind(fs);
@@ -7607,7 +7643,7 @@
         options ||= {};
         const watcher = new polyfills.events();
         const snapshot = () => {
-          const underlying = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+          const underlying = runtimeServices.fileSystem.instance;
           if (!underlying) return new Map();
           const prefix = resolvePhysicalPath(targetPath);
           const directory = underlying.isDirectorySync?.(prefix);
@@ -7617,9 +7653,9 @@
           return new Map(files.map(file => [file, underlying.getModifiedTime?.(file) || 0]));
         };
         let previous = snapshot();
-        let currentRevision = (globalThis.fileSystem || globalThis.nodeEmulator?.filesystem)?.revision || 0;
+        let currentRevision = (runtimeServices.fileSystem.instance)?.revision || 0;
         const timer = globalThis.setInterval(() => {
-          const underlying = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+          const underlying = runtimeServices.fileSystem.instance;
           if (!underlying || (underlying.revision || 0) === currentRevision) return;
           currentRevision = underlying.revision || 0;
           const next = snapshot();
@@ -7821,7 +7857,7 @@
 
       // Read exact files from the workspace; never turn a directory into its index.html.
       fs.readFileSync = function(filePath, options) {
-        const underlying = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+        const underlying = runtimeServices.fileSystem.instance;
         if (!underlying) throw new Error('The workspace filesystem is not initialized.');
         const physicalPath = resolvePhysicalPath(filePath);
         const raw = underlying.readFileSync(physicalPath, 'binary');
@@ -7905,7 +7941,7 @@
 
       // Correct stat/readdir behavior for directories and provide bounded read streams.
       const underlyingFS = () => {
-        const instance = globalThis.fileSystem || globalThis.nodeEmulator?.filesystem;
+        const instance = runtimeServices.fileSystem.instance;
         if (!instance) throw new Error('The workspace filesystem is not initialized.');
         return instance;
       };
@@ -9287,9 +9323,18 @@
       }
     })();
 
+    // Private module IDs expose runtime-owned capabilities to extracted
+    // polyfills without binding them to globals or nodeExecution's lexical scope.
+    const internalRuntimeModules = new Map([
+      ['internal/filesystem', runtimeServices.fileSystem],
+      ['internal/server-registry', runtimeServices.serverRegistry]
+    ]);
+
     function getBuiltinPolyfill(specifier) {
-      // Strip optional 'node:' prefix (e.g. 'node:path' -> 'path')
+      // Resolve private runtime capabilities before public Node built-ins.
       const cleanSpecifier = specifier.startsWith('node:') ? specifier.slice(5) : specifier;
+      const internalModule = internalRuntimeModules.get(cleanSpecifier);
+      if (internalModule) return internalModule;
 
       if (typeof polyfills !== 'undefined' && polyfills[cleanSpecifier]) {
         return polyfills[cleanSpecifier];
@@ -9329,10 +9374,10 @@
      * File System Reader over JSZip
      */
     async function resolveZipPath(absolutePath) {
-      const filesystem = window.fileSystem;
+      const filesystem = runtimeServices.fileSystem.instance;
       if (!filesystem) throw new Error("FileSystem not found on window.fileSystem.");
 
-      const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' : '')
+      const root = String(runtimeServices.fileSystem.rootfolder)
         .replace(/^\/+|\/+$/g,'');
 
       let virtualPath = normalizePath(String(absolutePath || '/'));
@@ -9481,7 +9526,7 @@
         return location;
       }
 
-      const filesystem = window.fileSystem;
+      const filesystem = runtimeServices.fileSystem.instance;
 
       if (resolvedPath.endsWith('.json')) {
         const jsonText = filesystem.readFileSync(location.zipPath, 'utf8');
@@ -9701,9 +9746,7 @@
       // Find the active HTTP server.
       // Checks process.env.PORT first, falls back to 443 (as defined in your script), then 3000
       const envPort = typeof process !== 'undefined' && process.env ? process.env.PORT : null;
-      const server = typeof activeServers !== 'undefined' ? 
-        (activeServers.get(String(envPort)) || activeServers.get('443') || activeServers.get('3000')) 
-        : null;
+      const server = serverRegistry.get(String(envPort)) || serverRegistry.get('443') || serverRegistry.get('3000');
       return server;
     };
 
@@ -10380,6 +10423,7 @@
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
+    return runtimeServices;
   };
 
   class NodeEndpoint extends NetworkEndpoint {
