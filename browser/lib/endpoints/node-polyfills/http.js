@@ -124,8 +124,6 @@ class Server extends EventEmitter {
     super();
     if (requestListener) this.on('request', requestListener);
     this.listening = false;
-    this.timeout = 0;
-    this._port = null;
   }
 
   listen(port, host, callback) {
@@ -173,7 +171,7 @@ class Server extends EventEmitter {
   }
 
   closeAllConnections() {
-    return this.close();
+    this.close();
   }
 
   closeIdleConnections() {}
