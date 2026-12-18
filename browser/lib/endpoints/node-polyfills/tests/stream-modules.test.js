@@ -11,7 +11,7 @@ const InternalWritable = require('../_stream_writable');
 const InternalDuplex = require('../_stream_duplex');
 const InternalTransform = require('../_stream_transform');
 const InternalPassThrough = require('../_stream_passthrough');
-const wrapLegacyStream = require('../_stream_wrap');
+const wrapLegacyStream = require('../_stream_legacy_wrap');
 const stream = require('../stream');
 
 const {
