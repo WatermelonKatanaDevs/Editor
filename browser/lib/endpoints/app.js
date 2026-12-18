@@ -8296,6 +8296,7 @@
           return typeof typedArrayTagGetter === 'function' && typedArrayTagGetter.call(value) !== undefined;
         },
         isUint8Array: value => value instanceof Uint8Array,
+        isAsyncFunction: value => typeof value === 'function' && Object.prototype.toString.call(value) === '[object AsyncFunction]',
         isProxy: () => false
       });
 
