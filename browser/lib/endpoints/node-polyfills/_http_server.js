@@ -188,6 +188,24 @@ class ServerResponse extends OutgoingMessage {
     }
   }
 
+  _destroy(error, callback) {
+    const streamError = error || Object.assign(
+      new Error('HTTP response was destroyed before completion.'),
+      { code: 'ERR_STREAM_PREMATURE_CLOSE' }
+    );
+
+    if (this._bodyController) {
+      try {
+        this._bodyController.error(streamError);
+      } catch (_) {}
+      this._bodyController = null;
+    }
+
+    const callbacks = this._pendingWriteCallbacks.splice(0);
+    for (const pendingCallback of callbacks) pendingCallback(streamError);
+    callback(error);
+  }
+
   _final(callback) {
     try {
       if (this.socket) this.socket.writable = false;
