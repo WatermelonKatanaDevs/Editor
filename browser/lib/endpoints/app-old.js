@@ -219,7 +219,12 @@
     });
     const runtimeBridgeModuleSystem = Object.freeze({
       createRequire(filename) {
-        return createRequireSync(pathModule.resolve(filename));
+        const requestedPath = String(filename ?? '');
+        const currentDirectory = globalThis.process?.cwd?.() || nodeEmulator.cwd || '/';
+        const absolutePath = requestedPath.startsWith('/')
+          ? requestedPath
+          : `${currentDirectory}/${requestedPath}`;
+        return createRequireSync(normalizeNodePath(absolutePath));
       },
       isBuiltin(specifier) {
         const cleanSpecifier = String(specifier).replace(/^node:/, '');
@@ -382,7 +387,6 @@
 
     // --- Modular Polyfill Suite ---
     // Runtime-owned Node context is exposed to built-ins through editor:runtime-bridge.
-    let pathModule = null;
     let httpModule = null;
     let netModule = null;
     let activeDomain = null;
@@ -946,7 +950,10 @@
         throw err;
       }
 
-      return cached.moduleObj.exports !== undefined ? cached.moduleObj.exports : cached.exports;
+      const moduleExports = cached.moduleObj.exports !== undefined ? cached.moduleObj.exports : cached.exports;
+      if (resolvedPath === 'node:http') httpModule = moduleExports;
+      else if (resolvedPath === 'node:net') netModule = moduleExports;
+      return moduleExports;
     }
 
     /**
@@ -962,26 +969,7 @@
       return executeModuleSync(location.resolvedPath);
     }
 
-    // Load built-ins before runtime endpoint handlers bind to their constructors.
-    pathModule = await requireModule('path');
-    await requireModule('punycode');
-    await requireModule('events');
-    const bufferModule = await requireModule('buffer');
-    if (!globalThis.Buffer) globalThis.Buffer = bufferModule.Buffer;
-    await requireModule('stream');
-    await requireModule('util');
-    await requireModule('url');
-    await requireModule('crypto');
-    await requireModule('perf_hooks');
-    await requireModule('zlib');
-    globalThis.process = await requireModule('process');
-    await requireModule('async_hooks');
-    await requireModule('domain');
-    await requireModule('module');
-    await requireModule('child_process');
-    netModule = await requireModule('net');
-    httpModule = await requireModule('http');
-    await requireModule('https');
+    // Built-in assets are fetched and evaluated by the entrypoint dependency loader on demand.
 
 
     window.getServer = function(urlObj) {
@@ -1010,6 +998,7 @@
       if (!server) {
         return null;
       }
+      if (!httpModule) httpModule = await requireModule('http');
       // ==========================================
       // 2. HANDLE STANDARD HTTP/EXPRESS TRAFFIC
       // ==========================================
@@ -1045,6 +1034,8 @@
       if (!server) {
         return null;
       }
+      if (!httpModule) httpModule = await requireModule('http');
+      if (!netModule) netModule = await requireModule('net');
 
       let handshakeCompleted = false;
       let upgradeFinished = false;
