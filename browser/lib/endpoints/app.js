@@ -231,6 +231,23 @@
         return AsyncResource;
       }
     });
+    const runtimeBridgeModuleSystem = Object.freeze({
+      createRequire(filename) {
+        return createRequireSync(polyfills.path.resolve(filename));
+      },
+      isBuiltin(specifier) {
+        const cleanSpecifier = String(specifier).replace(/^node:/, '');
+        return !internalRuntimeModules.has(cleanSpecifier) &&
+          (!!getBuiltinPolyfill(cleanSpecifier) || builtinModuleAssets.has(cleanSpecifier));
+      },
+      get builtinModules() {
+        const modules = Object.keys(polyfills);
+        const netIndex = modules.indexOf('net');
+        if (netIndex === -1) modules.push(...builtinModuleAssets.keys());
+        else modules.splice(netIndex, 0, ...builtinModuleAssets.keys());
+        return [...new Set(modules)];
+      }
+    });
     const runtimeBridge = Object.freeze({
       kind: 'worker',
       fileSystem: fileSystemCapability,
@@ -240,6 +257,7 @@
       moduleAssets: runtimeBridgeModuleAssets,
       domainContext: runtimeBridgeDomainContext,
       asyncContext: runtimeBridgeAsyncContext,
+      moduleSystem: runtimeBridgeModuleSystem,
       get environment() {
         return ENV_SETTINGS;
       },
@@ -4410,9 +4428,7 @@
         }
       }
 
-      polyfills.module ||= {
-        createRequire: filename => createRequireSync(path.resolve(filename))
-      };
+      // The module builtin is loaded from its asset-backed implementation after bootstrap.
       polyfills.perf_hooks ||= {
         performance: globalThis.performance,
         PerformanceObserver: globalThis.PerformanceObserver
@@ -5388,28 +5404,7 @@
       const Readable = polyfills.stream.Readable;
       const Writable = polyfills.stream.Writable;
 
-      // module.createRequire must use the same resolver and cache as ordinary require().
-      polyfills.module ||= {};
-      polyfills.module.createRequire = filename => createRequireSync(polyfills.path.resolve(filename));
-      polyfills.module.isBuiltin = specifier => {
-        const cleanSpecifier = String(specifier).replace(/^node:/, '');
-        return !internalRuntimeModules.has(cleanSpecifier) &&
-          (!!getBuiltinPolyfill(cleanSpecifier) || builtinModuleAssets.has(cleanSpecifier));
-      };
-      polyfills.module.builtinModules = Object.keys(polyfills);
-      polyfills.module.syncBuiltinESMExports ||= function() {};
-      polyfills.module.Module ||= class Module {
-        constructor(id = '') {
-          this.id = id;
-          this.filename = id;
-          this.exports = {};
-          this.loaded = false;
-          this.children = [];
-          this.parent = null;
-          this.paths = [];
-        }
-        require(specifier) { return createRequireSync(this.filename)(specifier); }
-      };
+      // The module builtin is provided by the extracted module.
 
       // child_process supports the runtime's virtual terminal, not host OS processes.
       function unsupportedProcessOperation(operation) {
@@ -8014,6 +8009,7 @@
       ['domain', 'domain.js'],
       ['net', 'net.js'],
       ['http', 'http.js'],
+      ['module', 'module.js'],
       ['os', 'os.js'],
       ['tty', 'tty.js'],
       ['vm', 'vm.js'],
@@ -9605,6 +9601,7 @@
     polyfills.process = await requireModule('process');
     polyfills.async_hooks = await requireModule('async_hooks');
     polyfills.domain = await requireModule('domain');
+    polyfills.module = await requireModule('module');
 
     // Initialize app defaults
     console.log("Node Simulator environment loaded. Use terminalCommand('node index.js') to start.");
