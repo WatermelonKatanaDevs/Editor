@@ -4606,7 +4606,11 @@
       }
       this._networkRequestControllers.clear();
       for (const state of this._networkResponseStreams.values()) {
-        Promise.resolve(state.reader.cancel(networkAbortError)).catch(() => {});
+        Promise.resolve(state.reader.cancel(networkAbortError))
+          .catch(() => {})
+          .finally(() => {
+            try { state.reader.releaseLock(); } catch (_) {}
+          });
       }
       this._networkResponseStreams.clear();
       try { window.__nodeEmulatorInstances?.delete(this); } catch (_) {}
