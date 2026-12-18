@@ -69,6 +69,7 @@
           if (data?.headers === undefined) {
             requestData.headers = Object.fromEntries(new Headers(input.headers || {}).entries());
           }
+          if (data?.body === undefined) requestData.body = inputBody;
           if (data?.signal === undefined) requestData.signal = input.signal;
         }
 
