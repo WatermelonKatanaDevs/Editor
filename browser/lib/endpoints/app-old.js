@@ -6227,6 +6227,217 @@
 
       // Keep methods from the earlier util implementation and fill common gaps.
       const util = polyfills.util;
+      util.parseArgs ||= function parseArgs(config = {}) {
+        if (config === null || typeof config !== 'object') {
+          throw new TypeError('The "config" argument must be of type object.');
+        }
+      
+        const args = config.args === undefined ? (polyfills.process?.argv || []).slice(2) : config.args;
+        const options = config.options === undefined ? {} : config.options;
+        const strict = config.strict === undefined ? true : config.strict;
+        const allowPositionals = config.allowPositionals === undefined ? !strict : config.allowPositionals;
+        const allowNegative = config.allowNegative === undefined ? false : config.allowNegative;
+        const includeTokens = config.tokens === undefined ? false : config.tokens;
+      
+        const invalidType = (name, expected, received) => {
+          const error = new TypeError(`The "${name}" argument must be ${expected}. Received ${typeof received}.`);
+          error.code = 'ERR_INVALID_ARG_TYPE';
+          throw error;
+        };
+        const parseError = (code, message) => {
+          const error = new TypeError(message);
+          error.code = code;
+          return error;
+        };
+      
+        if (!Array.isArray(args)) invalidType('args', 'an instance of Array', args);
+        if (!options || typeof options !== 'object' || Array.isArray(options)) invalidType('options', 'of type object', options);
+        if (typeof strict !== 'boolean') invalidType('strict', 'of type boolean', strict);
+        if (typeof allowPositionals !== 'boolean') invalidType('allowPositionals', 'of type boolean', allowPositionals);
+        if (typeof allowNegative !== 'boolean') invalidType('allowNegative', 'of type boolean', allowNegative);
+        if (typeof includeTokens !== 'boolean') invalidType('tokens', 'of type boolean', includeTokens);
+      
+        const definitions = Object.create(null);
+        const shortOptions = new Map();
+        for (const [name, definition] of Object.entries(options)) {
+          if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
+            invalidType(`options.${name}`, 'of type object', definition);
+          }
+          if (definition.type !== 'boolean' && definition.type !== 'string') {
+            const error = new TypeError(`The "options.${name}.type" property must be ('string|boolean'). Received ${String(definition.type)}.`);
+            error.code = 'ERR_INVALID_ARG_TYPE';
+            throw error;
+          }
+          if (definition.multiple !== undefined && typeof definition.multiple !== 'boolean') {
+            invalidType(`options.${name}.multiple`, 'of type boolean', definition.multiple);
+          }
+          if (definition.short !== undefined) {
+            if (typeof definition.short !== 'string') invalidType(`options.${name}.short`, 'of type string', definition.short);
+            if (definition.short.length !== 1) {
+              const error = new TypeError(`The property 'options.${name}.short' must be a single character. Received '${definition.short}'.`);
+              error.code = 'ERR_INVALID_ARG_VALUE';
+              throw error;
+            }
+            if (!shortOptions.has(definition.short)) shortOptions.set(definition.short, name);
+          }
+          if (Object.prototype.hasOwnProperty.call(definition, 'default')) {
+            const defaultValue = definition.default;
+            if (definition.multiple) {
+              if (!Array.isArray(defaultValue)) invalidType(`options.${name}.default`, 'an instance of Array', defaultValue);
+              if (defaultValue.some(value => typeof value !== definition.type)) invalidType(`options.${name}.default`, `an array of ${definition.type}`, defaultValue);
+            } else if (typeof defaultValue !== definition.type) {
+              invalidType(`options.${name}.default`, `of type ${definition.type}`, defaultValue);
+            }
+          }
+          definitions[name] = definition;
+        }
+      
+        const values = Object.create(null);
+        const seenOptions = new Set();
+        const positionals = [];
+        const tokens = [];
+        for (const [name, definition] of Object.entries(definitions)) {
+          if (Object.prototype.hasOwnProperty.call(definition, 'default')) {
+            values[name] = Array.isArray(definition.default) ? [...definition.default] : definition.default;
+          }
+        }
+      
+        const optionLabel = (name, rawName, definition, includeValue = false) => {
+          let label = rawName;
+          if (includeValue && definition?.short) label = `-${definition.short}, --${name}`;
+          return `Option '${label}${includeValue ? ' <value>' : ''}'`;
+        };
+        const unknownOption = rawName => parseError(
+          'ERR_PARSE_ARGS_UNKNOWN_OPTION',
+          `Unknown option '${rawName}'${allowPositionals ? `. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- "${rawName}"` : ''}`
+        );
+        const setValue = (name, definition, value) => {
+          if (!seenOptions.has(name)) {
+            seenOptions.add(name);
+            if (definition?.multiple) values[name] = [];
+          }
+          if (definition?.multiple) {
+            if (!Array.isArray(values[name])) values[name] = [];
+            values[name].push(value);
+          } else {
+            values[name] = value;
+          }
+        };
+        const addPositional = (value, index) => {
+          if (!allowPositionals) {
+            throw parseError('ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL', `Unexpected argument '${value}'. This command does not take positional arguments`);
+          }
+          positionals.push(value);
+          if (includeTokens) tokens.push({ kind: 'positional', index, value });
+        };
+        const parseOption = (name, rawName, index, inlineValue, optionValue, negated = false) => {
+          const definition = definitions[name];
+          if (!definition && strict) throw unknownOption(rawName);
+      
+          const type = definition?.type || (inlineValue ? 'string' : 'boolean');
+          if (negated && definition && type !== 'boolean' && strict) {
+            throw unknownOption(rawName);
+          }
+      
+          let value;
+          if (negated) {
+            if (inlineValue) {
+              throw parseError('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `${optionLabel(name, rawName.replace(/^--no-/, '--'), definition)} does not take an argument`);
+            }
+            value = false;
+          } else if (type === 'boolean') {
+            if (inlineValue) {
+              throw parseError('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `${optionLabel(name, rawName, definition)} does not take an argument`);
+            }
+            value = true;
+          } else if (inlineValue) {
+            value = optionValue;
+          } else {
+            const next = args[index + 1];
+            if (typeof next !== 'string') {
+              if (!strict) {
+                value = true;
+                setValue(name, definition, value);
+                if (includeTokens) tokens.push({ kind: 'option', name, rawName, index });
+                return { value, consumed: false };
+              }
+              throw parseError('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `${optionLabel(name, rawName, definition, true)} argument missing`);
+            }
+            if (strict && next !== '-' && next.startsWith('-')) {
+              const label = rawName.length === 2 && rawName[0] === '-' ? rawName : `--${name}`;
+              throw parseError('ERR_PARSE_ARGS_INVALID_OPTION_VALUE', `Option '${label}' argument is ambiguous.`);
+            }
+            value = next;
+            setValue(name, definition, value);
+            if (includeTokens) tokens.push({ kind: 'option', name, rawName, index, value, inlineValue: false });
+            return { value, consumed: true };
+          }
+      
+          setValue(name, definition, value);
+          if (includeTokens) {
+            const token = { kind: 'option', name, rawName, index };
+            if (negated) {
+              token.value = undefined;
+              token.inlineValue = undefined;
+            } else if (type === 'string' && inlineValue) {
+              token.value = value;
+              token.inlineValue = true;
+            } else if (type === 'string' && !negated) {
+              token.value = value;
+              token.inlineValue = false;
+            }
+            tokens.push(token);
+          }
+          return { value, consumed: false };
+        };
+      
+        for (let index = 0; index < args.length; index++) {
+          const arg = args[index];
+          if (typeof arg !== 'string') invalidType(`args[${index}]`, 'of type string', arg);
+      
+          if (arg === '--') {
+            if (includeTokens) tokens.push({ kind: 'option-terminator', index });
+            for (let rest = index + 1; rest < args.length; rest++) addPositional(args[rest], rest);
+            break;
+          }
+      
+          if (arg.startsWith('--') && arg.length > 2) {
+            const equals = arg.indexOf('=');
+            const rawName = equals === -1 ? arg : arg.slice(0, equals);
+            let name = rawName.slice(2);
+            const inlineValue = equals !== -1;
+            const optionValue = inlineValue ? arg.slice(equals + 1) : undefined;
+            let negated = false;
+            if (allowNegative && !inlineValue && name.startsWith('no-')) {
+              name = name.slice(3);
+              negated = true;
+            }
+            const result = parseOption(name, rawName, index, inlineValue, optionValue, negated);
+            if (result.consumed) index++;
+            continue;
+          }
+      
+          if (arg.startsWith('-') && arg !== '-') {
+            const group = arg.slice(1);
+            for (let offset = 0; offset < group.length; offset++) {
+              const rawName = '-' + group[offset];
+              const name = shortOptions.get(group[offset]) || group[offset];
+              const definition = definitions[name];
+              const remainder = group.slice(offset + 1);
+              const inlineValue = !!definition && definition.type === 'string' && remainder.length > 0;
+              const result = parseOption(name, rawName, index, inlineValue, inlineValue ? remainder : undefined);
+              if (result.consumed) index++;
+              if (definition?.type === 'string') break;
+            }
+            continue;
+          }
+      
+          addPositional(arg, index);
+        }
+      
+        return includeTokens ? { values, positionals, tokens } : { values, positionals };
+      }
+
       util.callbackify = util.callbackify || function(fn) {
         return function(...args) {
           const callback = args.pop();
