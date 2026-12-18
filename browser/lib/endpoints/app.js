@@ -8263,6 +8263,7 @@
         isArrayBuffer: value => value instanceof ArrayBuffer,
         isArrayBufferView: value => ArrayBuffer.isView(value),
         isAnyArrayBuffer: value => value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer),
+        isSharedArrayBuffer: value => typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer,
         isBigInt64Array: value => value instanceof BigInt64Array,
         isBigUint64Array: value => value instanceof BigUint64Array,
         isBooleanObject: value => value instanceof Boolean,
