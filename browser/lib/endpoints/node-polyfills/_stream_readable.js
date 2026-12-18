@@ -627,6 +627,7 @@ Readable.prototype[Symbol.asyncIterator] = function asyncIterator() {
     source.removeListener('data', onData);
     source.removeListener('end', onEnd);
     source.removeListener('error', onError);
+    source.removeListener('close', onClose);
   };
 
   const settleWaiters = () => {
@@ -655,21 +656,30 @@ Readable.prototype[Symbol.asyncIterator] = function asyncIterator() {
     settleWaiters();
     cleanup();
   };
+  const onClose = () => {
+    if (!ended && !failure) {
+      ended = true;
+      settleWaiters();
+    }
+    cleanup();
+  };
 
   source.on('data', onData);
   source.once('end', onEnd);
   source.once('error', onError);
+  source.once('close', onClose);
 
   return {
     next() {
+      if (returned) return Promise.resolve({ value: undefined, done: true });
       if (queued.length) {
         const value = queued.shift();
-        if (!returned && !ended) source.resume();
+        if (!ended) source.resume();
         return Promise.resolve({ value, done: false });
       }
 
       if (failure) return Promise.reject(failure);
-      if (ended || returned) return Promise.resolve({ value: undefined, done: true });
+      if (ended) return Promise.resolve({ value: undefined, done: true });
 
       return new Promise((resolve, reject) => {
         waiters.push({ resolve, reject });
@@ -679,16 +689,36 @@ Readable.prototype[Symbol.asyncIterator] = function asyncIterator() {
 
     return() {
       returned = true;
-      cleanup();
-      source.pause();
+      queued.length = 0;
       settleWaiters();
-      return Promise.resolve({ value: undefined, done: true });
+      source.pause();
+
+      if (ended || source._closeEmitted) {
+        cleanup();
+        return Promise.resolve({ value: undefined, done: true });
+      }
+
+      return new Promise(resolve => {
+        const complete = () => {
+          cleanup();
+          resolve({ value: undefined, done: true });
+        };
+
+        source.once('close', complete);
+        if (!source.destroyed) source.destroy();
+        else if (source._closeEmitted) complete();
+      });
     },
 
     throw(error) {
       returned = true;
-      cleanup();
-      source.destroy(error);
+      queued.length = 0;
+      failure = error;
+      settleWaiters();
+
+      if (!source.destroyed) source.destroy(error);
+      else cleanup();
+
       return Promise.reject(error);
     },
 
