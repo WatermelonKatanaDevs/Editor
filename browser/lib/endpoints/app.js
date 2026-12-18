@@ -657,8 +657,6 @@
       ["_stream_writable", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_tls_common", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
       ["_tls_wrap", {"asset":null,"prefix":"optional","implementation":"unsupported","deprecated":false}],
-,
-      ["sqlite", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}]
     ].map(([name, metadata]) => [name, Object.freeze({ name, ...metadata })]));
 
     // Node freezes Module.builtinModules after deriving it from the public
