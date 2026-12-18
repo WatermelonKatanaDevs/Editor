@@ -5753,8 +5753,7 @@
 
       function resolvePhysicalPath(input) {
         const virtualPath = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
-        const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' :
-          (globalThis.nodeEmulator?.rootfolder || '')).replace(/^\/+|\/+$/g, '');
+        const root = String(runtimeServices.fileSystem.rootfolder).replace(/^\/+|\/+$/g, '');
         return root && virtualPath !== root && !virtualPath.startsWith(root + '/') ?
           root + '/' + virtualPath : virtualPath;
       }
@@ -6142,8 +6141,7 @@
 
       function resolvePhysicalPath(input) {
         const virtualPath = path.resolve(String(input ?? '.')).replace(/^\/+/, '');
-        const root = String(typeof rootfolder !== 'undefined' ? rootfolder || '' :
-          (globalThis.nodeEmulator?.rootfolder || '')).replace(/^\/+|\/+$/g, '');
+        const root = String(runtimeServices.fileSystem.rootfolder).replace(/^\/+|\/+$/g, '');
         return root && virtualPath !== root && !virtualPath.startsWith(root + '/') ?
           root + '/' + virtualPath : virtualPath;
       }
