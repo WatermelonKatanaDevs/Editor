@@ -5,6 +5,18 @@ const EventEmitter = require('events');
 const Stream = require('stream');
 const BufferClass = require('buffer').Buffer;
 
+function bindPromiseHandler(callback, domain = runtimeBridge.domainContext.active) {
+  if (!domain) return callback;
+
+  if (typeof runtimeBridge.domainContext.bindPromiseHandler === 'function') {
+    return runtimeBridge.domainContext.bindPromiseHandler(domain, callback);
+  }
+
+  return function(...args) {
+    return runtimeBridge.domainContext.runInScope(domain, callback, this, args);
+  };
+}
+
 const http = module.exports = {};
 
 http.METHODS = [
@@ -525,7 +537,8 @@ class ClientRequest extends Stream.Writable {
     this.headersSent = true;
     callback();
 
-    Promise.resolve(requestPromise).then(response => {
+    const requestDomain = runtimeBridge.domainContext.active;
+    const onResponse = bindPromiseHandler(response => {
       const incoming = new http.IncomingMessage(
         requestURL.pathname + requestURL.search,
         method,
@@ -569,9 +582,12 @@ class ClientRequest extends Stream.Writable {
         incoming.push(null);
       });
       bodyStream.once('error', error => incoming.destroy(error));
-    }).catch(error => {
+    }, requestDomain);
+    const onError = bindPromiseHandler(error => {
       if (!this.destroyed) this.emit('error', error);
-    });
+    }, requestDomain);
+
+    Promise.resolve(requestPromise).then(onResponse).catch(onError);
   }
 }
 
