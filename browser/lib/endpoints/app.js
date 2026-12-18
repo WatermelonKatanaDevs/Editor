@@ -1818,6 +1818,7 @@
         try {
           server.emit('request', req, res);
         } catch (error) {
+          res.destroy(error);
           reject(error);
         }
       });
