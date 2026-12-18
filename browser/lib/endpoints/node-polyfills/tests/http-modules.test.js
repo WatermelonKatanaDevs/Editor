@@ -223,6 +223,28 @@ test('HTTP classes inherit from the shared stream polyfill constructors', () => 
   );
 });
 
+test('IncomingMessage preserves binary request bodies', async () => {
+  const loader = createRuntimeLoader();
+  const { IncomingMessage } = loader.load('_http_incoming');
+  const expected = Buffer.from([0, 1, 127, 128, 254, 255]);
+  const incoming = new IncomingMessage(
+    '/upload',
+    'POST',
+    { 'content-type': 'application/octet-stream' },
+    new Uint8Array(expected)
+  );
+  const chunks = [];
+
+  incoming.on('data', chunk => chunks.push(Buffer.from(chunk)));
+  await new Promise((resolve, reject) => {
+    incoming.once('end', resolve);
+    incoming.once('error', reject);
+  });
+
+  assert.deepEqual(Buffer.concat(chunks), expected);
+  assert.equal(incoming.complete, true);
+});
+
 test('shared header validation is exposed and used by outgoing messages', () => {
   const loader = createRuntimeLoader();
   const { common, http } = assertModuleIdentities(loader);
