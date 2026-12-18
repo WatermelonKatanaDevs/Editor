@@ -17,6 +17,44 @@ function base64ToText(base64) {
     return new TextDecoder('utf-8').decode(bytes);
   } catch (e) { return atob(base64); }
 }
+
+async function readResponseTextBounded(response, maxBytes = 16 * 1024 * 1024) {
+  if (!response?.body) return '';
+  const contentLength = Number(response.headers?.get?.('content-length')) || 0;
+  if (contentLength > maxBytes) return null;
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+
+      const chunk = result.value instanceof Uint8Array
+        ? result.value
+        : new Uint8Array(result.value);
+      if (totalBytes + chunk.byteLength > maxBytes) {
+        try { await reader.cancel(); } catch (_) {}
+        return null;
+      }
+
+      chunks.push(chunk);
+      totalBytes += chunk.byteLength;
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  } finally {
+    try { reader.releaseLock(); } catch (_) {}
+  }
+}
 window.textToBase64 = textToBase64;
 window.base64ToText = base64ToText;
 
@@ -368,8 +406,15 @@ class Network extends EventHandler {
       response.request_type = type;
       if (type === 'import' || type === 'script[src]' || type === 'link[rel=stylesheet]' || type === 'link[rel="stylesheet"]') {
         try {
-          Object.defineProperty(response,'__devtoolsSourceTextPromise',{value:response.clone().text().catch(()=>null),configurable:true});
-        } catch(e) {}
+          const contentLength = Number(response.headers.get('content-length')) || 0;
+          const sourceTextPromise = contentLength > 16 * 1024 * 1024
+            ? Promise.resolve(null)
+            : readResponseTextBounded(response.clone(), 16 * 1024 * 1024).catch(() => null);
+          Object.defineProperty(response, '__devtoolsSourceTextPromise', {
+            value: sourceTextPromise,
+            configurable: true
+          });
+        } catch (error) {}
       }
     }
     this.dispatchEvent('requestend',response,request,type);
