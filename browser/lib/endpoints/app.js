@@ -1920,10 +1920,14 @@
             size: 0,
             data: String(code) + " " + String(reason || "")
           });
-          postSocketEvent(mockBackend, 'close', code, reason);
-          if (typeof mockBackend._onClose === 'function') {
-            mockBackend._onClose(code, reason);
-          }
+          // Preserve frame ordering: sendToClient queues any final close
+          // frame first, so the browser must observe it before the close event.
+          setTimeout(() => {
+            postSocketEvent(mockBackend, 'close', code, reason);
+            if (typeof mockBackend._onClose === 'function') {
+              mockBackend._onClose(code, reason);
+            }
+          }, 0);
           if (typeof mockBackend._onTransportClose === 'function') {
             mockBackend._onTransportClose();
           }
