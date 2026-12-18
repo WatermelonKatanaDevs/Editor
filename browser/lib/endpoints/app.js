@@ -3593,12 +3593,12 @@
       let urlObject = null;
       try { urlObject = new URL(absoluteUrl); } catch (_) {}
       const hostname = String(urlObject?.hostname || '')
-        .replace(/^\\[|\\]$/g, '')
+        .replace(/^\[|\]$/g, '')
         .toLowerCase();
       const isLoopback = hostname === 'localhost' ||
         hostname.endsWith('.localhost') ||
         hostname === '::1' ||
-        /^127(?:\\.\\d{1,3}){3}$/.test(hostname);
+        /^127(?:\.\d{1,3}){3}$/.test(hostname);
 
       if (isLoopback) {
         console.warn('[NodeEndpoint] No Node server accepted the local WebSocket URL.', {
