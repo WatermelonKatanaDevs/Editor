@@ -3583,7 +3583,32 @@
     }
     async handleSocket(absoluteUrl, protocols) {
       if (!this.emulator) return null;
-      return await this.emulator._handleNetworkSocket(absoluteUrl, protocols);
+
+      const socket = await this.emulator._handleNetworkSocket(absoluteUrl, protocols);
+      if (socket) return socket;
+
+      // A local URL is expected to resolve through this runtime. Report the
+      // endpoint state when no in-process server claims it, rather than letting
+      // the browser's native socket and remote proxy fail silently afterward.
+      let urlObject = null;
+      try { urlObject = new URL(absoluteUrl); } catch (_) {}
+      const hostname = String(urlObject?.hostname || '')
+        .replace(/^\\[|\\]$/g, '')
+        .toLowerCase();
+      const isLoopback = hostname === 'localhost' ||
+        hostname.endsWith('.localhost') ||
+        hostname === '::1' ||
+        /^127(?:\\.\\d{1,3}){3}$/.test(hostname);
+
+      if (isLoopback) {
+        console.warn('[NodeEndpoint] No Node server accepted the local WebSocket URL.', {
+          url: String(absoluteUrl || ''),
+          domain: this.emulator.domain,
+          activePorts: Array.from(this.emulator._serverState?.keys?.() || [])
+        });
+      }
+
+      return null;
     }
   }
 
