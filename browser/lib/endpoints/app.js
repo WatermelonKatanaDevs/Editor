@@ -655,8 +655,18 @@
       ["inspector/promises", {"asset":"inspector/promises.js","prefix":"optional","implementation":"polyfill","deprecated":false}],
       ["test", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
       ["test/reporters", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
-      ["sea", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}]
+      ["sea", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}],
+      ["sqlite", {"asset":null,"prefix":"required","implementation":"unsupported","deprecated":false}]
     ].map(([name, metadata]) => [name, Object.freeze({ name, ...metadata })]));
+
+    // Node freezes Module.builtinModules after deriving it from the public
+    // builtin registry. Prefix-only IDs are recognized by isBuiltin(), but
+    // must not appear in this list.
+    const builtinModuleNames = Object.freeze(
+      [...builtinRegistry.values()]
+        .filter(entry => entry.prefix !== 'required')
+        .map(entry => entry.name)
+    );
 
     // These are private runtime capabilities, not public Node.js builtins.
     // Keep their IDs out of builtinModules() and module.isBuiltin().
@@ -745,9 +755,7 @@
     }
 
     function getBuiltinModuleNames() {
-      return [...builtinRegistry.values()]
-        .filter(entry => entry.prefix !== 'required')
-        .map(entry => entry.name);
+      return builtinModuleNames;
     }
 
     function createUnsupportedBuiltinError(entry, member = '') {
@@ -798,13 +806,25 @@
     // remain lazily fetched. Return an asset-backed builtin only after it has
     // entered the module cache; unsupported registry entries return their shim.
     function getBuiltinModuleExports(specifier) {
+      if (typeof specifier !== 'string') {
+        throw new TypeError('The "id" argument must be of type string.');
+      }
+
       const entry = resolveBuiltinEntry(specifier);
       if (!entry) return undefined;
       if (entry.implementation === 'unsupported') return getUnsupportedBuiltin(entry);
 
-      const cached = moduleCache.get('node:' + entry.name);
-      if (!cached) return undefined;
-      return executeModuleSync('node:' + entry.name);
+      const resolvedPath = 'node:' + entry.name;
+      const cached = moduleCache.get(resolvedPath);
+      if (!cached) {
+        // Builtin source assets are fetched during startup, never from this
+        // synchronous API. A missing cache entry is a loader invariant failure.
+        const error = new Error(`Node.js builtin '${specifier}' was not preloaded before synchronous lookup.`);
+        error.code = 'ERR_BUILTIN_MODULE_NOT_PRELOADED';
+        throw error;
+      }
+
+      return executeModuleSync(resolvedPath);
     }
 
 
@@ -2285,6 +2305,15 @@
         
         try {
           console.logText(`Starting Node process for ${entryFile}...`);
+
+          // process.getBuiltinModule() is synchronous by contract. Load each
+          // implemented builtin asset into the shared module cache before any
+          // user code can call it; the getter itself never fetches or awaits.
+          for (const entry of builtinRegistry.values()) {
+            if (entry.implementation !== 'polyfill') continue;
+            await preloadModule(`node:${entry.name}`, entryFile);
+          }
+
           await requireModule(entryFile);
           console.logText(`Process finished execution scope.`);
         } catch (e) {
