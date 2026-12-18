@@ -1911,6 +1911,8 @@
         },
 
         closeClient: function(code = 1000, reason = "") {
+          if (mockBackend._closed) return;
+          mockBackend._closed = true;
           nodeEmulator.network.dispatchEvent('websocket',absoluteUrl,{
             status: code,
             contentType: 'text/plain',
@@ -1922,6 +1924,39 @@
           if (typeof mockBackend._onClose === 'function') {
             mockBackend._onClose(code, reason);
           }
+          if (typeof mockBackend._onTransportClose === 'function') {
+            mockBackend._onTransportClose();
+          }
+        },
+
+        onClientClose: function(code = 1000, reason = "") {
+          if (mockBackend._closed) return;
+          const reasonText = String(reason || "");
+          const encoder = new TextEncoder();
+          let reasonBytes = encoder.encode(reasonText);
+          while (reasonBytes.byteLength > 123 && reasonText.length) {
+            reasonBytes = encoder.encode(reasonText.slice(0, -1));
+          }
+          const payload = new Uint8Array(2 + reasonBytes.byteLength);
+          payload[0] = (Number(code) >>> 8) & 0xff;
+          payload[1] = Number(code) & 0xff;
+          payload.set(reasonBytes, 2);
+
+          const mask = new Uint8Array(4);
+          if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+            crypto.getRandomValues(mask);
+          } else {
+            for (let i = 0; i < mask.length; i++) mask[i] = Math.floor(Math.random() * 256);
+          }
+
+          const frame = new Uint8Array(6 + payload.byteLength);
+          frame[0] = 0x88;
+          frame[1] = 0x80 | payload.byteLength;
+          frame.set(mask, 2);
+          for (let i = 0; i < payload.byteLength; i++) {
+            frame[6 + i] = payload[i] ^ mask[i & 3];
+          }
+          mockBackend.onClientMessage(frame);
         },
 
         onClientMessage: function(msg) {
@@ -2237,6 +2272,9 @@
       }
 
       const serverSideSocket = new ServerSideSocket();
+      serverSideSocket.once('close', () => {
+        mockBackend.closeClient(1006, 'Server-side WebSocket transport closed');
+      });
       const nativeSocketEmit = serverSideSocket.emit.bind(serverSideSocket);
       serverSideSocket.emit = function(type, ...args) {
         if (type === 'data' || type === 'error') {
@@ -3265,6 +3303,7 @@
           if (!backend) return null;
           const socketId = runtime.nextSocketId++;
           backend.__socketId = socketId;
+          backend._onTransportClose = () => runtime.sockets.delete(socketId);
           runtime.sockets.set(socketId, backend);
           return { socketId };
         }
@@ -3283,8 +3322,10 @@
         case 'socket.closeClient': {
           const backend = runtime.sockets.get(message.payload.socketId);
           if (!backend) return false;
-          backend.closeClient(message.payload.code, message.payload.reason);
-          runtime.sockets.delete(message.payload.socketId);
+          if (typeof backend.onClientClose !== 'function') {
+            throw new Error('The virtual WebSocket backend cannot receive client close frames.');
+          }
+          backend.onClientClose(message.payload.code, message.payload.reason);
           return true;
         }
         case 'getServerState': {
