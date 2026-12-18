@@ -4028,6 +4028,11 @@
         isUint8ClampedArray: value => isTypedArrayOfType(value, 'Uint8ClampedArray'),
         isUint16Array: value => isTypedArrayOfType(value, 'Uint16Array'),
         isUint32Array: value => isTypedArrayOfType(value, 'Uint32Array'),
+        isGeneratorFunction: value => {
+          if (typeof value !== 'function') return false;
+          const source = Function.prototype.toString.call(value);
+          return /^(?:async\\s+)?function\\s*\\*/.test(source) || /^(?:async\\s+)?\\*/.test(source);
+        },
         isAsyncFunction: value => typeof value === 'function' && Object.prototype.toString.call(value) === '[object AsyncFunction]',
         isProxy: () => false
       });
