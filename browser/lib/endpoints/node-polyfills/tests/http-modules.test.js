@@ -335,6 +335,21 @@ test('ServerResponse writes a Web Response through its inherited Writable implem
   assert.strictEqual(await webResponse.text(), 'first second');
 });
 
+test('destroying a partially written ServerResponse rejects its body stream', async () => {
+  const loader = createRuntimeLoader();
+  const { http } = assertModuleIdentities(loader);
+  let serverResponse;
+  const webResponsePromise = new Promise(resolve => {
+    serverResponse = new http.ServerResponse(resolve);
+  });
+  serverResponse.on('error', () => {});
+  serverResponse.write('partial response');
+
+  const webResponse = await webResponsePromise;
+  serverResponse.destroy(new Error('handler failed'));
+  await assert.rejects(webResponse.text(), /handler failed/);
+});
+
 test('ClientRequest uses the browser fetch transport and preserves domain callbacks', async () => {
   const loader = createRuntimeLoader();
   const { http } = assertModuleIdentities(loader);
