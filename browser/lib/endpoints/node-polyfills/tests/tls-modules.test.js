@@ -342,11 +342,11 @@ test('HTTPS continues to reuse the HTTP classes and client methods', () => {
 
 test('worker and legacy loaders expose both internal TLS modules as asset-backed builtins', () => {
   const workerSource = fs.readFileSync(
-    path.resolve(polyfillDirectory, '../../app.js'),
+    path.resolve(polyfillDirectory, '../app.js'),
     'utf8'
   );
   const legacySource = fs.readFileSync(
-    path.resolve(polyfillDirectory, '../../app-old.js'),
+    path.resolve(polyfillDirectory, '../app-old.js'),
     'utf8'
   );
 
