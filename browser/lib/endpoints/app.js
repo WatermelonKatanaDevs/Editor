@@ -578,6 +578,7 @@
     }
 
     const moduleCache = new Map(); // Canonical path -> { exports, loaded: boolean, moduleObj }
+    const modulePreloadPromises = new Map(); // Canonical path -> in-flight dependency preload
     const specifierMap = new Map(); // Key: "parentDir|specifier" -> Resolved Canonical Path
     const preloadErrors = new Map(); // Key: "parentDir|specifier" -> original preload failure
 
@@ -1308,78 +1309,107 @@
      * Phase 1: Pre-loader (Asynchronous Depth-First Pre-fetching)
      */
     var wait = t=>new Promise(r=>setTimeout(r,t));
-    async function preloadModule(moduleSpecifier, currentFilePath) {
+    async function preloadModule(moduleSpecifier, currentFilePath, ancestors = new Set()) {
       await wait(0);
-      //console.logText(moduleSpecifier,currentFilePath);
       const parentDir = dirname(currentFilePath);
       const location = await lookupFileInZip(moduleSpecifier, parentDir);
 
-      if (location.isBuiltin) {
-        return location;
-      }
+      // Runtime capabilities and unsupported builtins are already synchronous
+      // values; only asset-backed builtins enter the dependency preload graph.
+      if (location.isBuiltin) return location;
 
       const resolvedPath = location.resolvedPath;
-
-      // Record mapping so synchronous lookup knows exact target path
       const mapKey = `${parentDir}|${moduleSpecifier}`;
       specifierMap.set(mapKey, resolvedPath);
       preloadErrors.delete(mapKey);
 
-      if (moduleCache.has(resolvedPath)) {
+      // A cycle may revisit an ancestor whose cache entry has already been
+      // reserved. Do not await that ancestor's own in-flight preload.
+      if (ancestors.has(resolvedPath)) return location;
+
+      const pendingPreload = modulePreloadPromises.get(resolvedPath);
+      if (pendingPreload) {
+        await pendingPreload;
         return location;
       }
 
-      const filesystem = runtimeServices.fileSystem.instance;
+      // A cache entry without a pending preload has completed dependency
+      // discovery and is safe for synchronous execution.
+      if (moduleCache.has(resolvedPath)) return location;
 
-      if (resolvedPath.endsWith('.json')) {
-        const jsonText = filesystem.readFileSync(location.zipPath, 'utf8');
-        const parsedJson = JSON.parse(jsonText);
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(resolvedPath);
 
-        moduleCache.set(resolvedPath, {
-          exports: parsedJson,
-          moduleObj: { exports: parsedJson },
-          loaded: true
-        });
+      const preloadPromise = (async () => {
+        const filesystem = runtimeServices.fileSystem.instance;
 
-        return location;
-      }
+        if (resolvedPath.endsWith('.json')) {
+          const jsonText = filesystem.readFileSync(location.zipPath, 'utf8');
+          const parsedJson = JSON.parse(jsonText);
 
-      let rawSource;
-      if (location.isBuiltinAsset) {
-        if (!fetchModuleAsset) throw new Error('Native fetch is unavailable for Node built-in module assets.');
-        const response = await fetchModuleAsset(location.assetUrl, { credentials: 'same-origin' });
-        if (!response.ok) {
-          throw new Error(`Failed to load Node built-in module '${moduleSpecifier}' (${response.status} ${response.statusText}).`);
+          moduleCache.set(resolvedPath, {
+            exports: parsedJson,
+            moduleObj: { exports: parsedJson },
+            loaded: true
+          });
+
+          return;
         }
-        rawSource = await response.text();
-      } else {
-        rawSource = filesystem.readFileSync(location.zipPath, 'utf8');
-      }
-      const moduleIsESM = location.isBuiltinAsset ? false : await isESModulePath(resolvedPath);
 
-      // Reserve module container
-      const moduleObj = { exports: {} };
-      const cachedEntry = {
-        exports: moduleObj.exports,
-        moduleObj: moduleObj,
-        loaded: false,
-        rawSource,
-        location,
-        isESModule: moduleIsESM
-      };
-      moduleCache.set(resolvedPath, cachedEntry);
+        let rawSource;
+        if (location.isBuiltinAsset) {
+          if (!fetchModuleAsset) {
+            throw new Error('Native fetch is unavailable for Node built-in module assets.');
+          }
 
-      // Recursively pre-fetch child dependencies
-      const childSpecifiers = extractRequireSpecifiers(rawSource);
-      for (const childSpec of childSpecifiers) {
-        const childKey = `${dirname(resolvedPath)}|${childSpec}`;
-        try {
-          await preloadModule(childSpec, resolvedPath);
-          preloadErrors.delete(childKey);
-        } catch (e) {
-          // Optional/dynamic dependencies may be absent, but keep the reason
-          // so a later synchronous require reports the actual resolution error.
-          preloadErrors.set(childKey, e);
+          const response = await fetchModuleAsset(location.assetUrl, { credentials: 'same-origin' });
+          if (!response.ok) {
+            throw new Error(
+              `Failed to load Node built-in module '${moduleSpecifier}' (${response.status} ${response.statusText}).`
+            );
+          }
+          rawSource = await response.text();
+        } else {
+          rawSource = filesystem.readFileSync(location.zipPath, 'utf8');
+        }
+
+        const moduleIsESM = location.isBuiltinAsset
+          ? false
+          : await isESModulePath(resolvedPath);
+
+        // Reserve the module container before walking dependencies so circular
+        // CommonJS graphs can refer back to this module without deadlocking.
+        const moduleObj = { exports: {} };
+        const cachedEntry = {
+          exports: moduleObj.exports,
+          moduleObj,
+          loaded: false,
+          rawSource,
+          location,
+          isESModule: moduleIsESM
+        };
+        moduleCache.set(resolvedPath, cachedEntry);
+
+        const childSpecifiers = extractRequireSpecifiers(rawSource);
+        for (const childSpecifier of childSpecifiers) {
+          const childKey = `${dirname(resolvedPath)}|${childSpecifier}`;
+          try {
+            await preloadModule(childSpecifier, resolvedPath, nextAncestors);
+            preloadErrors.delete(childKey);
+          } catch (error) {
+            // Optional dependencies may be absent. Preserve the failure so a
+            // later synchronous require reports it without attempting a fetch.
+            preloadErrors.set(childKey, error);
+          }
+        }
+      })();
+
+      modulePreloadPromises.set(resolvedPath, preloadPromise);
+      try {
+        await preloadPromise;
+      } finally {
+        if (modulePreloadPromises.get(resolvedPath) === preloadPromise) {
+          modulePreloadPromises.delete(resolvedPath);
         }
       }
 
