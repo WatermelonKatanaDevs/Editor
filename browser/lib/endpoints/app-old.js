@@ -166,6 +166,14 @@
         return runInDomainScope(domain, callback, thisArg, args);
       }
     });
+    const runtimeBridgeAsyncContext = Object.freeze({
+      get currentResource() {
+        return currentAsyncResource;
+      },
+      get AsyncResource() {
+        return AsyncResource;
+      }
+    });
     const runtimeBridge = Object.freeze({
       kind: 'iframe',
       fileSystem: fileSystemCapability,
@@ -174,6 +182,7 @@
       events: runtimeBridgeEvents,
       moduleAssets: runtimeBridgeModuleAssets,
       domainContext: runtimeBridgeDomainContext,
+      asyncContext: runtimeBridgeAsyncContext,
       get environment() {
         return ENV_SETTINGS;
       },
