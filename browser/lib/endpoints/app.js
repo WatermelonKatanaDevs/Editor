@@ -401,6 +401,43 @@
       return root ? `${root}/${clean}` : clean;
     }
 
+    const PACKAGED_BUILTIN_ROOT = '/.editor/runtime/node-polyfills';
+
+    function readPackagedBuiltinAsset(assetPath) {
+      const parts = String(assetPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+      if (!parts.length || parts.some(part => part === '.' || part === '..')) {
+        throw new Error('Invalid packaged Node builtin asset path: ' + assetPath);
+      }
+
+      const virtualPath = PACKAGED_BUILTIN_ROOT + '/' + parts.join('/');
+      const physicalPath = getPhysicalPath(virtualPath);
+      const filesystem = nodeEmulator.filesystem;
+      if (!filesystem || typeof filesystem.existsSync !== 'function' || !filesystem.existsSync(physicalPath)) {
+        return null;
+      }
+      if (typeof filesystem.isDirectorySync === 'function' && filesystem.isDirectorySync(physicalPath)) {
+        return null;
+      }
+      return String(filesystem.readFileSync(physicalPath, 'utf8') ?? '');
+    }
+
+    function getPackagedBuiltinManifest() {
+      const sourceText = readPackagedBuiltinAsset('manifest.json');
+      if (sourceText === null) return null;
+
+      let manifest;
+      try {
+        manifest = JSON.parse(sourceText);
+      } catch (error) {
+        throw new Error('The packaged Node builtin manifest is invalid JSON: ' + error.message);
+      }
+      if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.builtins) ||
+          manifest.builtins.some(name => typeof name !== 'string' || !name.trim())) {
+        throw new Error('The packaged Node builtin manifest has an invalid format.');
+      }
+      return manifest;
+    }
+
     function directoryExists(virtualPath) {
       const fsInstance = nodeEmulator.filesystem;
       if (!fsInstance || typeof fsInstance.listFilesSync !== 'function') return false;
@@ -754,26 +791,20 @@
       const previousError = builtinAssetDependencyErrors.get(dependencyKey);
       if (previousError) throw previousError;
 
-      if (!moduleAssetBaseUrl) {
-        throw new Error('Cannot resolve a relative import from a Node builtin: module asset base URL is unavailable.');
-      }
-      if (!fetchModuleAsset) {
-        throw new Error('Cannot resolve a relative import from a Node builtin: native fetch is unavailable.');
-      }
-
       try {
-        const baseUrl = new URL(moduleAssetBaseUrl);
-        if (!baseUrl.pathname.endsWith('/')) baseUrl.pathname += '/';
-
+        // Resolve relative imports against the same virtual directory layout
+        // used by the hosted node-polyfills folder, but read packaged copies
+        // from the project filesystem before attempting a network request.
+        const packagedBaseUrl = new URL('https://wk-packaged.invalid/.editor/runtime/node-polyfills/');
         const parentSpecifier = String(parentPath).slice(5);
         const parentEntry = resolveBuiltinEntry(parentPath);
         const parentAsset = parentEntry?.asset || parentSpecifier;
-        const parentUrl = new URL(parentAsset, baseUrl);
+        const parentUrl = new URL(parentAsset, packagedBaseUrl);
         const requestedUrl = new URL(specifier, parentUrl);
 
         if (
-          requestedUrl.origin !== baseUrl.origin ||
-          !requestedUrl.pathname.startsWith(baseUrl.pathname) ||
+          requestedUrl.origin !== packagedBaseUrl.origin ||
+          !requestedUrl.pathname.startsWith(packagedBaseUrl.pathname) ||
           requestedUrl.search ||
           requestedUrl.hash
         ) {
@@ -785,7 +816,7 @@
         }
 
         const requestedPath = decodeURIComponent(
-          requestedUrl.pathname.slice(baseUrl.pathname.length)
+          requestedUrl.pathname.slice(packagedBaseUrl.pathname.length)
         );
         const candidatePaths = /\.[^/]+$/.test(requestedPath)
           ? [requestedPath]
@@ -797,8 +828,28 @@
               requestedPath.replace(/\/+$/, '') + '/index.js'
             ];
 
+        let externalBaseUrl = null;
+        if (moduleAssetBaseUrl) {
+          externalBaseUrl = new URL(moduleAssetBaseUrl);
+          if (!externalBaseUrl.pathname.endsWith('/')) externalBaseUrl.pathname += '/';
+        }
+
         for (const candidatePath of candidatePaths) {
-          const candidateUrl = new URL(candidatePath, baseUrl);
+          const packagedSource = readPackagedBuiltinAsset(candidatePath);
+          if (packagedSource !== null) {
+            const location = {
+              isBuiltinAsset: true,
+              isPrivateBuiltinAsset: true,
+              resolvedPath: 'node:' + candidatePath,
+              sourceText: packagedSource
+            };
+            builtinAssetDependencies.set(dependencyKey, location);
+            return location;
+          }
+
+          if (!externalBaseUrl || !fetchModuleAsset) continue;
+
+          const candidateUrl = new URL(candidatePath, externalBaseUrl);
           const response = await fetchModuleAsset(candidateUrl.href, { credentials: 'same-origin' });
           if (response.status === 404 || response.status === 410) continue;
           if (!response.ok) {
@@ -817,6 +868,17 @@
           };
           builtinAssetDependencies.set(dependencyKey, location);
           return location;
+        }
+
+        if (!externalBaseUrl) {
+          throw new Error(
+            "Cannot resolve relative Node builtin dependency '" + specifier +
+            "' required from '" + parentPath +
+            "': the asset is not packaged and the module asset base URL is unavailable."
+          );
+        }
+        if (!fetchModuleAsset) {
+          throw new Error('Cannot resolve a relative import from a Node builtin: native fetch is unavailable.');
         }
 
         const error = new Error(
@@ -862,6 +924,16 @@
             isBuiltin: true,
             exports: getUnsupportedBuiltin(builtinEntry),
             builtinEntry
+          };
+        }
+
+        const packagedSource = readPackagedBuiltinAsset(builtinEntry.asset);
+        if (packagedSource !== null) {
+          return {
+            isBuiltinAsset: true,
+            builtinEntry,
+            resolvedPath: `node:${builtinEntry.name}`,
+            sourceText: packagedSource
           };
         }
 
@@ -2560,12 +2632,28 @@
         try {
           console.logText(`Starting Node process for ${entryFile}...`);
 
-          // process.getBuiltinModule() is synchronous by contract. Load each
-          // implemented builtin asset into the shared module cache before any
-          // user code can call it; the getter itself never fetches or awaits.
-          const builtinEntries = [...builtinRegistry.values()].filter(
-            entry => entry.implementation === 'polyfill'
-          );
+          // Standalone archives include a manifest listing the builtin assets
+          // referenced by project code. Hosted projects retain the full preload
+          // path so dynamic process.getBuiltinModule() calls remain compatible.
+          const packagedManifest = getPackagedBuiltinManifest();
+          let builtinEntries;
+          if (packagedManifest) {
+            const builtinNames = new Set(packagedManifest.builtins);
+            if (!builtinNames.has('process')) {
+              throw new Error('The packaged Node builtin manifest is missing the required process module.');
+            }
+            builtinEntries = Array.from(builtinNames, name => {
+              const entry = builtinRegistry.get(name);
+              if (!entry || entry.implementation !== 'polyfill') {
+                throw new Error('The packaged Node builtin manifest references an unknown module: ' + name);
+              }
+              return entry;
+            });
+          } else {
+            builtinEntries = [...builtinRegistry.values()].filter(
+              entry => entry.implementation === 'polyfill'
+            );
+          }
           await Promise.all(
             builtinEntries.map(entry => preloadModule(`node:${entry.name}`, entryFile))
           );
