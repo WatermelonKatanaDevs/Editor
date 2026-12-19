@@ -171,6 +171,241 @@
     return chunks;
   }
 
+
+  const BUILTIN_ARCHIVE_ROOT = '.editor/runtime/node-polyfills';
+
+  function extractModuleSpecifiers(source) {
+    const specifiers = new Set();
+    const patterns = [
+      /\brequire\s*\(\s*(["'])([^"']+)\1\s*\)/g,
+      /\bimport\s*\(\s*(["'])([^"']+)\1\s*\)/g,
+      /\b(?:import|export)\s+[\s\S]*?\s+from\s*(["'])([^"']+)\1/g,
+      /\b(?:import|export)\s*(["'])([^"']+)\1/g,
+      /\bgetBuiltinModule\s*\(\s*(["'])([^"']+)\1\s*\)/g
+    ];
+
+    for (const pattern of patterns) {
+      let match;
+      while ((match = pattern.exec(String(source))) !== null) {
+        specifiers.add(match[2]);
+      }
+    }
+    return specifiers;
+  }
+
+  function hasDynamicModuleLookup(source) {
+    const content = String(source);
+    return (
+      /\brequire\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
+      /\bimport\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
+      /\bgetBuiltinModule\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content)
+    );
+  }
+
+  function parseBuiltinRegistry(source) {
+    const match = String(source).match(
+      /const builtinRegistry = new Map\(\s*(\[[\s\S]*?\])\s*\.map\(\(\[name, metadata\]\)/
+    );
+    if (!match) {
+      throw new Error('Unable to read the Node builtin registry from browser/lib/endpoints/app.js.');
+    }
+
+    let entries;
+    try {
+      entries = JSON.parse(match[1].replace(/,\s*([\]}])/g, '$1'));
+    } catch (error) {
+      throw new Error('The Node builtin registry is not valid JSON-compatible data: ' + error.message);
+    }
+
+    return new Map(entries
+      .filter(entry => Array.isArray(entry) && entry[1] && entry[1].implementation === 'polyfill')
+      .map(([name, metadata]) => [String(name), {
+        asset: String(metadata.asset),
+        prefix: String(metadata.prefix || 'optional')
+      }]));
+  }
+
+  function getBuiltinName(specifier, registry) {
+    const value = String(specifier || '');
+    const hasNodePrefix = value.startsWith('node:');
+    const name = hasNodePrefix ? value.slice(5) : value;
+    const entry = registry.get(name);
+    if (!entry || (entry.prefix === 'required' && !hasNodePrefix)) return null;
+    return name;
+  }
+
+  function resolveRelativeBuiltinAsset(parentAssetPath, specifier) {
+    const baseUrl = new URL('https://wk-builtin.invalid/node-polyfills/');
+    const parentUrl = new URL(parentAssetPath, baseUrl);
+    const resolvedUrl = new URL(specifier, parentUrl);
+    if (
+      resolvedUrl.origin !== baseUrl.origin ||
+      !resolvedUrl.pathname.startsWith(baseUrl.pathname) ||
+      resolvedUrl.search ||
+      resolvedUrl.hash
+    ) {
+      throw new Error('Relative Node builtin dependency escapes the node-polyfills directory: ' + specifier);
+    }
+    return decodeURIComponent(resolvedUrl.pathname.slice(baseUrl.pathname.length));
+  }
+
+  async function fetchOptionalText(url, label) {
+    const response = await fetch(url, {cache:'no-store'});
+    if (response.status === 404 || response.status === 410) return null;
+    if (!response.ok) {
+      throw new Error('Unable to fetch ' + label + ' (' + response.status + '): ' + url);
+    }
+    return await response.text();
+  }
+
+  async function packageBuiltinAssets(projectArchive, appSource, deploymentUrl, runConfig, options = {}) {
+    if (!global.JSZip || typeof global.JSZip.loadAsync !== 'function') {
+      throw new Error('JSZip is required to package Node builtins into the standalone project.');
+    }
+
+    const registry = parseBuiltinRegistry(appSource);
+    const zip = await global.JSZip.loadAsync(projectArchive);
+    const rootFolder = String(runConfig?.rootfolder || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+      .split('/')
+      .filter(part => part && part !== '.')
+      .join('/');
+    if (rootFolder.split('/').includes('..')) {
+      throw new Error('The Node project root folder cannot contain parent-directory segments.');
+    }
+    const archiveRoot = [rootFolder, BUILTIN_ARCHIVE_ROOT].filter(Boolean).join('/');
+    const archivePrefix = archiveRoot + '/';
+    const builtinNames = new Set(['process']);
+    const projectFiles = Object.entries(zip.files).filter(([path, file]) =>
+      !file.dir &&
+      !path.startsWith(archivePrefix) &&
+      /\.(?:js|cjs|mjs)$/i.test(path)
+    );
+
+    let dynamicLookup = false;
+    for (let index = 0; index < projectFiles.length; index++) {
+      const [filePath, file] = projectFiles[index];
+      const content = await file.async('string');
+      for (const specifier of extractModuleSpecifiers(content)) {
+        const builtinName = getBuiltinName(specifier, registry);
+        if (builtinName) builtinNames.add(builtinName);
+      }
+
+      if (hasDynamicModuleLookup(content)) dynamicLookup = true;
+
+      if ((index + 1) % 32 === 0 || index + 1 === projectFiles.length) {
+        reportProgress(options, 'Scanning Node project files for builtins… ' +
+          Math.round((index + 1) / Math.max(1, projectFiles.length) * 100) + '%');
+      }
+    }
+
+    const builtinBaseUrl = new URL('browser/lib/endpoints/node-polyfills/', deploymentUrl);
+    const packagedAssets = new Map();
+
+    async function includeAsset(assetPath, knownSource) {
+      const normalizedPath = String(assetPath || '').replace(/^\/+/, '');
+      if (!normalizedPath || packagedAssets.has(normalizedPath)) return;
+
+      const sourceText = knownSource == null
+        ? await fetchText(new URL(normalizedPath, builtinBaseUrl).href, 'Node builtin asset ' + normalizedPath)
+        : knownSource;
+      packagedAssets.set(normalizedPath, sourceText);
+      if (hasDynamicModuleLookup(sourceText)) dynamicLookup = true;
+
+      for (const specifier of extractModuleSpecifiers(sourceText)) {
+        const builtinName = getBuiltinName(specifier, registry);
+        if (builtinName) {
+          builtinNames.add(builtinName);
+          await includeAsset(registry.get(builtinName).asset);
+        } else if (specifier.startsWith('./') || specifier.startsWith('../')) {
+          await includeRelativeAsset(normalizedPath, specifier);
+        }
+      }
+    }
+
+    async function includeRelativeAsset(parentAssetPath, specifier) {
+      const resolvedPath = resolveRelativeBuiltinAsset(parentAssetPath, specifier);
+      const candidates = /\.[^/]+$/.test(resolvedPath)
+        ? [resolvedPath]
+        : [
+            resolvedPath,
+            resolvedPath + '.js',
+            resolvedPath + '.cjs',
+            resolvedPath + '.json',
+            resolvedPath.replace(/\/+$/, '') + '/index.js'
+          ];
+
+      for (const candidate of candidates) {
+        if (packagedAssets.has(candidate)) return;
+        const content = await fetchOptionalText(
+          new URL(candidate, builtinBaseUrl).href,
+          'relative Node builtin dependency ' + candidate
+        );
+        if (content !== null) {
+          await includeAsset(candidate, content);
+          return;
+        }
+      }
+
+      throw new Error(
+        'Unable to package relative Node builtin dependency "' + specifier +
+        '" referenced by "' + parentAssetPath + '".'
+      );
+    }
+
+    const processedBuiltins = new Set();
+    while (true) {
+      // A computed lookup found in a builtin's own implementation also
+      // expands the package to the full registry on the next pass.
+      if (dynamicLookup) {
+        for (const name of registry.keys()) builtinNames.add(name);
+      }
+      const pendingBuiltins = Array.from(builtinNames).filter(name => !processedBuiltins.has(name));
+      if (!pendingBuiltins.length) break;
+
+      for (const name of pendingBuiltins) {
+        processedBuiltins.add(name);
+        const entry = registry.get(name);
+        if (entry) await includeAsset(entry.asset);
+      }
+    }
+
+    // Remove stale files from a previous compile before writing the current
+    // manifest, so a rebuilt export contains only its currently referenced assets.
+    for (const existingPath of Object.keys(zip.files)) {
+      if (existingPath === archiveRoot || existingPath.startsWith(archivePrefix)) {
+        zip.remove(existingPath);
+      }
+    }
+
+    for (const [assetPath, content] of packagedAssets) {
+      zip.file(archiveRoot + '/' + assetPath, content);
+    }
+
+    const manifest = {
+      version: 1,
+      builtins: Array.from(builtinNames).sort(),
+      assets: Array.from(packagedAssets.keys()).sort(),
+      dynamicLookup
+    };
+    zip.file(archiveRoot + '/manifest.json', JSON.stringify(manifest, null, 2));
+
+    reportProgress(options, 'Packaged ' + manifest.builtins.length +
+      ' referenced Node builtins and ' + manifest.assets.length + ' supporting assets…');
+
+    const compressionLevel = Number.isInteger(options.compressionLevel)
+      ? Math.max(1, Math.min(9, options.compressionLevel))
+      : 6;
+    const archive = await zip.generateAsync({
+      type: 'blob',
+      compression: 'DEFLATE',
+      compressionOptions: {level:compressionLevel}
+    });
+
+    return {archive, manifest};
+  }
+
   // ISO-8859-2 maps every byte to one Unicode code point. The document
   // itself is emitted in this charset so archive bytes remain one byte each.
   const ISO_8859_2_HIGH = [
@@ -645,9 +880,11 @@
     reportProgress(options, 'Embedding deployment dependencies…');
     const shouldMinifyDependencies = global.StandaloneMinifier?.isEnabled?.() &&
       typeof global.StandaloneMinifier.minifyJavaScriptSource === 'function';
+    const originalSources = new Map();
     const assets = await Promise.all(sources.map(async (path, index) => {
       const url = new URL(path, deploymentUrl);
       const original = await fetchText(url.href, path);
+      originalSources.set(path, original);
       let source = original;
       if (shouldMinifyDependencies) {
         try {
@@ -691,13 +928,23 @@
       }
     }
 
-    const archiveEncoding = options.archiveEncoding === 'iso8859-2' || options.archiveEncoding === 'raw1252' ? 'iso8859-2' : 'base64';
-    reportProgress(options, archiveEncoding === 'iso8859-2' ? 'Encoding ZIP archive…' : 'Embedding project archive…');
-    const archiveChunks = await blobToEncodedChunks(projectArchive, archiveEncoding, options);
-
     const runConfig = snapshot.runConfig && typeof snapshot.runConfig === 'object'
       ? snapshot.runConfig
       : {};
+
+    if (String(runConfig.serverType || '').toLowerCase() === 'node') {
+      const appSource = originalSources.get('browser/lib/endpoints/app.js');
+      if (!appSource) {
+        throw new Error('The deployment Node runtime asset is missing, so builtin dependencies cannot be packaged.');
+      }
+      reportProgress(options, 'Packaging referenced Node builtin modules…');
+      const packaged = await packageBuiltinAssets(projectArchive, appSource, deploymentUrl, runConfig, options);
+      projectArchive = packaged.archive;
+    }
+
+    const archiveEncoding = options.archiveEncoding === 'iso8859-2' || options.archiveEncoding === 'raw1252' ? 'iso8859-2' : 'base64';
+    reportProgress(options, archiveEncoding === 'iso8859-2' ? 'Encoding ZIP archive…' : 'Embedding project archive…');
+    const archiveChunks = await blobToEncodedChunks(projectArchive, archiveEncoding, options);
     const bundle = {
       version: 1,
       projectName: String(snapshot.projectName || 'Workspace'),

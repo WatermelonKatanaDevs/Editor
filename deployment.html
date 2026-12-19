@@ -36,7 +36,8 @@ window.__deploymentAssetsReady = (async function() {
     'browser/lib/endpoints/static.js',
     'browser/external/peer.js',
     'browser/lib/keepalive.js',
-    'browser/lib/endpoints/peer.js'
+    'browser/lib/endpoints/peer.js',
+    'editor/remote-bridge.js'
   ];
 
   // Keep asset references relative to this deployment document. Do not resolve
@@ -53,7 +54,6 @@ window.__deploymentAssetsReady = (async function() {
   }
 })(); 
 </script>
-<script src="editor/remote-bridge.js"></script>
 </head>
 <body>
 <div id="stage"></div>

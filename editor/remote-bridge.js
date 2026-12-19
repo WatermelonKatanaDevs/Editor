@@ -357,7 +357,11 @@
     // its own API and load an integration script into the Editor context.
     // Deployments can restrict this with allowedParentOrigins; "*" keeps the
     // Editor embeddable by any host out of the box.
-    const bridgeConfigUrl = new URL('remote-bridge-config.json', global.document.currentScript?.src || global.location.href);
+    const currentScript = global.document.currentScript;
+    const bridgeScriptUrl = currentScript?.src ||
+      currentScript?.getAttribute?.('data-raw-src') ||
+      global.location.href;
+    const bridgeConfigUrl = new URL('remote-bridge-config.json', bridgeScriptUrl);
     const bridgeConfigReady = fetch(bridgeConfigUrl, {cache:'no-store'})
       .then(async response => {
         if (!response.ok) throw new Error('Editor host bridge config request failed (' + response.status + ').');
