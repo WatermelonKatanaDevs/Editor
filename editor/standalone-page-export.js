@@ -193,6 +193,15 @@
     return specifiers;
   }
 
+  function hasDynamicModuleLookup(source) {
+    const content = String(source);
+    return (
+      /\brequire\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
+      /\bimport\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
+      /\bgetBuiltinModule\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content)
+    );
+  }
+
   function parseBuiltinRegistry(source) {
     const match = String(source).match(
       /const builtinRegistry = new Map\(\s*(\[[\s\S]*?\])\s*\.map\(\(\[name, metadata\]\)/
@@ -256,10 +265,21 @@
 
     const registry = parseBuiltinRegistry(appSource);
     const zip = await global.JSZip.loadAsync(projectArchive);
+    const rootFolder = String(runConfig?.rootfolder || '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+      .split('/')
+      .filter(part => part && part !== '.')
+      .join('/');
+    if (rootFolder.split('/').includes('..')) {
+      throw new Error('The Node project root folder cannot contain parent-directory segments.');
+    }
+    const archiveRoot = [rootFolder, BUILTIN_ARCHIVE_ROOT].filter(Boolean).join('/');
+    const archivePrefix = archiveRoot + '/';
     const builtinNames = new Set(['process']);
     const projectFiles = Object.entries(zip.files).filter(([path, file]) =>
       !file.dir &&
-      !path.startsWith(BUILTIN_ARCHIVE_ROOT + '/') &&
+      !path.startsWith(archivePrefix) &&
       /\.(?:js|cjs|mjs)$/i.test(path)
     );
 
@@ -272,24 +292,12 @@
         if (builtinName) builtinNames.add(builtinName);
       }
 
-      if (
-        /\brequire\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
-        /\bimport\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
-        /\bgetBuiltinModule\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content)
-      ) {
-        dynamicLookup = true;
-      }
+      if (hasDynamicModuleLookup(content)) dynamicLookup = true;
 
       if ((index + 1) % 32 === 0 || index + 1 === projectFiles.length) {
         reportProgress(options, 'Scanning Node project files for builtins… ' +
           Math.round((index + 1) / Math.max(1, projectFiles.length) * 100) + '%');
       }
-    }
-
-    // A computed require()/getBuiltinModule() cannot be statically resolved.
-    // Include the registry in that case so those calls retain Node semantics.
-    if (dynamicLookup) {
-      for (const name of registry.keys()) builtinNames.add(name);
     }
 
     const builtinBaseUrl = new URL('browser/lib/endpoints/node-polyfills/', editorUrl);
@@ -303,6 +311,7 @@
         ? await fetchText(new URL(normalizedPath, builtinBaseUrl).href, 'Node builtin asset ' + normalizedPath)
         : knownSource;
       packagedAssets.set(normalizedPath, sourceText);
+      if (hasDynamicModuleLookup(sourceText)) dynamicLookup = true;
 
       for (const specifier of extractModuleSpecifiers(sourceText)) {
         const builtinName = getBuiltinName(specifier, registry);
@@ -345,21 +354,30 @@
       );
     }
 
-    for (const name of Array.from(builtinNames)) {
-      const entry = registry.get(name);
-      if (entry) await includeAsset(entry.asset);
+    const processedBuiltins = new Set();
+    while (true) {
+      // A computed lookup found in a builtin's own implementation also
+      // expands the package to the full registry on the next pass.
+      if (dynamicLookup) {
+        for (const name of registry.keys()) builtinNames.add(name);
+      }
+      const pendingBuiltins = Array.from(builtinNames).filter(name => !processedBuiltins.has(name));
+      if (!pendingBuiltins.length) break;
+
+      for (const name of pendingBuiltins) {
+        processedBuiltins.add(name);
+        const entry = registry.get(name);
+        if (entry) await includeAsset(entry.asset);
+      }
     }
 
-    const rootFolder = String(runConfig?.rootfolder || '')
-      .replace(/\\/g, '/')
-      .replace(/^\/+|\/+$/g, '')
-      .split('/')
-      .filter(part => part && part !== '.')
-      .join('/');
-    if (rootFolder.split('/').includes('..')) {
-      throw new Error('The Node project root folder cannot contain parent-directory segments.');
+    // Remove stale files from a previous compile before writing the current
+    // manifest, so a rebuilt export contains only its currently referenced assets.
+    for (const existingPath of Object.keys(zip.files)) {
+      if (existingPath === archiveRoot || existingPath.startsWith(archivePrefix)) {
+        zip.remove(existingPath);
+      }
     }
-    const archiveRoot = [rootFolder, BUILTIN_ARCHIVE_ROOT].filter(Boolean).join('/');
 
     for (const [assetPath, content] of packagedAssets) {
       zip.file(archiveRoot + '/' + assetPath, content);
