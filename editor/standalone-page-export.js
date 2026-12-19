@@ -274,6 +274,7 @@
 
       if (
         /\brequire\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
+        /\bimport\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content) ||
         /\bgetBuiltinModule\s*\(\s*(?!["'][^"']*["']\s*\))/.test(content)
       ) {
         dynamicLookup = true;
