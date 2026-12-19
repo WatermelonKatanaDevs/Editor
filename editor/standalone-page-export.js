@@ -920,7 +920,7 @@
         throw new Error('The deployment Node runtime asset is missing, so builtin dependencies cannot be packaged.');
       }
       reportProgress(options, 'Packaging referenced Node builtin modules…');
-      const packaged = await packageBuiltinAssets(projectArchive, appSource, editorUrl, runConfig, options);
+      const packaged = await packageBuiltinAssets(projectArchive, appSource, deploymentUrl, runConfig, options);
       projectArchive = packaged.archive;
     }
 
