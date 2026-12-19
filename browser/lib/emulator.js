@@ -287,7 +287,7 @@
             // Do not leave the original URL attached: that would let the native
             // document loader bypass the emulator after a failed verification.
             el.removeAttribute(attr);
-            el.setAttribute("data-wk-integrity-error", "verification-failed");
+            el.setAttribute("data-emulator-integrity-error", "verification-failed");
             console.error("[Browser Emulator] Blocked resource with invalid subresource integrity:", absoluteUrl);
             return;
           }
@@ -411,7 +411,7 @@
       });
     });
 
-    doc.querySelectorAll('script:not([src]):not([data-wk-device-emulation])').forEach(script => {
+    doc.querySelectorAll('script:not([src]):not([data-emulator-device-emulation])').forEach(script => {
       if (!isExecutableScriptElement(script)) return;
       if (script.textContent && !script.textContent.includes('__executeCode')) {
         const rawScript = script.textContent;
@@ -2077,11 +2077,11 @@
             try {
               response = await pageEmulator.network.request(resolvedUrl, BASE_ORIGIN, {}, el.tagName);
             } catch (error) {
-              el.setAttribute('data-wk-resource-error', String(error?.message || error).slice(0, 300));
+              el.setAttribute('data-emulator-resource-error', String(error?.message || error).slice(0, 300));
               return;
             }
             if (!response || !response.ok) {
-              el.setAttribute('data-wk-resource-error', response ? 'HTTP ' + response.status : 'unhandled');
+              el.setAttribute('data-emulator-resource-error', response ? 'HTTP ' + response.status : 'unhandled');
               return;
             }
             if (response && response.ok) {
@@ -2093,7 +2093,7 @@
 
                 if (!verified) {
                   el.removeAttribute(attr);
-                  el.setAttribute("data-wk-integrity-error", "verification-failed");
+                  el.setAttribute("data-emulator-integrity-error", "verification-failed");
                   console.error("[Browser Emulator] Blocked dynamically inserted resource with invalid subresource integrity:", resolvedUrl);
                   return;
                 }
@@ -2378,14 +2378,14 @@
           script.__editorScriptRequestId = requestId;
           nativeElementSetAttribute.call(script, 'data-raw-src', resolvedUrl);
           nativeElementRemoveAttribute.call(script, 'src');
-          nativeElementRemoveAttribute.call(script, 'data-wk-resource-error');
-          nativeElementRemoveAttribute.call(script, 'data-wk-integrity-error');
+          nativeElementRemoveAttribute.call(script, 'data-emulator-resource-error');
+          nativeElementRemoveAttribute.call(script, 'data-emulator-integrity-error');
 
           try {
             const response = await pageEmulator.network.request(resolvedUrl, BASE_ORIGIN, {}, 'script');
             if (script.__editorScriptRequestId !== requestId) return;
             if (!response || !response.ok) {
-              nativeElementSetAttribute.call(script, 'data-wk-resource-error', response ? 'HTTP ' + response.status : 'unhandled');
+              nativeElementSetAttribute.call(script, 'data-emulator-resource-error', response ? 'HTTP ' + response.status : 'unhandled');
               return;
             }
 
@@ -2396,7 +2396,7 @@
               nativeElementSetAttribute.call(script, 'data-raw-integrity', integrity);
               nativeElementRemoveAttribute.call(script, 'integrity');
               if (!verified) {
-                nativeElementSetAttribute.call(script, 'data-wk-integrity-error', 'verification-failed');
+                nativeElementSetAttribute.call(script, 'data-emulator-integrity-error', 'verification-failed');
                 console.error('[Browser Emulator] Blocked dynamically assigned script with invalid subresource integrity:', resolvedUrl);
                 return;
               }
@@ -2416,12 +2416,12 @@
 
             if (script.__editorScriptRequestId !== requestId) return;
             if (dataUri) {
-              nativeElementRemoveAttribute.call(script, 'data-wk-resource-error');
+              nativeElementRemoveAttribute.call(script, 'data-emulator-resource-error');
               nativeElementSetAttribute.call(script, 'src', dataUri);
             }
           } catch (error) {
             if (script.__editorScriptRequestId !== requestId) return;
-            nativeElementSetAttribute.call(script, 'data-wk-resource-error', String(error?.message || error).slice(0, 300));
+            nativeElementSetAttribute.call(script, 'data-emulator-resource-error', String(error?.message || error).slice(0, 300));
           }
         }
 
@@ -2700,7 +2700,7 @@
 
                       if (!verified) {
                         oldRemoveAttribute.call(this, prop);
-                        oldSetAttribute.call(this, "data-wk-integrity-error", "verification-failed");
+                        oldSetAttribute.call(this, "data-emulator-integrity-error", "verification-failed");
                         console.error("[Browser Emulator] Blocked dynamically assigned resource with invalid subresource integrity:", resolvedUrl);
                         return;
                       }
@@ -2708,15 +2708,15 @@
 
                     const dataUri = await createDataUri(response);
                     if (dataUri) {
-                      oldRemoveAttribute.call(this, 'data-wk-resource-error');
+                      oldRemoveAttribute.call(this, 'data-emulator-resource-error');
                       return oldSetAttribute.call(this, prop, dataUri);
                     }
                   }
                   oldRemoveAttribute.call(this, prop);
-                  oldSetAttribute.call(this, 'data-wk-resource-error', response ? 'HTTP ' + response.status : 'unhandled');
+                  oldSetAttribute.call(this, 'data-emulator-resource-error', response ? 'HTTP ' + response.status : 'unhandled');
                 } catch (err) {
                   oldRemoveAttribute.call(this, prop);
-                  oldSetAttribute.call(this, 'data-wk-resource-error', String(err?.message || err).slice(0, 300));
+                  oldSetAttribute.call(this, 'data-emulator-resource-error', String(err?.message || err).slice(0, 300));
                 } finally {
                   this.__processing_attr = false;
                 }
@@ -3618,7 +3618,7 @@
                   const nativeMethod = nativeFileSystem?.retainEntry;
                   return typeof nativeMethod === 'function' ? nativeMethod.call(nativeFileSystem, entry) : null;
                 }
-                const id = 'wk-entry-' + nextRetainedEntryId++;
+                const id = 'emulator-entry-' + nextRetainedEntryId++;
                 retainedEntries.set(id, entry);
                 return id;
               }
