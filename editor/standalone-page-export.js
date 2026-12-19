@@ -258,7 +258,7 @@
     return await response.text();
   }
 
-  async function packageBuiltinAssets(projectArchive, appSource, editorUrl, runConfig, options = {}) {
+  async function packageBuiltinAssets(projectArchive, appSource, deploymentUrl, runConfig, options = {}) {
     if (!global.JSZip || typeof global.JSZip.loadAsync !== 'function') {
       throw new Error('JSZip is required to package Node builtins into the standalone project.');
     }
@@ -300,7 +300,7 @@
       }
     }
 
-    const builtinBaseUrl = new URL('browser/lib/endpoints/node-polyfills/', editorUrl);
+    const builtinBaseUrl = new URL('browser/lib/endpoints/node-polyfills/', deploymentUrl);
     const packagedAssets = new Map();
 
     async function includeAsset(assetPath, knownSource) {
