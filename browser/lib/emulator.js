@@ -2044,7 +2044,7 @@
           { selector: 'img[src]', attr: 'src' },
           { selector: 'link:not([rel="stylesheet"])[href]', attr: 'href', rawAttr: 'data-raw-href'},
           { selector: 'link[rel="stylesheet"][href]', attr: 'href', rawAttr: 'data-raw-href', 
-            filter: async function(response, absoluteUrl) {
+            transformResponse: async function(response, absoluteUrl) {
               let cssText = await response.text();
               cssText = await rewriteCSSURLs(cssText, pageEmulator, absoluteUrl);
               return new Response(cssText, { headers: { 'Content-Type': 'text/css' } });
@@ -2057,7 +2057,7 @@
           { selector: 'object[data]', attr: 'data' }
         ];
 
-        async function interceptElementAttribute(el, attr, rawAttr = 'data-raw-src', filter = f => f) {
+        async function interceptElementAttribute(el, attr, rawAttr = 'data-raw-src', transformResponse = null) {
           if (el.tagName === "SCRIPT" && !isExecutableScriptElement(el)) return;
           const val = el.getAttribute(attr);
           if (!val || val.startsWith('data:') || val.startsWith('blob:') || val.startsWith('javascript:')) return;
@@ -2099,7 +2099,15 @@
                 }
               }
 
-              const processedRes = await filter(response, resolvedUrl, BASE_ORIGIN, el);
+              if (transformResponse != null && typeof transformResponse !== 'function') {
+                console.error('[Browser Emulator] Resource response transformer must be a function:', {
+                  element: el.tagName,
+                  transformerType: typeof transformResponse
+                });
+              }
+              const processedRes = typeof transformResponse === 'function'
+                ? await transformResponse(response, resolvedUrl, BASE_ORIGIN, el)
+                : response;
               if (processedRes) {
                 const dataUri = await createDataUri(processedRes);
                 if (dataUri) {
@@ -2201,9 +2209,9 @@
           node.querySelectorAll('[srcset]').forEach(interceptSrcSet);
 
           // 5. Process standard attributes
-          ATTRIBUTE_MAP.forEach(({ selector, attr, rawAttr, filter }) => {
+          ATTRIBUTE_MAP.forEach(({ selector, attr, rawAttr, transformResponse }) => {
             if (node.matches(selector)) {
-              interceptElementAttribute(node, attr, rawAttr, filter);
+              interceptElementAttribute(node, attr, rawAttr, transformResponse);
             }
             node.querySelectorAll(selector).forEach(child => {
               interceptElementAttribute(child, attr, rawAttr, filter);
@@ -2293,9 +2301,9 @@
                 continue;
               }
 
-              ATTRIBUTE_MAP.forEach(({ attr, rawAttr, filter }) => {
+              ATTRIBUTE_MAP.forEach(({ attr, rawAttr, transformResponse }) => {
                 if (attrName === attr) {
-                  interceptElementAttribute(el, attr, rawAttr, filter);
+                  interceptElementAttribute(el, attr, rawAttr, transformResponse);
                 }
               });
               el.__editingAttribute = false;
