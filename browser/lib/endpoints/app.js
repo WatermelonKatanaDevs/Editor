@@ -425,10 +425,12 @@
 
     function getPackagedBuiltinManifest() {
       if (packagedBuiltinManifestLoaded) return packagedBuiltinManifestCache;
-      packagedBuiltinManifestLoaded = true;
 
       const sourceText = readPackagedBuiltinAsset('manifest.json');
-      if (sourceText === null) return null;
+      if (sourceText === null) {
+        packagedBuiltinManifestLoaded = true;
+        return null;
+      }
 
       let manifest;
       try {
@@ -441,13 +443,14 @@
           !Array.isArray(manifest.assets) ||
           manifest.assets.some(asset => {
             if (typeof asset !== 'string' || !asset.trim()) return true;
-            const parts = asset.replace(/\\\\/g, '/').split('/').filter(Boolean);
+            const parts = asset.replace(/\\/g, '/').split('/').filter(Boolean);
             return !parts.length || parts.some(part => part === '.' || part === '..');
           })) {
         throw new Error('The packaged Node builtin manifest has an invalid format.');
       }
 
       packagedBuiltinManifestCache = manifest;
+      packagedBuiltinManifestLoaded = true;
       return packagedBuiltinManifestCache;
     }
 
