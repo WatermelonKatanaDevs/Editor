@@ -402,6 +402,8 @@
     }
 
     const PACKAGED_BUILTIN_ROOT = '/.editor/runtime/node-polyfills';
+    let packagedBuiltinManifestLoaded = false;
+    let packagedBuiltinManifestCache = null;
 
     function readPackagedBuiltinAsset(assetPath) {
       const parts = String(assetPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
@@ -422,6 +424,9 @@
     }
 
     function getPackagedBuiltinManifest() {
+      if (packagedBuiltinManifestLoaded) return packagedBuiltinManifestCache;
+      packagedBuiltinManifestLoaded = true;
+
       const sourceText = readPackagedBuiltinAsset('manifest.json');
       if (sourceText === null) return null;
 
@@ -432,10 +437,24 @@
         throw new Error('The packaged Node builtin manifest is invalid JSON: ' + error.message);
       }
       if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.builtins) ||
-          manifest.builtins.some(name => typeof name !== 'string' || !name.trim())) {
+          manifest.builtins.some(name => typeof name !== 'string' || !name.trim()) ||
+          !Array.isArray(manifest.assets) ||
+          manifest.assets.some(asset => {
+            if (typeof asset !== 'string' || !asset.trim()) return true;
+            const parts = asset.replace(/\\\\/g, '/').split('/').filter(Boolean);
+            return !parts.length || parts.some(part => part === '.' || part === '..');
+          })) {
         throw new Error('The packaged Node builtin manifest has an invalid format.');
       }
-      return manifest;
+
+      packagedBuiltinManifestCache = manifest;
+      return packagedBuiltinManifestCache;
+    }
+
+    function readPackagedBuiltinModuleAsset(assetPath) {
+      const manifest = getPackagedBuiltinManifest();
+      if (!manifest || !manifest.assets.includes(String(assetPath))) return null;
+      return readPackagedBuiltinAsset(assetPath);
     }
 
     function directoryExists(virtualPath) {
@@ -835,7 +854,7 @@
         }
 
         for (const candidatePath of candidatePaths) {
-          const packagedSource = readPackagedBuiltinAsset(candidatePath);
+          const packagedSource = readPackagedBuiltinModuleAsset(candidatePath);
           if (packagedSource !== null) {
             const location = {
               isBuiltinAsset: true,
@@ -927,7 +946,7 @@
           };
         }
 
-        const packagedSource = readPackagedBuiltinAsset(builtinEntry.asset);
+        const packagedSource = readPackagedBuiltinModuleAsset(builtinEntry.asset);
         if (packagedSource !== null) {
           return {
             isBuiltinAsset: true,
@@ -2646,6 +2665,9 @@
               const entry = builtinRegistry.get(name);
               if (!entry || entry.implementation !== 'polyfill') {
                 throw new Error('The packaged Node builtin manifest references an unknown module: ' + name);
+              }
+              if (!packagedManifest.assets.includes(entry.asset)) {
+                throw new Error('The packaged Node builtin manifest is missing the main asset for: ' + name);
               }
               return entry;
             });
