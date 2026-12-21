@@ -1254,3 +1254,8 @@ input[type="number"]:disabled::-webkit-outer-spin-button {
 .editor-guide-feature{display:block;margin:0 0 3px;color:var(--editor-text-secondary);font-size:11px;font-weight:600}
 .editor-guide-list p{margin:0;color:var(--editor-muted);font-size:11px;line-height:1.55}
 @media(max-width:700px){.editor-guide-page{padding:12px}.editor-guide-list{grid-template-columns:1fr}}
+
+
+.documentation-guide-button{display:flex;align-items:center;justify-content:center;width:100%;min-height:34px;margin:0 0 14px;padding:7px 10px;border:1px solid var(--editor-accent);border-radius:4px;background:var(--editor-surface-2);color:var(--editor-text);font:600 12px/1.3 inherit;text-align:left;cursor:pointer}
+.documentation-guide-button:hover{background:var(--editor-hover)}
+.documentation-guide-button:focus-visible{outline:2px solid var(--editor-accent);outline-offset:2px}
