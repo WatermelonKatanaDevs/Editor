@@ -4692,6 +4692,7 @@ window.__editorInitPromise = (async function () {
     $('runBtn').title = 'Run project (Ctrl+Enter or F5)';
     $('runConfigBtn').onclick = () => openBuiltin('run');
     $('runConfigBtn').title = 'Open Run Configuration';
+    $('editorGuideBtn').onclick = () => openBuiltin('guide');
     if (!state._keybindingsBound) {
       state._keybindingsBound = true;
       document.addEventListener('keydown', e => {
