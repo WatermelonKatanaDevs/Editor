@@ -1210,3 +1210,23 @@ input[type="number"]:disabled::-webkit-outer-spin-button {
   .source-control-merge-footer{align-items:flex-start;flex-direction:column}
   .source-control-merge-sidebar-actions>div{flex-wrap:wrap}
 }
+
+
+/* Editor Guide */
+.documentation-guide-intro{margin:0 5px 12px;color:var(--editor-text-secondary);font-size:11px;line-height:1.5}
+.documentation-guide-quick-start{margin:0 0 12px;padding:10px 10px 8px;background:var(--editor-surface-2);border:1px solid var(--editor-border);border-radius:4px}
+.documentation-guide-quick-start h3{margin:0 0 7px;color:var(--editor-text);font-size:11px;font-weight:600}
+.documentation-guide-quick-start ol{margin:0;padding-left:17px;color:var(--editor-muted);font-size:10px;line-height:1.55}
+.documentation-guide-quick-start li{padding:2px 0 2px 2px}
+.documentation-guide-section{margin:0 0 5px;border:1px solid var(--editor-border);border-radius:3px;background:var(--editor-surface)}
+.documentation-guide-section summary{position:relative;padding:8px 24px 8px 9px;color:var(--editor-text-secondary);font-size:11px;font-weight:600;line-height:1.35;cursor:pointer;list-style:none}
+.documentation-guide-section summary::-webkit-details-marker{display:none}
+.documentation-guide-section summary::after{content:"›";position:absolute;right:9px;top:5px;color:var(--editor-muted);font-size:17px;transform:rotate(0deg)}
+.documentation-guide-section[open] summary{border-bottom:1px solid var(--editor-border);color:var(--editor-text)}
+.documentation-guide-section[open] summary::after{transform:rotate(90deg)}
+.documentation-guide-section summary:focus-visible{outline:1px solid var(--editor-accent);outline-offset:-2px}
+.documentation-guide-list{display:flex;flex-direction:column;gap:8px;margin:0;padding:9px 10px 10px 24px}
+.documentation-guide-list li{padding-left:1px;color:var(--editor-muted);font-size:10px;line-height:1.45}
+.documentation-guide-feature{display:block;margin:0 0 2px;color:var(--editor-text-secondary);font-size:10px;font-weight:600}
+.documentation-guide-list p{margin:0;color:var(--editor-muted);font-size:10px;line-height:1.45}
+.documentation-reference-heading{margin:18px 5px 8px;padding-top:12px;border-top:1px solid var(--editor-border);color:var(--editor-text);font-size:13px;font-weight:500}
