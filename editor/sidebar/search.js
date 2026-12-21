@@ -10,10 +10,6 @@
     let visibleResultCount = PAGE_SIZE;
     const textExtensions = new Set(['js','mjs','cjs','ts','tsx','jsx','json','html','htm','css','md','txt','xml','svg','yaml','yml','py','java','c','h','cpp','hpp','cc','rs','go','wgsl','glsl','vert','frag','shader','toml','ini','env','sh','bat','ps1','vue','svelte']);
 
-    function escape(value) {
-      return String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-    }
-
     function isTextFile(path) {
       const name = String(path).split('/').pop() || '';
       const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
@@ -47,7 +43,7 @@
         if (!isTextFile(path)) continue;
         try {
           const text = String(state.fs.readFileSync(path, 'utf8') || '');
-          const lines = text.split(/\\r?\\n/);
+          const lines = text.split(/\r?\n/);
           for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const lower = line.toLowerCase();
@@ -119,6 +115,11 @@
         groups.get(result.path).push(result);
       }
 
+      const resultCountsByPath = new Map();
+      for (const result of currentResults) {
+        resultCountsByPath.set(result.path, (resultCountsByPath.get(result.path) || 0) + 1);
+      }
+
       for (const [path, matches] of groups) {
         const group = document.createElement('div');
         group.className = 'sidebar-search-file';
@@ -128,7 +129,7 @@
         fileName.appendChild(document.createTextNode(path));
 
         const matchCount = document.createElement('span');
-        matchCount.textContent = String(currentResults.filter(result => result.path === path).length);
+        matchCount.textContent = String(resultCountsByPath.get(path) || 0);
         fileName.appendChild(matchCount);
         group.appendChild(fileName);
 
