@@ -731,12 +731,13 @@
 
       const search = document.createElement('div');
       search.className = 'editor-guide-search';
+      const searchInputId = 'editor-guide-search-' + Math.random().toString(36).slice(2);
       const searchLabel = document.createElement('label');
-      searchLabel.htmlFor = 'editor-guide-search-input';
+      searchLabel.htmlFor = searchInputId;
       searchLabel.textContent = 'Search the guide and FAQ';
       const searchInput = document.createElement('input');
       searchInput.type = 'search';
-      searchInput.id = 'editor-guide-search-input';
+      searchInput.id = searchInputId;
       searchInput.placeholder = 'Try “save project”, “GitHub”, “404”, or “API key”…';
       searchInput.autocomplete = 'off';
       searchInput.spellcheck = false;
