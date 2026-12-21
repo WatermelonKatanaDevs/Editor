@@ -189,19 +189,19 @@
         {
           name: 'Blockbench',
           where: 'Open a Welcome tab using the workbench + button, then choose Blockbench in the Creative tools group.',
-          how: 'Use Blockbench's own modeling interface to create or edit a 3D project. Import the model or assets you need, work with the modeling and animation tools, then export or save the result for use in your workspace.',
+          how: 'Use Blockbench’s own modeling interface to create or edit a 3D project. Import the model or assets you need, work with the modeling and animation tools, then export or save the result for use in your workspace.',
           supports: 'Blockbench is the integrated 3D modeling workspace. Its detailed format and export options are provided by Blockbench itself and depend on the project type and installed tool version.'
         },
         {
           name: 'PhotoCraft Image Editor',
           where: 'Open a Welcome tab using the workbench + button, then choose PhotoCraft Image Editor in the Creative tools group.',
-          how: 'Use PhotoCraft's image-editing interface to import an image, make changes, and save or export the result. Its Editor integration can browse project files, open assets, and write saved files back into the active workspace; successful writes update the Explorer and mark the project as changed.',
+          how: 'Use PhotoCraft’s image-editing interface to import an image, make changes, and save or export the result. Its Editor integration can browse project files, open assets, and write saved files back into the active workspace; successful writes update the Explorer and mark the project as changed.',
           supports: 'PhotoCraft runs as an integrated image editor and uses the Editor workspace picker to read and write project assets. The available editing operations and file formats are determined by the PhotoCraft application.'
         },
         {
           name: 'SoundCraft DAW',
           where: 'Open a Welcome tab using the workbench + button, then choose SoundCraft DAW in the Creative tools group.',
-          how: 'Use SoundCraft's DAW interface to create or edit an audio project, then use its own save/export workflow. Its Editor integration can browse project files, open assets, and write saved files back into the active workspace; successful writes update the Explorer and mark the project as changed.',
+          how: 'Use SoundCraft’s DAW interface to create or edit an audio project, then use its own save/export workflow. Its Editor integration can browse project files, open assets, and write saved files back into the active workspace; successful writes update the Explorer and mark the project as changed.',
           supports: 'SoundCraft runs as an integrated digital audio workstation and uses the Editor workspace picker to read and write project assets. Its available tracks, instruments, effects, and export formats are determined by the SoundCraft application.'
         },
         {
@@ -235,8 +235,8 @@
         },
         {
           name: 'Provider and model settings',
-          where: 'Open AI Chat and select the Settings control in its header to open the AI Settings dialog. The Models tab lists configured models; the chat's model selector is the quick way to switch between them.',
-          how: 'In the Models tab, choose Use to activate a model or Edit to change it. Use Add remote model to choose a provider and API format, enter its endpoint, model ID, and API key, and set the model's tool-calling, reasoning, and attachment capabilities. Use Browse models when the provider exposes a model list; use Add local model for a supported Hugging Face model ID.',
+          where: 'Open AI Chat and select the Settings control in its header to open the AI Settings dialog. The Models tab lists configured models; the chat’s model selector is the quick way to switch between them.',
+          how: 'In the Models tab, choose Use to activate a model or Edit to change it. Use Add remote model to choose a provider and API format, enter its endpoint, model ID, and API key, and set the model’s tool-calling, reasoning, and attachment capabilities. Use Browse models when the provider exposes a model list; use Add local model for a supported Hugging Face model ID.',
           supports: 'AI Settings also includes Context and Analytics tabs, model import/export, and per-model capability flags for tool calling, reasoning, text/document attachments, and image input. Exporting model settings can include API keys in plain text when Preserve API keys in export is enabled, so treat exported JSON as sensitive.'
         },
         {
@@ -284,13 +284,13 @@
           name: 'File Picker Settings',
           where: 'Open Settings from the left Activity Bar and scroll to the File Picker section.',
           how: 'Choose Contained to keep the workspace picker inside the active editor tab, or Overlay to place it over the Editor. Toggle Use in Browser to decide whether the workspace picker handles browser uploads and downloads.',
-          supports: 'These preferences control the shared Editor workspace picker used by supported file-open, attachment, upload, and download workflows. Turning off Use in Browser leaves the Browser's own upload/download behavior in place.'
+          supports: 'These preferences control the shared Editor workspace picker used by supported file-open, attachment, upload, and download workflows. Turning off Use in Browser leaves the Browser’s own upload/download behavior in place.'
         },
         {
           name: 'Browser Settings',
-          where: 'Open Settings from the left Activity Bar and use its Browser section, or open the Browser's own Settings dialog.',
+          where: 'Open Settings from the left Activity Bar and use its Browser section, or open the Browser’s own Settings dialog.',
           how: 'Set the default tab and search engine, configure primary and fallback proxy URLs, then choose whether to use the fallback and obscure proxied URLs. Adjust tab restoration, DevTools clearing, XHR logging, and automatic downloads to suit your workflow.',
-          supports: 'Browser preferences control the embedded Browser's startup page, search provider, proxy routing, URL display, restored tabs, developer-console behavior, request logging, and file downloads. Proxy availability depends on the configured gateway.'
+          supports: 'Browser preferences control the embedded Browser’s startup page, search provider, proxy routing, URL display, restored tabs, developer-console behavior, request logging, and file downloads. Proxy availability depends on the configured gateway.'
         }
       ]
     },
