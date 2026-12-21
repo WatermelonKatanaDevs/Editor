@@ -214,69 +214,31 @@
     function show() {
       tree.classList.remove('activity-collapsed');
       tree.innerHTML = '';
-
       const page = document.createElement('div');
       page.className = 'documentation-page';
-
       const header = document.createElement('header');
       header.className = 'documentation-header';
       const title = document.createElement('h2');
-      title.textContent = 'Editor Guide';
+      title.textContent = 'Documentation';
       const subtitle = document.createElement('p');
-      subtitle.textContent = 'A feature-by-feature guide to the workspace and its tools.';
+      subtitle.textContent = 'Common references and learning resources.';
       header.append(title, subtitle);
       page.appendChild(header);
-
-      const intro = document.createElement('p');
-      intro.className = 'documentation-guide-intro';
-      intro.textContent = 'Start with a project, edit its files, run it in the Browser, and save or publish your work. Expand a section below to see what the Editor includes.';
-      page.appendChild(intro);
-
-      const quickStart = document.createElement('section');
-      quickStart.className = 'documentation-guide-quick-start';
-      const quickHeading = document.createElement('h3');
-      quickHeading.textContent = 'Quick start';
-      const quickSteps = document.createElement('ol');
-      for (const step of [
-        'Choose New Project, Upload ZIP, Load Remote, or open a local project.',
-        'Use Explorer to open and edit files; use Search to find text across the workspace.',
-        'Select Run or configure the project in Run Configuration, then inspect it in Browser.',
-        'Save the project, export a ZIP, or use Source Control to commit and push changes.'
-      ]) {
-        const item = document.createElement('li');
-        item.textContent = step;
-        quickSteps.appendChild(item);
-      }
-      quickStart.append(quickHeading, quickSteps);
-      page.appendChild(quickStart);
-
-      for (let i = 0; i < guideSections.length; i++) {
-        page.appendChild(makeGuideSection(guideSections[i], i));
-      }
-
-      const referencesHeading = document.createElement('h3');
-      referencesHeading.className = 'documentation-reference-heading';
-      referencesHeading.textContent = 'Learning resources';
-      page.appendChild(referencesHeading);
 
       for (const section of sources) {
         const group = document.createElement('section');
         group.className = 'documentation-section';
-
         const heading = document.createElement('h3');
         heading.textContent = section.category;
         group.appendChild(heading);
-
         const list = document.createElement('div');
         list.className = 'documentation-links';
         for (const entry of section.entries) list.appendChild(makeEntry(entry, openDocumentationURL));
         group.appendChild(list);
         page.appendChild(group);
       }
-
       tree.appendChild(page);
     }
-
     return {show};
   };
 })();
