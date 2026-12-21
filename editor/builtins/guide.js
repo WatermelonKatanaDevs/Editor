@@ -119,14 +119,14 @@
         {
           name: 'Browser',
           where: 'Open a Welcome tab with the + button in a workbench tab strip, then select Browser. Running a project also opens or reuses its Browser preview.',
-          how: 'Enter a URL or search phrase in the address bar and use the browser controls to navigate. Open additional browser tabs for separate pages, and use the Browser toolbar to run the project or switch fullscreen mode.',
-          supports: 'The embedded browser has its own tab and navigation history, can restore saved tabs, and can display the active project preview. Its browser environment also provides settings, downloads, and developer inspection tools.'
+          how: 'Enter a URL or search phrase in the address bar, then use Back, Forward, Reload, and Home to navigate. Use the tab strip and New Tab button to keep several pages open (Ctrl+T creates a Browser tab), and use the bookmark star and bookmarks bar to save frequently used pages. The toolbar also opens Downloads, Browsing History, Settings, and fullscreen mode.',
+          supports: 'The embedded browser has its own tabs, history, bookmarks, downloads panel, and configurable home page. Open DevTools from the toolbar to inspect the page; browser tabs and settings can be restored between sessions when restoration is enabled.'
         },
         {
           name: 'Browser network and DevTools',
           where: 'Open the Browser workbench tab and use its built-in developer tools and browser settings. The network endpoint list is also available from Run and Debug or Run Configuration.',
-          how: 'Use the Console to inspect page output and errors, and Network tools to inspect requests. Open Browser settings to configure the search engine, proxy gateways, fallback behavior, and logging options.',
-          supports: 'The browser uses an endpoint chain that can include the project runtime, direct network access, and configured proxy gateways. Available controls include request inspection, XMLHttpRequest logging, URL obscuring for proxied requests, tab restoration, and download behavior.'
+          how: 'Click the terminal-shaped DevTools button in the Browser toolbar to show or hide DevTools; right-click that button to switch its dock between the side and bottom. Use the Console and Network panels to inspect page output and requests. Open the gear-shaped Browser Settings dialog to configure proxy gateways, search, logging, and downloads.',
+          supports: 'The browser uses an endpoint chain that can include the project runtime, direct network access, and configured proxy gateways. DevTools provides Console and Network inspection; Browser Settings control the primary/fallback proxy, proxied-URL obscuring, tab restoration, download retention or automatic downloads, and XMLHttpRequest logging.'
         },
         {
           name: 'Terminal',
@@ -195,14 +195,14 @@
         {
           name: 'PhotoCraft Image Editor',
           where: 'Open a Welcome tab using the workbench + button, then choose PhotoCraft Image Editor in the Creative tools group.',
-          how: 'Use the PhotoCraft workspace to create or edit image assets. Import an image into the editor, make changes with its image-editing tools, and save or export the finished asset into your project.',
-          supports: 'PhotoCraft provides a dedicated image-editing workspace inside the Editor. The available editing operations and file formats are determined by the integrated PhotoCraft tool.'
+          how: 'Use PhotoCraft's image-editing interface to import an image, make changes, and save or export the result. Its Editor integration can browse project files, open assets, and write saved files back into the active workspace; successful writes update the Explorer and mark the project as changed.',
+          supports: 'PhotoCraft runs as an integrated image editor and uses the Editor workspace picker to read and write project assets. The available editing operations and file formats are determined by the PhotoCraft application.'
         },
         {
           name: 'SoundCraft DAW',
           where: 'Open a Welcome tab using the workbench + button, then choose SoundCraft DAW in the Creative tools group.',
-          how: 'Use the SoundCraft workspace to build or edit an audio project. Work in its DAW interface, use the available track and playback controls, and export the finished audio for your project.',
-          supports: 'SoundCraft is the integrated digital audio workstation. Its track, instrument, effect, and export options are provided by the SoundCraft application.'
+          how: 'Use SoundCraft's DAW interface to create or edit an audio project, then use its own save/export workflow. Its Editor integration can browse project files, open assets, and write saved files back into the active workspace; successful writes update the Explorer and mark the project as changed.',
+          supports: 'SoundCraft runs as an integrated digital audio workstation and uses the Editor workspace picker to read and write project assets. Its available tracks, instruments, effects, and export formats are determined by the SoundCraft application.'
         },
         {
           name: 'FilmCraft Video Editor',
@@ -219,8 +219,8 @@
         {
           name: 'HTML Compilation',
           where: 'Open a Welcome tab using the workbench + button and select HTML Compilation in the Configuration group.',
-          how: 'Review the standalone HTML options and deployment settings, choose the required output options, then select Compile Page. Follow the status messages while the project is prepared and packaged.',
-          supports: 'The tool creates a downloadable standalone HTML page when the standalone compiler is available. Deployment settings can identify a GitHub branch, commit, project path, and related preview options; compilation itself does not guarantee that an external host has deployed the result.'
+          how: 'Choose whether to minify HTML, CSS, and JavaScript, whether to use compact raw archive encoding, and the ZIP compression level. Then select Compile Page and follow the status messages while the workspace is packaged into the standalone download.',
+          supports: 'The tool creates a downloadable standalone HTML page when the standalone compiler is available. It can minify supported project files and choose standard or maximum ZIP compression; deployment settings can identify a GitHub branch, commit, path, and peer-server option. Compilation creates a file—it does not itself publish that file to an external host.'
         }
       ]
     },
@@ -235,20 +235,20 @@
         },
         {
           name: 'Provider and model settings',
-          where: 'Open AI Chat and use its model selector or Settings control in the chat header.',
-          how: 'Select a configured provider and model, or add/edit a provider in Settings. Enter the provider's endpoint and credential where required, then browse the available model list or enter a supported model identifier.',
-          supports: 'The assistant supports configured remote providers and supported local models. Provider settings include API format, endpoint, credentials, and model selection; the exact options and capabilities depend on the provider.'
+          where: 'Open AI Chat and select the Settings control in its header to open the AI Settings dialog. The Models tab lists configured models; the chat's model selector is the quick way to switch between them.',
+          how: 'In the Models tab, choose Use to activate a model or Edit to change it. Use Add remote model to choose a provider and API format, enter its endpoint, model ID, and API key, and set the model's tool-calling, reasoning, and attachment capabilities. Use Browse models when the provider exposes a model list; use Add local model for a supported Hugging Face model ID.',
+          supports: 'AI Settings also includes Context and Analytics tabs, model import/export, and per-model capability flags for tool calling, reasoning, text/document attachments, and image input. Exporting model settings can include API keys in plain text when Preserve API keys in export is enabled, so treat exported JSON as sensitive.'
         },
         {
           name: 'Permissions and tools',
-          where: 'Open AI Chat Settings to review tool access and permission controls. Permission prompts also appear when the assistant requests an action that requires approval.',
+          where: 'Open AI Chat Settings and look in the Permissions panel beside the Models list. For each permission category, choose Always allow, Ask each time, or Never allow; use Reset permissions to restore defaults. A permission prompt can also appear when a tool needs approval during a chat.',
           how: 'Enable only the tool categories needed for the task. When a permission dialog appears, inspect the requested tool and its arguments before allowing it; deny requests that are not appropriate for the current task.',
-          supports: 'Tool categories govern access to project files, editor actions, runtime commands, Browser operations, network requests, and GitHub operations. Tools can read or change project contents and some can modify remote repositories, so their permissions matter.'
+          supports: 'Permission categories cover reading and searching files, creating/modifying/deleting project files, editor actions, commands and scripts, project running, Browser operations, network access, and GitHub access. Some tools can change workspace files or remote repositories, so choose the narrowest setting that suits the task.'
         },
         {
           name: 'Local model cache',
-          where: 'Open AI Chat Settings and find the local model/cache controls. Local models are also available from the model selector.',
-          how: 'Load a supported local model to download its required files. Return to the cache view to inspect completed downloads and storage information; reuse cached files on later sessions instead of downloading them again.',
+          where: 'Open AI Chat Settings and select the Cache tab to inspect browser-cached model files and storage information. To add a model, use Models → Add local model; after selecting it in the chat, use Load model to download and prepare it.',
+          how: 'Load a supported local model to download its required files. The Cache tab lists completed model files and storage usage, and can request persistent browser storage where supported. Reusing a cached model avoids downloading the same files again.',
           supports: 'Local model files are cached in browser storage, with cache size and persistence information where the browser exposes it. Available models and their text, image, audio, or tool-calling capabilities depend on the selected model and the local runtime.'
         }
       ]
