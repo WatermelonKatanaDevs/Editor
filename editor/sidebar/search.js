@@ -3,7 +3,6 @@
   root.Search = function(options) {
     const {tree, state, onOpenResult, scheduleWorkspaceLayoutSave} = options;
     const PAGE_SIZE = 100;
-    const MAX_RESULTS = 2000;
     let timer = 0;
     let lastSearchQuery = null;
     let currentResults = [];
@@ -52,13 +51,10 @@
               const col = lower.indexOf(needle, from);
               if (col < 0) break;
               results.push({path, line: i + 1, column: col + 1, text: line});
-              if (results.length >= MAX_RESULTS) break;
               from = col + Math.max(needle.length, 1);
             }
-            if (results.length >= MAX_RESULTS) break;
           }
         } catch (_) {}
-        if (results.length >= MAX_RESULTS) break;
       }
 
       currentResults = results;
@@ -172,6 +168,9 @@
     return {
       show() {
         clearSearchTimer();
+        lastSearchQuery = null;
+        currentResults = [];
+        visibleResultCount = PAGE_SIZE;
         tree.classList.remove('activity-collapsed');
         render([], 'Type a search term to search the workspace.');
         scheduleWorkspaceLayoutSave();
