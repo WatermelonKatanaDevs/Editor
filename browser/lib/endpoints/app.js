@@ -124,7 +124,17 @@
     }
 
     addEventListener(globalThis, 'error', function(e) {
-      nodeEmulator.dispatchEvent('error',e,'[node runtime env]');
+      const error = e?.error instanceof Error ? e.error : Object.assign(new Error(e?.message || 'Uncaught Node runtime error'), {
+        filename: e?.filename || '', lineno: e?.lineno || 0, colno: e?.colno || 0
+      });
+      nodeEmulator.dispatchEvent('error', error, '[node runtime env]');
+    });
+    globalThis.addEventListener('unhandledrejection', function(event) {
+      const reason = event?.reason;
+      const error = reason instanceof Error
+        ? reason
+        : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
+      nodeEmulator.dispatchEvent('error', error, '[unhandled promise rejection]');
     });
 
     // --- Settings & Environment ---
@@ -2862,16 +2872,21 @@
       if (value == null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
       if (typeof value === 'bigint') return String(value) + 'n';
       if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`;
-      if (value instanceof Error) return {
-        name: value.name,
-        message: value.message,
-        stack: value.stack,
-        code: value.code,
-        modulePath: value.modulePath,
-        filename: value.filename,
-        lineno: value.lineno,
-        colno: value.colno
-      };
+      if (value instanceof Error) {
+        if (seen.has(value)) return '[Circular]';
+        seen.add(value);
+        return {
+          name: value.name,
+          message: value.message,
+          stack: value.stack,
+          cause: value.cause === undefined ? undefined : safeClone(value.cause, seen),
+          code: value.code,
+          modulePath: value.modulePath,
+          filename: value.filename,
+          lineno: value.lineno,
+          colno: value.colno
+        };
+      }
       if (value instanceof ArrayBuffer) return value.slice(0);
       if (ArrayBuffer.isView(value)) return new value.constructor(value);
       if (seen.has(value)) return '[Circular]';
@@ -4193,12 +4208,17 @@
             console.error('[node worker] Original worker error:', error);
           }
         };
-        worker.onmessageerror = () => {
+        worker.onmessageerror = event => {
           const error = new Error('Node emulator Worker message could not be deserialized');
-          for (const pending of this._rpcPending.values()) pending.reject(error);
+          error.event = event;
+          for (const pending of this._rpcPending.values()) {
+            try { pending.reject(error); } catch (pendingError) { console.error('[node worker] Failed to reject pending RPC:', pendingError); }
+          }
           this._rpcPending.clear();
           this._failResponseStreams(error);
           fail(error);
+          try { this.dispatchEvent('error', error, '[node worker message]'); }
+          catch (listenerError) { console.error('[node worker] Message error listener failed:', listenerError); }
         };
         try {
           const transfers = this._snapshotTransferList(config.files || []);
@@ -4623,14 +4643,18 @@
 
     async waitForServer(timeout = 10000, interval = 50) {
       const start = Date.now();
+      let lastError = null;
       while (Date.now() - start <= timeout) {
         if (this.hasListeningServer()) return true;
         try {
           const ports = await this._sendWorkerRpc('getServerState', {});
           if (Array.isArray(ports) && ports.length) return true;
-        } catch (_) {}
+        } catch (error) {
+          lastError = error;
+        }
         await new Promise(r => setTimeout(r, interval));
       }
+      if (lastError) this.dispatchEvent('error', lastError, '[node server status polling]');
       return this.hasListeningServer();
     }
 

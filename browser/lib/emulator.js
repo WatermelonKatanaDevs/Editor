@@ -2866,6 +2866,14 @@
           sendEvent('error',e,loc);
         });
 
+        window.addEventListener('unhandledrejection', function(event) {
+          const reason = event?.reason;
+          const error = reason instanceof Error
+            ? reason
+            : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
+          sendEvent('console', 'error', ['Unhandled promise rejection:', error]);
+        });
+
         const originalPrepare = Error.prepareStackTrace;
         Error.prepareStackTrace = function (error, structuredStackTrace) {
           const message = `${error.name}: ${error.message || ""}`;
@@ -3744,6 +3752,21 @@
             const workerScriptBlobUrls = [];
             const bundledAmdModuleIds = new Set();
 
+            self.addEventListener('unhandledrejection', event => {
+              const reason = event?.reason;
+              const error = reason instanceof Error
+                ? reason
+                : new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection');
+              try {
+                bridgePort?.postMessage({
+                  kind: 'worker-unhandled-rejection',
+                  message: error.message,
+                  stack: error.stack || '',
+                  url: self.location.href
+                });
+              } catch (_) {}
+            });
+
             function receiveInitialMessage(event) {
               if (replayingWorkerMessage) return;
               if (event.data && event.data.__editorEmulatorInit === true && event.ports && event.ports[0]) {
@@ -4550,6 +4573,15 @@
                   return;
                 }
 
+                if (message.kind === 'worker-unhandled-rejection') {
+                  const error = Object.assign(new Error(message.message || 'Unhandled promise rejection in Worker'), {
+                    stack: message.stack || '',
+                    workerUrl: message.url || workerRecord.url || ''
+                  });
+                  pageEmulator.sendEvent('console', 'error', ['[Worker ' + (message.url || workerRecord.url || '') + ']', error]);
+                  return;
+                }
+
                 if (message.kind === 'bootstrap-warning') {
                   try {
                     pageEmulator.sendEvent('console', 'warn', ['[Worker Emulator] ' + String(message.message || 'Worker bootstrap warning')]);
@@ -4755,6 +4787,18 @@
                 return originalTerminate();
               };
               this.addEventListener('error', event => {
+                const error = event?.error instanceof Error
+                  ? event.error
+                  : Object.assign(new Error(event?.message || 'Worker runtime error'), {
+                    filename: event?.filename || workerRecord.url || '',
+                    lineno: event?.lineno || 0,
+                    colno: event?.colno || 0
+                  });
+                try {
+                  pageEmulator.sendEvent('console', 'error', ['[Worker ' + (workerRecord.url || '') + ']', error]);
+                } catch (reportError) {
+                  console.error('[Worker Emulator] Unable to report Worker error:', reportError);
+                }
                 if (workerRecord.status !== 'failed') {
                   updateWorkerRecord({
                     status: 'failed',

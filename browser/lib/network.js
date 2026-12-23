@@ -388,7 +388,7 @@ class Network extends EventHandler {
         }
         lastResponse = response;
       } catch (error) {
-        console.log('[networkRequestSync] Endpoint error:', endpoint.constructor?.name || 'Endpoint', error && error.message || error);
+        console.warn('[networkRequestSync] Endpoint failed; trying the next endpoint:', endpoint.constructor?.name || 'Endpoint', error);
         lastError = error;
       }
     }
@@ -485,7 +485,7 @@ class Network extends EventHandler {
       } catch (error) {
         closeSocketQuietly(response);
         if (signal && signal.aborted) break;
-        console.log('[networkSocket] Endpoint error:', endpointName, error && error.message || error);
+        console.warn('[networkSocket] Endpoint failed; trying the next endpoint:', endpointName, error);
         lastError = error;
       }
     }
@@ -586,7 +586,7 @@ class Network extends EventHandler {
         }
         lastResponse = response;
       } catch (error) {
-        console.log('[networkRequest] Endpoint error:', error && error.message || error);
+        console.warn('[networkRequest] Endpoint failed; trying the next endpoint:', endp?.constructor?.name || 'Endpoint', error);
         lastError = error;
       }
     }

@@ -127,6 +127,9 @@ window.addEventListener('error', function(e) {
   const message = error?.stack || error?.message || e?.message || `Script error at ${e?.filename || 'unknown'}:${e?.lineno || 0}`;
   console.error("Uncaught Error: " + message);
 });
+window.addEventListener('unhandledrejection', function(event) {
+  console.error('Unhandled promise rejection:', event?.reason);
+});
 
 var bookmarks = [];
 
