@@ -287,6 +287,7 @@
         deployment.branches = await github.listBranches(r.owner, r.repo);
         if (!deployment.branches.length && r.branch) deployment.branches = [r.branch];
       } catch (e) {
+        logError(e);
         deployment.branches = r.branch ? [r.branch] : [];
       }
     }
@@ -305,7 +306,10 @@
         if (token !== commitLoadToken || remote()?.owner !== owner || remote()?.repo !== repo) return;
         deployment.commits = commits;
       } catch (e) {
-        if (token === commitLoadToken) deployment.commits = [];
+        if (token === commitLoadToken) {
+          deployment.commits = [];
+          logError(e);
+        }
       }
     }
 
