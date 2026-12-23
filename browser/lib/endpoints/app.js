@@ -2876,15 +2876,15 @@
         if (seen.has(value)) return '[Circular]';
         seen.add(value);
         return {
-        name: value.name,
-        message: value.message,
-        stack: value.stack,
-        cause: value.cause === undefined ? undefined : safeClone(value.cause, seen),
-        code: value.code,
-        modulePath: value.modulePath,
-        filename: value.filename,
-        lineno: value.lineno,
-        colno: value.colno
+          name: value.name,
+          message: value.message,
+          stack: value.stack,
+          cause: value.cause === undefined ? undefined : safeClone(value.cause, seen),
+          code: value.code,
+          modulePath: value.modulePath,
+          filename: value.filename,
+          lineno: value.lineno,
+          colno: value.colno
         };
       }
       if (value instanceof ArrayBuffer) return value.slice(0);
