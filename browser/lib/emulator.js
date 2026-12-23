@@ -2866,6 +2866,14 @@
           sendEvent('error',e,loc);
         });
 
+        window.addEventListener('unhandledrejection', function(event) {
+          const reason = event?.reason;
+          const error = reason instanceof Error
+            ? reason
+            : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
+          sendEvent('error', error, '[unhandled promise rejection]');
+        });
+
         const originalPrepare = Error.prepareStackTrace;
         Error.prepareStackTrace = function (error, structuredStackTrace) {
           const message = `${error.name}: ${error.message || ""}`;
