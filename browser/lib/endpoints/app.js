@@ -2876,6 +2876,7 @@
         name: value.name,
         message: value.message,
         stack: value.stack,
+        cause: value.cause === undefined ? undefined : safeClone(value.cause, seen),
         code: value.code,
         modulePath: value.modulePath,
         filename: value.filename,
@@ -4638,14 +4639,18 @@
 
     async waitForServer(timeout = 10000, interval = 50) {
       const start = Date.now();
+      let lastError = null;
       while (Date.now() - start <= timeout) {
         if (this.hasListeningServer()) return true;
         try {
           const ports = await this._sendWorkerRpc('getServerState', {});
           if (Array.isArray(ports) && ports.length) return true;
-        } catch (_) {}
+        } catch (error) {
+          lastError = error;
+        }
         await new Promise(r => setTimeout(r, interval));
       }
+      if (lastError) this.dispatchEvent('error', lastError, '[node server status polling]');
       return this.hasListeningServer();
     }
 
