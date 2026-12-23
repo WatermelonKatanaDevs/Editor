@@ -9,6 +9,7 @@
       this.runner = null;
       this.boundConsole = null;
       this.boundTerminalWrite = null;
+      this.boundError = null;
       this.pendingInput = null;
       this.defaultInputType = input?.type || 'text';
       this.defaultInputPlaceholder = input?.placeholder || '';
@@ -39,12 +40,16 @@
         if (this.boundTerminalWrite) {
           this.runner.removeEventListener?.('terminalwrite', this.boundTerminalWrite);
         }
+        if (this.boundError) {
+          this.runner.removeEventListener?.('error', this.boundError);
+        }
         this.runner.setTerminalInputHandler?.(null, this);
       }
 
       this.runner = runner;
       this.boundConsole = null;
       this.boundTerminalWrite = null;
+      this.boundError = null;
 
       if (runner) {
         this.boundConsole = (method, args) => {
@@ -54,9 +59,14 @@
           else this.console.log(...args || []);
         };
         this.boundTerminalWrite = (stream, text) => this.write(text, stream);
+        this.boundError = (error, source) => {
+          const prefix = source ? String(source) + ': ' : '';
+          this.console.error(prefix, error instanceof Error ? error : error || 'Unknown runtime error');
+        };
 
         runner.addEventListener?.('console', this.boundConsole);
         runner.addEventListener?.('terminalwrite', this.boundTerminalWrite);
+        runner.addEventListener?.('error', this.boundError);
         runner.setTerminalInputHandler?.(this, this);
       }
 
@@ -185,6 +195,7 @@
       this.input?.removeEventListener('keydown', this.onInputKeyDown);
       this.boundConsole = null;
       this.boundTerminalWrite = null;
+      this.boundError = null;
       this.runner = null;
     }
   }
