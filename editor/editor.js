@@ -2861,7 +2861,7 @@ window.__editorInitPromise = (async function () {
     } catch (error) {
       if (terminal && c.serverType === 'node') {
         const terminalView = state.terminalTabs.get(terminal.id);
-        if (terminalView && terminalView.runner !== state.nodeEmulator) terminalView.console?.error(error?.message || error);
+        if (terminalView && terminalView.runner !== state.nodeEmulator) terminalView.console?.error(error);
       }
       throw error;
     }
