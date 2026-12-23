@@ -163,7 +163,7 @@
       try {
         await this.runCommand(command);
       } catch (error) {
-        this.console.error(error?.message || error);
+        this.console.error(error);
       }
     }
 
@@ -188,6 +188,9 @@
         }
         if (this.boundTerminalWrite) {
           this.runner.removeEventListener?.('terminalwrite', this.boundTerminalWrite);
+        }
+        if (this.boundError) {
+          this.runner.removeEventListener?.('error', this.boundError);
         }
         this.runner.setTerminalInputHandler?.(null, this);
       }
