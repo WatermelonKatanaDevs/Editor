@@ -124,7 +124,17 @@
     }
 
     addEventListener(globalThis, 'error', function(e) {
-      nodeEmulator.dispatchEvent('error',e,'[node runtime env]');
+      const error = e?.error instanceof Error ? e.error : Object.assign(new Error(e?.message || 'Uncaught Node runtime error'), {
+        filename: e?.filename || '', lineno: e?.lineno || 0, colno: e?.colno || 0
+      });
+      nodeEmulator.dispatchEvent('error', error, '[node runtime env]');
+    });
+    globalThis.addEventListener('unhandledrejection', function(event) {
+      const reason = event?.reason;
+      const error = reason instanceof Error
+        ? reason
+        : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
+      nodeEmulator.dispatchEvent('error', error, '[unhandled promise rejection]');
     });
 
     // --- Settings & Environment ---
@@ -4193,12 +4203,17 @@
             console.error('[node worker] Original worker error:', error);
           }
         };
-        worker.onmessageerror = () => {
+        worker.onmessageerror = event => {
           const error = new Error('Node emulator Worker message could not be deserialized');
-          for (const pending of this._rpcPending.values()) pending.reject(error);
+          error.event = event;
+          for (const pending of this._rpcPending.values()) {
+            try { pending.reject(error); } catch (pendingError) { console.error('[node worker] Failed to reject pending RPC:', pendingError); }
+          }
           this._rpcPending.clear();
           this._failResponseStreams(error);
           fail(error);
+          try { this.dispatchEvent('error', error, '[node worker message]'); }
+          catch (listenerError) { console.error('[node worker] Message error listener failed:', listenerError); }
         };
         try {
           const transfers = this._snapshotTransferList(config.files || []);
