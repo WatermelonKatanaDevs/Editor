@@ -2872,7 +2872,10 @@
       if (value == null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
       if (typeof value === 'bigint') return String(value) + 'n';
       if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`;
-      if (value instanceof Error) return {
+      if (value instanceof Error) {
+        if (seen.has(value)) return '[Circular]';
+        seen.add(value);
+        return {
         name: value.name,
         message: value.message,
         stack: value.stack,
@@ -2882,7 +2885,8 @@
         filename: value.filename,
         lineno: value.lineno,
         colno: value.colno
-      };
+        };
+      }
       if (value instanceof ArrayBuffer) return value.slice(0);
       if (ArrayBuffer.isView(value)) return new value.constructor(value);
       if (seen.has(value)) return '[Circular]';
