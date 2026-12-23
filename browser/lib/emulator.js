@@ -2871,7 +2871,7 @@
           const error = reason instanceof Error
             ? reason
             : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
-          sendEvent('error', error, '[unhandled promise rejection]');
+          sendEvent('console', 'error', ['Unhandled promise rejection:', error]);
         });
 
         const originalPrepare = Error.prepareStackTrace;
