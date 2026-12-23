@@ -805,6 +805,21 @@ window.__editorInitPromise = (async function () {
       }
     }
   }
+  window.addEventListener('error', event => {
+    const error = event?.error instanceof Error
+      ? event.error
+      : Object.assign(new Error(event?.message || 'Uncaught Editor error'), {
+        filename: event?.filename || '', lineno: event?.lineno || 0, colno: event?.colno || 0
+      });
+    logError(error);
+  });
+  window.addEventListener('unhandledrejection', event => {
+    const reason = event?.reason;
+    const error = reason instanceof Error
+      ? reason
+      : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled Editor promise rejection'), { cause: reason });
+    logError(error);
+  });
   function formatSavedTime(timestamp) {
     if (!timestamp) return 'Saved: —';
     return 'Saved: ' + new Date(timestamp).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
