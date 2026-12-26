@@ -563,7 +563,7 @@
       const images=imageSources.length
         ?await Promise.all(imageSources.map(image=>image instanceof lib.RawImage?image:lib.load_image(image)))
         :null;
-      const inputs=await processor(prompt,images, null,{add_special_tokens:false});
+      const inputs=images?await processor(prompt,images):await processor(prompt);
       let output=null;
       try{
         output=await model.generate({...inputs,...generationOptions});
