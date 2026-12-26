@@ -707,22 +707,23 @@ const makeEditorTools = (() => {
         const languageArchitecture=/(?:ForCausalLM|CausalLM|ForSeq2SeqLM|Seq2SeqLM|ForConditionalGeneration|TextGeneration|LMHeadModel)/i.test(architecture);
         const supportsDocuments=textTasks.has(task)||languageArchitecture||/(?:text-generation|text2text-generation|conversational|language-model|causal-lm)/i.test(tagText);
         const imageTasks=new Set(['any-to-any','image-text-to-text','image-to-text','visual-question-answering','document-question-answering','image-classification','zero-shot-image-classification','image-segmentation']);
-        const inferredVision=configHas(['vision_config','vision_tower','vision_model','image_token_index','image_token_id','vision_token_id','visual'])||/(?:vision|visual|image-text-to-text|image-to-text|visual-question-answering|document-question-answering|llava|internvl|qwen2.?5.?vl|qwen2.?vl|paligemma|idefics|mllama|fuyu|blip|florence|gemma3forconditionalgeneration|gemma4forconditionalgeneration)/i.test(architecture+' '+modelType+' '+tagText);
-        // An explicit Hugging Face text-generation task is authoritative. Some
-        // hybrid model configs expose image-related fields or token IDs even
-        // when the published checkpoint is intended for text generation; do
-        // not promote those repositories to the unsupported image pipeline.
-        const supportsVision=imageTasks.has(task)||(task==='text-generation'?false:inferredVision);
+        const inferredVision=configHas(['vision_config','vision_tower','vision_model','image_encoder','vision_encoder','visual'])||/(?:vision|visual|image-text-to-text|image-to-text|visual-question-answering|document-question-answering|llava|internvl|qwen2.?5.?vl|qwen2.?vl|paligemma|idefics|mllama|fuyu|blip|florence|gemma3forconditionalgeneration|gemma4forconditionalgeneration)/i.test(architecture+' '+modelType+' '+tagText);
+        const checkpointModalities=model?.checkpointModalities&&typeof model.checkpointModalities==='object'?model.checkpointModalities:{};
+        // Token IDs only tell us that a tokenizer recognizes image markers; they
+        // do not prove this checkpoint contains the vision encoder/projector.
+        // Prefer inspected checkpoint tensors when an index is available, but
+        // retain architecture/config inference for models without an index.
+        const supportsVision=checkpointModalities.visionInspected===true?checkpointModalities.vision===true:(imageTasks.has(task)||inferredVision);
         const audioTasks=new Set(['any-to-any','audio-text-to-text','automatic-speech-recognition','audio-classification','zero-shot-audio-classification']);
-        const inferredAudio=configHas(['audio_config','audio_encoder','audio_token_id','audio_bos_token_id','audio_tower'])||/(?:qwen2audio|qwen2.?5.?omni|qwen3.?omni|phi4.?multimodal|audioflamingo|whisper|wav2vec|seamlessm4t)/i.test(architecture+' '+modelType+' '+tagText);
-        const supportsAudio=audioTasks.has(task)||(task==='text-generation'?false:inferredAudio);
+        const inferredAudio=configHas(['audio_config','audio_encoder','audio_tower'])||/(?:qwen2audio|qwen2.?5.?omni|qwen3.?omni|phi4.?multimodal|audioflamingo|whisper|wav2vec|seamlessm4t)/i.test(architecture+' '+modelType+' '+tagText);
+        const supportsAudio=checkpointModalities.audioInspected===true?checkpointModalities.audio===true:(audioTasks.has(task)||inferredAudio);
         const chatTemplate=String(config.chat_template||config.tokenizer_config?.chat_template||'');
         const supportsTools=/(?:tool[-_ ]?(?:use|calling)|function[-_ ]?calling|tools?[-_ ]?api)/i.test(tagText+' '+chatTemplate+' '+cardMetadata)
           ||/(?:functionary|firefunction|openfunctions|nexus[-_ ]?raven|toolace)/i.test(architecture+' '+modelType);
         const supportsReasoning=/(?:^|[\\s_-])reasoning(?:$|[\\s_-])/.test(tagText+' '+cardMetadata)
           ||/(?:deepseek[-_ ]?r1|qwq|r1[-_ ]?distill)/i.test(architecture+' '+modelType+' '+cardMetadata);
         const inferredVideo=/(?:video-text-to-text|video-to-text|qwen2.?5.?omni|qwen3.?omni|videollava)/i.test(architecture+' '+modelType+' '+tagText);
-        const supportsVideo=['video-text-to-text','video-to-text'].includes(task)||(task==='text-generation'?false:inferredVideo);
+        const supportsVideo=checkpointModalities.videoInspected===true?checkpointModalities.video===true:(['video-text-to-text','video-to-text'].includes(task)||inferredVideo);
         const siblings=Array.isArray(model?.siblings)?model.siblings:[];
         // Sum the files in this revision. Hugging Face usedStorage can include
         // blobs not present in the current file listing, inflating the displayed size.
@@ -758,6 +759,55 @@ const makeEditorTools = (() => {
           return null;
         }
       }
+      function shouldInspectHuggingFaceCheckpoint(model){
+        const config=model?.config&&typeof model.config==='object'?model.config:{};
+        const sections=[config,config.text_config,config.thinker_config,config.language_config,config.vision_config,config.audio_config].filter(value=>value&&typeof value==='object');
+        const hasKey=keys=>sections.some(section=>keys.some(key=>section[key]!=null));
+        const task=String(model?.pipeline_tag||model?.cardData?.pipeline_tag||'').toLowerCase();
+        const architectures=sections.flatMap(section=>Array.isArray(section.architectures)?section.architectures.map(String):[]).join(' ');
+        const modelType=sections.map(section=>String(section.model_type||'')).join(' ');
+        const tags=[...(Array.isArray(model?.tags)?model.tags:[]),...(Array.isArray(model?.cardData?.tags)?model.cardData.tags:[])].join(' ');
+        return ['any-to-any','image-text-to-text','audio-text-to-text','video-text-to-text','video-to-text'].includes(task)||
+          hasKey(['vision_config','vision_tower','vision_model','image_token_index','image_token_id','vision_token_id','video_token_id','audio_config','audio_encoder','audio_token_id','audio_bos_token_id','audio_tower'])||
+          /(?:vision|visual|image-text-to-text|image-to-text|qwen2.?5.?vl|qwen2.?vl|qwen2.?5.?omni|qwen3.?omni|llava|internvl|paligemma|idefics|mllama|fuyu|blip|florence|whisper|wav2vec|seamlessm4t)/i.test(architectures+' '+modelType+' '+tags);
+      }
+      async function fetchHuggingFaceCheckpointModalities(modelId,model,revision='main'){
+        if(!network?.request||model?.checkpointModalities?.visionInspected===true||model?.checkpointModalities?.audioInspected===true)return model?.checkpointModalities||null;
+        const siblings=Array.isArray(model?.siblings)?model.siblings:[];
+        const filePath=file=>String(file?.rfilename||file?.path||file?.name||'');
+        const indexFile=siblings.find(file=>/(?:model|pytorch_model)\\.(?:safetensors|bin)\\.index\\.json$/i.test(filePath(file)));
+        const fileNames=siblings.map(filePath);
+        const externalVision=fileNames.some(path=>/(?:mmproj|vision[_-]?(?:projector|encoder|tower)|visual[_-]?projector)/i.test(path));
+        const externalAudio=fileNames.some(path=>/(?:audio[_-]?(?:projector|encoder|tower)|speech[_-]?encoder)/i.test(path));
+        if(!indexFile&&!externalVision&&!externalAudio)return null;
+        let indexed=false,tensorNames=[];
+        if(indexFile){
+          const encoded=String(modelId||'').split('/').map(encodeURIComponent).join('/');
+          const ref=encodeURIComponent(String(revision||'main'));
+          const path=filePath(indexFile).split('/').map(encodeURIComponent).join('/');
+          try{
+            const response=await network.request(new Request('https://huggingface.co/'+encoded+'/raw/'+ref+'/'+path),'ai');
+            if(response?.ok){
+              const index=await response.json();
+              if(index?.weight_map&&typeof index.weight_map==='object'){
+                tensorNames=Object.keys(index.weight_map);
+                indexed=true;
+              }
+            }
+          }catch(error){console.warn('Could not inspect Hugging Face checkpoint weights for '+modelId+':',error);}
+        }
+        if(!indexed&&!externalVision&&!externalAudio)return null;
+        const visionWeights=/(?:^|\\.)(?:visual|vision(?:_tower|_model|_encoder)?|image_encoder|image_tower|vision_projector|mm_projector|multi_modal_projector|patch_embed|merger|deepstack_visual)(?:\\.|$)/i;
+        const audioWeights=/(?:^|\\.)(?:audio_tower|audio_encoder|audio_model|audio_projector|audio_adapter|speech_encoder|whisper|wav2vec)(?:\\.|$)/i;
+        const videoWeights=/(?:^|\\.)(?:video_tower|video_model|video_encoder)(?:\\.|$)/i;
+        return {
+          ...(indexed?{visionInspected:true,audioInspected:true,videoInspected:true}:{}),
+          ...(indexed||externalVision?{visionInspected:true,vision:externalVision||tensorNames.some(name=>visionWeights.test(name))}:{}),
+          ...(indexed||externalAudio?{audioInspected:true,audio:externalAudio||tensorNames.some(name=>audioWeights.test(name))}:{}),
+          ...(indexed?{videoInspected:true,video:tensorNames.some(name=>videoWeights.test(name))}:{}),
+          source:indexed?'safetensors-index':'checkpoint-files'
+        };
+      }
       async function inspectHuggingFaceModel(modelId,fallbackInfo=null){
         let info=fallbackInfo&&typeof fallbackInfo==='object'?fallbackInfo:{};
         if(network?.request){
@@ -767,6 +817,10 @@ const makeEditorTools = (() => {
             if(response?.ok)info={...info,...await response.json()};
             const rawConfig=await fetchHuggingFaceModelConfig(modelId,info.sha||'main');
             if(rawConfig)info.config=rawConfig;
+            if(shouldInspectHuggingFaceCheckpoint(info)){
+              const checkpointModalities=await fetchHuggingFaceCheckpointModalities(modelId,info,info.sha||'main');
+              if(checkpointModalities)info.checkpointModalities=checkpointModalities;
+            }
           }catch(error){console.warn('Could not inspect Hugging Face model metadata:',error);}
         }
         const detected=getLocalModelSearchMetadata({...info,id:String(modelId||info.id||'')});
@@ -839,6 +893,10 @@ const makeEditorTools = (() => {
               if(!details||typeof details!=='object')return null;
               const rawConfig=await fetchHuggingFaceModelConfig(id,details.sha||'main');
               if(rawConfig)details.config=rawConfig;
+              if(shouldInspectHuggingFaceCheckpoint(details)){
+                const checkpointModalities=await fetchHuggingFaceCheckpointModalities(id,details,details.sha||'main');
+                if(checkpointModalities)details.checkpointModalities=checkpointModalities;
+              }
               return details;
             })();
             repositoryDetails.set(id,pending);
