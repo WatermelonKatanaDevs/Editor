@@ -202,6 +202,18 @@ function isHTMLResponse(response) {
   return contentType.includes('text/html') || contentType.includes('application/xhtml+xml');
 }
 
+function isRawGithubRequest(request) {
+  try {
+    return new URL(request.url).hostname.toLowerCase() === 'raw.githubusercontent.com';
+  } catch (_) {
+    return false;
+  }
+}
+
+function isTransientGithubResponse(response) {
+  return response && [502, 503, 504].includes(Number(response.status));
+}
+
 
 function syncBodyToArrayBuffer(body) {
   if (body == null) return new ArrayBuffer(0);
@@ -415,7 +427,7 @@ class Network extends EventHandler {
     // Endpoints decide whether they can handle a request. Keep routing generic
     // so adding a new endpoint never requires protocol-specific changes here.
     const endpointList = this.endpoints;
-    const response = await this.searchEndpoints(async function(endp) {
+    const requestHandler = async () => await this.searchEndpoints(async function(endp) {
       endp.dispatchEvent('handlerequest',request,type);
       var response = await endp.handleRequest(request.clone(), type);
       if (!response) return null;
@@ -424,6 +436,35 @@ class Network extends EventHandler {
     }, filter || (r => r.ok), endpointList, response =>
       type === 'page-load' && isHTMLResponse(response)
     );
+
+    let response;
+    let requestError = null;
+    try {
+      response = await requestHandler();
+    } catch (error) {
+      requestError = error;
+    }
+
+    // GitHub's raw-content host can temporarily reject requests when its
+    // backend is saturated. Retry those requests once, after a short pause,
+    // without delaying unrelated hosts or retrying permanent HTTP failures.
+    if (
+      isRawGithubRequest(request) &&
+      !request.signal?.aborted &&
+      (requestError || isTransientGithubResponse(response))
+    ) {
+      await wait(10000);
+      if (!request.signal?.aborted) {
+        requestError = null;
+        try {
+          response = await requestHandler();
+        } catch (error) {
+          requestError = error;
+        }
+      }
+    }
+
+    if (requestError) throw requestError;
     if (response) {
       response.source_url = request.url;
       response.requested_url = request.__original_url || request.url;
