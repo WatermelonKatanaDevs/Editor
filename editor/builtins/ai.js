@@ -767,12 +767,15 @@ const makeEditorTools = (() => {
         const architectures=sections.flatMap(section=>Array.isArray(section.architectures)?section.architectures.map(String):[]).join(' ');
         const modelType=sections.map(section=>String(section.model_type||'')).join(' ');
         const tags=[...(Array.isArray(model?.tags)?model.tags:[]),...(Array.isArray(model?.cardData?.tags)?model.cardData.tags:[])].join(' ');
-        return ['any-to-any','image-text-to-text','audio-text-to-text','video-text-to-text','video-to-text'].includes(task)||
+        const siblings=Array.isArray(model?.siblings)?model.siblings:[];
+        const hasExternalComponents=siblings.some(file=>/(?:mmproj|vision[_-]?(?:projector|encoder|tower)|visual[_-]?projector|audio[_-]?(?:projector|encoder|tower)|speech[_-]?encoder)/i.test(String(file?.rfilename||file?.path||file?.name||'')));
+        return hasExternalComponents||['any-to-any','image-text-to-text','audio-text-to-text','video-text-to-text','video-to-text'].includes(task)||
           hasKey(['vision_config','vision_tower','vision_model','image_token_index','image_token_id','vision_token_id','video_token_id','audio_config','audio_encoder','audio_token_id','audio_bos_token_id','audio_tower'])||
           /(?:vision|visual|image-text-to-text|image-to-text|qwen2.?5.?vl|qwen2.?vl|qwen2.?5.?omni|qwen3.?omni|llava|internvl|paligemma|idefics|mllama|fuyu|blip|florence|whisper|wav2vec|seamlessm4t)/i.test(architectures+' '+modelType+' '+tags);
       }
       async function fetchHuggingFaceCheckpointModalities(modelId,model,revision='main'){
-        if(!network?.request||model?.checkpointModalities?.visionInspected===true||model?.checkpointModalities?.audioInspected===true)return model?.checkpointModalities||null;
+        if(!network?.request)return null;
+        if(model?.checkpointModalities?.source==='safetensors-index'||(model?.checkpointModalities?.visionInspected===true&&model?.checkpointModalities?.audioInspected===true&&model?.checkpointModalities?.videoInspected===true))return model.checkpointModalities;
         const siblings=Array.isArray(model?.siblings)?model.siblings:[];
         const filePath=file=>String(file?.rfilename||file?.path||file?.name||'');
         const indexFile=siblings.find(file=>/(?:model|pytorch_model)\.(?:safetensors|bin)\.index\.json$/i.test(filePath(file)));
