@@ -714,13 +714,15 @@ const makeEditorTools = (() => {
         // not promote those repositories to the unsupported image pipeline.
         const supportsVision=imageTasks.has(task)||(task==='text-generation'?false:inferredVision);
         const audioTasks=new Set(['any-to-any','audio-text-to-text','automatic-speech-recognition','audio-classification','zero-shot-audio-classification']);
-        const supportsAudio=audioTasks.has(task)||configHas(['audio_config','audio_encoder','audio_token_id','audio_bos_token_id','audio_tower'])||/(?:qwen2audio|qwen2.?5.?omni|qwen3.?omni|phi4.?multimodal|audioflamingo|whisper|wav2vec|seamlessm4t)/i.test(architecture+' '+modelType+' '+tagText);
+        const inferredAudio=configHas(['audio_config','audio_encoder','audio_token_id','audio_bos_token_id','audio_tower'])||/(?:qwen2audio|qwen2.?5.?omni|qwen3.?omni|phi4.?multimodal|audioflamingo|whisper|wav2vec|seamlessm4t)/i.test(architecture+' '+modelType+' '+tagText);
+        const supportsAudio=audioTasks.has(task)||(task==='text-generation'?false:inferredAudio);
         const chatTemplate=String(config.chat_template||config.tokenizer_config?.chat_template||'');
         const supportsTools=/(?:tool[-_ ]?(?:use|calling)|function[-_ ]?calling|tools?[-_ ]?api)/i.test(tagText+' '+chatTemplate+' '+cardMetadata)
           ||/(?:functionary|firefunction|openfunctions|nexus[-_ ]?raven|toolace)/i.test(architecture+' '+modelType);
         const supportsReasoning=/(?:^|[\\s_-])reasoning(?:$|[\\s_-])/.test(tagText+' '+cardMetadata)
           ||/(?:deepseek[-_ ]?r1|qwq|r1[-_ ]?distill)/i.test(architecture+' '+modelType+' '+cardMetadata);
-        const supportsVideo=['video-text-to-text','video-to-text'].includes(task)||/(?:video-text-to-text|video-to-text|qwen2.?5.?omni|qwen3.?omni|videollava)/i.test(architecture+' '+modelType+' '+tagText);
+        const inferredVideo=/(?:video-text-to-text|video-to-text|qwen2.?5.?omni|qwen3.?omni|videollava)/i.test(architecture+' '+modelType+' '+tagText);
+        const supportsVideo=['video-text-to-text','video-to-text'].includes(task)||(task==='text-generation'?false:inferredVideo);
         const siblings=Array.isArray(model?.siblings)?model.siblings:[];
         // Sum the files in this revision. Hugging Face usedStorage can include
         // blobs not present in the current file listing, inflating the displayed size.
