@@ -707,7 +707,12 @@ const makeEditorTools = (() => {
         const languageArchitecture=/(?:ForCausalLM|CausalLM|ForSeq2SeqLM|Seq2SeqLM|ForConditionalGeneration|TextGeneration|LMHeadModel)/i.test(architecture);
         const supportsDocuments=textTasks.has(task)||languageArchitecture||/(?:text-generation|text2text-generation|conversational|language-model|causal-lm)/i.test(tagText);
         const imageTasks=new Set(['any-to-any','image-text-to-text','image-to-text','visual-question-answering','document-question-answering','image-classification','zero-shot-image-classification','image-segmentation']);
-        const supportsVision=imageTasks.has(task)||configHas(['vision_config','vision_tower','vision_model','image_token_index','image_token_id','vision_token_id','visual'])||/(?:vision|visual|image-text-to-text|image-to-text|visual-question-answering|document-question-answering|llava|internvl|qwen2.?5.?vl|qwen2.?vl|paligemma|idefics|mllama|fuyu|blip|florence|gemma3forconditionalgeneration|gemma4forconditionalgeneration)/i.test(architecture+' '+modelType+' '+tagText);
+        const inferredVision=configHas(['vision_config','vision_tower','vision_model','image_token_index','image_token_id','vision_token_id','visual'])||/(?:vision|visual|image-text-to-text|image-to-text|visual-question-answering|document-question-answering|llava|internvl|qwen2.?5.?vl|qwen2.?vl|paligemma|idefics|mllama|fuyu|blip|florence|gemma3forconditionalgeneration|gemma4forconditionalgeneration)/i.test(architecture+' '+modelType+' '+tagText);
+        // An explicit Hugging Face text-generation task is authoritative. Some
+        // hybrid model configs expose image-related fields or token IDs even
+        // when the published checkpoint is intended for text generation; do
+        // not promote those repositories to the unsupported image pipeline.
+        const supportsVision=imageTasks.has(task)||(task==='text-generation'?false:inferredVision);
         const audioTasks=new Set(['any-to-any','audio-text-to-text','automatic-speech-recognition','audio-classification','zero-shot-audio-classification']);
         const supportsAudio=audioTasks.has(task)||configHas(['audio_config','audio_encoder','audio_token_id','audio_bos_token_id','audio_tower'])||/(?:qwen2audio|qwen2.?5.?omni|qwen3.?omni|phi4.?multimodal|audioflamingo|whisper|wav2vec|seamlessm4t)/i.test(architecture+' '+modelType+' '+tagText);
         const chatTemplate=String(config.chat_template||config.tokenizer_config?.chat_template||'');
