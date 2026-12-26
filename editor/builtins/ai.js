@@ -775,7 +775,7 @@ const makeEditorTools = (() => {
         if(!network?.request||model?.checkpointModalities?.visionInspected===true||model?.checkpointModalities?.audioInspected===true)return model?.checkpointModalities||null;
         const siblings=Array.isArray(model?.siblings)?model.siblings:[];
         const filePath=file=>String(file?.rfilename||file?.path||file?.name||'');
-        const indexFile=siblings.find(file=>/(?:model|pytorch_model)\\.(?:safetensors|bin)\\.index\\.json$/i.test(filePath(file)));
+        const indexFile=siblings.find(file=>/(?:model|pytorch_model)\.(?:safetensors|bin)\.index\.json$/i.test(filePath(file)));
         const fileNames=siblings.map(filePath);
         const externalVision=fileNames.some(path=>/(?:mmproj|vision[_-]?(?:projector|encoder|tower)|visual[_-]?projector)/i.test(path));
         const externalAudio=fileNames.some(path=>/(?:audio[_-]?(?:projector|encoder|tower)|speech[_-]?encoder)/i.test(path));
@@ -797,9 +797,9 @@ const makeEditorTools = (() => {
           }catch(error){console.warn('Could not inspect Hugging Face checkpoint weights for '+modelId+':',error);}
         }
         if(!indexed&&!externalVision&&!externalAudio)return null;
-        const visionWeights=/(?:^|\\.)(?:visual|vision(?:_tower|_model|_encoder)?|image_encoder|image_tower|vision_projector|mm_projector|multi_modal_projector|patch_embed|merger|deepstack_visual)(?:\\.|$)/i;
-        const audioWeights=/(?:^|\\.)(?:audio_tower|audio_encoder|audio_model|audio_projector|audio_adapter|speech_encoder|whisper|wav2vec)(?:\\.|$)/i;
-        const videoWeights=/(?:^|\\.)(?:video_tower|video_model|video_encoder)(?:\\.|$)/i;
+        const visionWeights=/(?:^|\.)(?:visual|vision(?:_tower|_model|_encoder)?|image_encoder|image_tower|vision_projector|mm_projector|multi_modal_projector|patch_embed|merger|deepstack_visual)(?:\.|$)/i;
+        const audioWeights=/(?:^|\.)(?:audio_tower|audio_encoder|audio_model|audio_projector|audio_adapter|speech_encoder|whisper|wav2vec)(?:\.|$)/i;
+        const videoWeights=/(?:^|\.)(?:video_tower|video_model|video_encoder)(?:\.|$)/i;
         return {
           ...(indexed?{visionInspected:true,audioInspected:true,videoInspected:true}:{}),
           ...(indexed||externalVision?{visionInspected:true,vision:externalVision||tensorNames.some(name=>visionWeights.test(name))}:{}),
