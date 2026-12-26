@@ -527,6 +527,64 @@
       throw error;
     }
   }
+  async function createImageTextToTextGenerator(lib,modelId,device,dtype,progress){
+    const ImageTextModel=lib.AutoModelForImageTextToText;
+    if(typeof ImageTextModel?.from_pretrained!=='function'||typeof lib.AutoProcessor?.from_pretrained!=='function'){
+      throw new Error('This Transformers.js runtime does not expose AutoModelForImageTextToText and AutoProcessor. Update the local AI runtime and reload the editor.');
+    }
+    const [processor,model]=await Promise.all([
+      lib.AutoProcessor.from_pretrained(modelId,{progress_callback:progress}),
+      ImageTextModel.from_pretrained(modelId,{device,dtype,progress_callback:progress})
+    ]);
+    if(!processor?.tokenizer||typeof processor.apply_chat_template!=='function'){
+      try{await model?.dispose?.();}catch(_){}
+      throw new Error('Transformers.js could not initialize the vision-language model processor and tokenizer.');
+    }
+    if(typeof lib.load_image!=='function'){
+      try{await model?.dispose?.();}catch(_){}
+      throw new Error('This Transformers.js runtime does not include browser image decoding support.');
+    }
+    const generate=async(messages,callOptions={})=>{
+      const {tools,...generationOptions}=callOptions||{};
+      const prompt=processor.apply_chat_template(messages,{
+        add_generation_prompt:true,
+        ...(Array.isArray(tools)&&tools.length?{tools}:{})
+      });
+      const imageSources=[];
+      for(const message of messages||[]){
+        if(!Array.isArray(message?.content))continue;
+        for(const part of message.content){
+          if(part?.type!=='image')continue;
+          const source=part.url||part.image||part.data;
+          if(!source)throw new Error('An image attachment is missing its file data.');
+          imageSources.push(source);
+        }
+      }
+      const images=imageSources.length
+        ?await Promise.all(imageSources.map(image=>image instanceof lib.RawImage?image:lib.load_image(image)))
+        :null;
+      const inputs=await processor(prompt,images, null,{add_special_tokens:false});
+      let output=null;
+      try{
+        output=await model.generate({...inputs,...generationOptions});
+        const sequences=output?.sequences||output;
+        const allTokenIds=await tensorTokenIds(sequences);
+        const promptLength=Number(inputs?.input_ids?.dims?.at(-1))||0;
+        const generatedIds=allTokenIds.slice(promptLength);
+        const generated=processor.tokenizer.decode(generatedIds,{skip_special_tokens:true});
+        return [{generated_text:[{role:'assistant',content:String(generated||'')}]}];
+      }finally{
+        const tensors=new Set([...Object.values(inputs||{}),output?.sequences||output].filter(value=>value&&typeof value.dispose==='function'));
+        for(const tensor of tensors){try{await tensor.dispose();}catch(_){}}
+      }
+    };
+    generate.model=model;
+    generate.processor=processor;
+    generate.tokenizer=processor.tokenizer;
+    generate.dispose=()=>model?.dispose?.();
+    return generate;
+  }
+
   async function createGemma4Generator(lib,modelId,device,dtype,progress){
     const Gemma4Model=lib.Gemma4ForConditionalGeneration||lib.AutoModelForImageTextToText;
     if(typeof Gemma4Model?.from_pretrained!=='function'||typeof lib.AutoProcessor?.from_pretrained!=='function'){
@@ -802,13 +860,17 @@
         const modelId=String(model.model||'');
         const isGemma4=/gemma[-_/]?4/i.test(modelId);
         if(isGemma4){
-          // Transformers.js 4.3.2 registers Gemma4's model architecture and
-          // processor, but does not expose an 'any-to-any' pipeline task. Load
-          // the multimodal model directly rather than calling that unsupported task.
+          // Gemma 4 has a dedicated multimodal path for images, audio, and video.
           this.generator=await createGemma4Generator(lib,model.model,this.device,this.dtype,progress);
+        }else if(model.supportsVision===true){
+          // Transformers.js 4.3.2 has no image-text-to-text pipeline wrapper,
+          // but it does expose AutoModelForImageTextToText and AutoProcessor.
+          // Use the native model API so image and text reach the same model call.
+          this.generator=await createImageTextToTextGenerator(lib,model.model,this.device,this.dtype,progress);
+        }else if(model.supportsAudio===true){
+          throw new Error('This local browser provider does not yet support audio-text-to-text models. Choose a text-generation or image-text-to-text model.');
         }else{
-          const pipelineTask=(model.supportsVision===true||model.supportsAudio===true)?(model.pipelineTask||'image-text-to-text'):'text-generation';
-          this.generator=await lib.pipeline(pipelineTask,model.model,{device:this.device,dtype:this.dtype,progress_callback:progress});
+          this.generator=await lib.pipeline('text-generation',model.model,{device:this.device,dtype:this.dtype,progress_callback:progress});
         }
         if(this.device==='webgpu'){
           this.hardwareProfile=inspectCacheHardware();
