@@ -2260,7 +2260,10 @@
           node.setAttribute('data-raw-script', rawScript);
 
           const isModule = node.getAttribute('type') === 'module';
-          if (isModule) node.removeAttribute('type');
+          if (isModule) {
+            node.setAttribute('data-emulator-module','true');
+            node.removeAttribute('type');
+          }
 
           const execFn = isModule ? '__executeCodeModule' : '__executeCode';
           const sourceIndex = ++nextDynamicInlineSourceIndex;
