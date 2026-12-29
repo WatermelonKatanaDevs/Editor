@@ -3093,19 +3093,26 @@ var DevToolsInternal = {
       } catch(e) { return fallback || `(resource ${index + 1})`; }
     }
 
-    function getInlineSourceIndex(url) {
+    function getInlineSourceIndex(url,markerName) {
       const hash = String(url || '').split('#').slice(1).join('#');
-      const match = /(?:^|&)__wk_inline_script=(\d+)(?:&|$)/.exec(hash);
+      const match = new RegExp('(?:^|&)' + markerName + '=(\\d+)(?:&|$)').exec(hash);
       return match ? Number(match[1]) : null;
     }
 
     function stripInlineSourceMarker(url) {
-      return String(url || '').replace(/([&#])__wk_inline_script=\d+(?:&|$)/,'').replace(/[&#]$/,'');
+      return String(url || '')
+        .replace(/([&#])__wk_(?:dynamic_)?inline_script=\d+(?:&|$)/,'')
+        .replace(/[&#]$/,'');
     }
 
     function diagnosticMatchesEntry(value,diagnostic) {
       const tab = value?.sourceTab || getActiveTab();
-      const sourceIndex = getInlineSourceIndex(diagnostic?.filename);
+      const dynamicSourceIndex = getInlineSourceIndex(diagnostic?.filename,'__wk_dynamic_inline_script');
+      if (dynamicSourceIndex !== null) {
+        return value?.kind === 'dynamic-inline' && value.dynamicSourceIndex === dynamicSourceIndex;
+      }
+
+      const sourceIndex = getInlineSourceIndex(diagnostic?.filename,'__wk_inline_script');
       if (sourceIndex !== null) {
         return value?.kind === 'inline' && value.sourceIndex === sourceIndex;
       }
@@ -3643,7 +3650,16 @@ var DevToolsInternal = {
         const rawSrc = script.getAttribute('data-raw-src');
         if (rawSrc) liveExternalScripts.set(resolveUrl(rawSrc,pageUrl),script);
       });
-      const liveInlineScripts = liveScripts.filter(script => !script.getAttribute('data-raw-src') && !isBrowserInjectedScript(script) && !script.textContent?.includes('window.__pageRegistry'));
+      const liveInlineScripts = liveScripts.filter(script =>
+        !script.getAttribute('data-raw-src') &&
+        !script.hasAttribute('data-emulator-dynamic-source-index') &&
+        !isBrowserInjectedScript(script) &&
+        !script.textContent?.includes('window.__pageRegistry')
+      );
+      const liveDynamicInlineScripts = liveScripts.filter(script =>
+        script.hasAttribute('data-emulator-dynamic-source-index') &&
+        !isBrowserInjectedScript(script)
+      );
       let liveInlineIndex = 0;
       rawScripts.forEach((script,index) => {
         const rawUrl = script.getAttribute('src');
@@ -3659,6 +3675,29 @@ var DevToolsInternal = {
         if (!original && activeUrl) original = extractWrappedModuleSource(decodeDataUriText(activeUrl) || '');
         if (!active && activeUrl) active = `// Active resource: ${activeUrl}`;
         push({id:makeId('script-',index),name:rawUrl ? sourceEntryNameFromUrl(absoluteUrl,index,'script.js') : `(inline script ${index + 1})`,type:'js',url:absoluteUrl || pageUrl,deliveryUrl:absoluteUrl || pageUrl,sourcePath:sourcePathFromUrl(absoluteUrl || pageUrl),activeUrl:activeUrl || pageUrl,original,active,kind:rawUrl ? 'resource' : 'inline',sourceIndex:live?.hasAttribute('data-emulator-source-index') ? Number(live.getAttribute('data-emulator-source-index')) : index,module:script.getAttribute('type') === 'module' || /\.mjs(?:[?#]|$)/i.test(absoluteUrl || '')});
+      });
+
+      liveDynamicInlineScripts.forEach(script => {
+        const dynamicSourceIndex = Number(script.getAttribute('data-emulator-dynamic-source-index'));
+        if (!Number.isInteger(dynamicSourceIndex) || dynamicSourceIndex < 1) return;
+        const separator = String(pageUrl).includes('#') ? '&' : '#';
+        const sourceUrl = String(pageUrl) + separator + '__wk_dynamic_inline_script=' + dynamicSourceIndex;
+        const original = script.getAttribute('data-raw-script') || '';
+        const active = script.textContent || '';
+        push({
+          id:makeId('dynamic-script-',dynamicSourceIndex),
+          name:`(dynamic inline script ${dynamicSourceIndex})`,
+          type:'js',
+          url:sourceUrl,
+          deliveryUrl:sourceUrl,
+          sourcePath:sourcePathFromUrl(pageUrl),
+          activeUrl:sourceUrl,
+          original,
+          active,
+          kind:'dynamic-inline',
+          dynamicSourceIndex,
+          module:script.type === 'module'
+        });
       });
 
       const rawStyles = rawDoc ? Array.from(rawDoc.querySelectorAll('style,link[rel~="stylesheet"]')) : [];
