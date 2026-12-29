@@ -25,8 +25,10 @@
     eot: 'application/vnd.ms-fontobject', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', tff: 'font/ttf', otf: 'font/otf', ttc: 'font/collection', otc: 'font/collection', dfont: 'font/dfont'
   });
   function getDirectoryArrowSvg(collapsed) {
-    const path = collapsed ? 'M2 2V14L14 8Z' : 'M2 2H14L8 14Z';
-    return `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="currentColor"><path d="${path}"/></svg>`;
+    const path = collapsed
+      ? 'M151.5 902.5V97.5L848.5 499.5Z'
+      : 'M500.5 848.5L97.5 151.5H902.5Z';
+    return `<svg viewBox="0 0 1000 1000" aria-hidden="true" focusable="false" fill="currentColor"><path d="${path}"/></svg>`;
   }
   function editorFileMimeType(name) {
     const base = String(name || '').split('/').pop();
