@@ -3992,6 +3992,20 @@
               return null;
             }
 
+            self.addEventListener('error', event => {
+              try {
+                bridgePort?.postMessage({
+                  kind: 'worker-error',
+                  name: event?.error?.name || 'Error',
+                  message: event?.message || event?.error?.message || 'Worker runtime error',
+                  stack: event?.error?.stack || '',
+                  url: resolveWorkerSourceUrl(event?.filename || workerBaseURL),
+                  lineNumber: Number(event?.lineno) || null,
+                  columnNumber: workerType === 'module' ? null : Number(event?.colno) || null
+                });
+              } catch (_) {}
+            });
+
             self.addEventListener('unhandledrejection', event => {
               const reason = event?.reason;
               const error = reason instanceof Error
@@ -4860,15 +4874,16 @@
                   return;
                 }
 
-                if (message.kind === 'worker-unhandled-rejection') {
+                if (message.kind === 'worker-error' || message.kind === 'worker-unhandled-rejection') {
+                  workerRecord.runtimeErrorReported = true;
                   pageEmulator.sendEvent('error',{
-                    name:'Error',
-                    message:message.message || 'Unhandled promise rejection in Worker',
+                    name:message.name || 'Error',
+                    message:message.message || 'Worker runtime error',
                     filename:message.url || workerRecord.url || '',
                     lineNumber:Number(message.lineNumber) || null,
                     columnNumber:workerRecord.type === 'module' ? null : Number(message.columnNumber) || null,
                     stack:message.stack || '',
-                    kind:'worker-unhandledrejection'
+                    kind:message.kind === 'worker-unhandled-rejection' ? 'worker-unhandledrejection' : 'worker'
                   });
                   return;
                 }
