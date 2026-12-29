@@ -1105,7 +1105,7 @@
         const specifiers = node.specifiers;
         
         if (specifiers.length === 0) {
-          newBody.push(createSafeParserNode(`await __importModule("${sourceUrl}");`));
+          newBody.push(createSafeParserNode(`await __importModule("${sourceUrl}");`,node));
         } else {
           const props = specifiers.map(spec => {
             if (spec.type === 'ImportDefaultSpecifier') return 'default: ' + spec.local.name;
@@ -1117,7 +1117,7 @@
 
           const decl = `const ${isNamespace ? props : `{ ${props} }`} = await __importModule("${sourceUrl}");`;
 
-          newBody.push(createSafeParserNode(decl));
+          newBody.push(createSafeParserNode(decl,node));
         }
       }
 
@@ -1139,12 +1139,12 @@
           newBody.push(declNode);
 
           // 2. Export its reference
-          newBody.push(createSafeParserNode(`__exportModule({ default: ${name} });`));
+          newBody.push(createSafeParserNode(`__exportModule({ default: ${name} });`,node));
         } else {
           // Expressions like: export default 123 + 456;
           const exprCode = code.slice(declNode.start, declNode.end);
 
-          newBody.push(createSafeParserNode(`__exportModule({ default: ${exprCode} });`));
+          newBody.push(createSafeParserNode(`__exportModule({ default: ${exprCode} });`,node));
         }
       }
 
@@ -1159,14 +1159,14 @@
             const names = decl.declarations.map(d => d.id.name);
             const exportCall = `__exportModule({ ${names.map(n => `${n}: ${n}`).join(', ')} });`;
 
-            newBody.push(createSafeParserNode(exportCall));
+            newBody.push(createSafeParserNode(exportCall,node));
           }
 
           else if (decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') {
             const name = decl.id.name;
             const exportCall = `__exportModule({ ${name} });`;
 
-            newBody.push(createSafeParserNode(exportCall));
+            newBody.push(createSafeParserNode(exportCall,node));
           }
         }
 
@@ -1177,14 +1177,14 @@
 
             const proxyBlock = `const __tempExport = await __importModule("${sourceUrl}");\n__exportModule({ ${node.specifiers.map(s => `${s.exported.name}: __tempExport.${s.local.name}`).join(', ')} });`;
 
-            newBody.push(createSafeParserNode(proxyBlock));
+            newBody.push(createSafeParserNode(proxyBlock,node));
           } else {
             // export { subtract, divide as safeDivide };
             const specMappings = node.specifiers.map(s => `${s.exported.name}: ${s.local.name}`).join(', ');
 
             const exportCall = `__exportModule({ ${specMappings} });`;
 
-            newBody.push(createSafeParserNode(exportCall));
+            newBody.push(createSafeParserNode(exportCall,node));
           }
         }
       }
@@ -1198,12 +1198,12 @@
 
           const exportNsCall = `const ${nsName} = await __importModule("${sourceUrl}");\n__exportModule({ ${nsName} });`;
 
-          newBody.push(createSafeParserNode(exportNsCall));
+          newBody.push(createSafeParserNode(exportNsCall,node));
         } else {
           // export * from './exports.js'
           const exportAllCall = `const __allExport = await __importModule("${sourceUrl}");\n__exportModule(__allExport);`;
 
-          newBody.push(createSafeParserNode(exportAllCall));
+          newBody.push(createSafeParserNode(exportAllCall,node));
         }
       }
 
@@ -1218,17 +1218,35 @@
   }
 
   // Helper to safely parse strings into AST nodes with top-level await support
-  function createSafeParserNode(codeSnippet) {
+  function createSafeParserNode(codeSnippet,originNode = null) {
     try {
-      const parsed = acorn.parse(codeSnippet, { 
+      const parsed = acorn.parse(codeSnippet, {
         ecmaVersion: 'latest',
-        allowAwaitOutsideFunction: true
+        allowAwaitOutsideFunction: true,
+        locations: true
       });
-
-      return parsed.body.length === 1 ? parsed.body[0] : {
+      const node = parsed.body.length === 1 ? parsed.body[0] : {
         type: 'BlockStatement',
         body: parsed.body
       };
+
+      if (originNode?.loc) {
+        const applyLocation = target => {
+          if (!target || typeof target !== 'object' || typeof target.type !== 'string') return;
+          target.loc = originNode.loc;
+          if (Number.isInteger(originNode.start)) target.start = originNode.start;
+          if (Number.isInteger(originNode.end)) target.end = originNode.end;
+          Object.keys(target).forEach(key => {
+            if (key === 'loc' || key === 'start' || key === 'end') return;
+            const value = target[key];
+            if (Array.isArray(value)) value.forEach(applyLocation);
+            else if (value && typeof value === 'object') applyLocation(value);
+          });
+        };
+        applyLocation(node);
+      }
+
+      return node;
     } catch (err) {
       console.error("Failed to parse snippet:", codeSnippet, err);
       throw err;
