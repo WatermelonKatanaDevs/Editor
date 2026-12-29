@@ -4662,8 +4662,22 @@
 
           function dispatchWorkerStartupError(worker, url, error) {
             const message = error && error.message || String(error);
+            const workerRecord = worker?.__editorWorkerRecord;
+            const stackLocation = usefulHelpers.getStackLocation(error?.stack);
+            const mappedFilename = stackLocation?.filename
+              ? workerRecord?.sourceUrlMap?.get(stackLocation.filename) ||
+                (stackLocation.filename.startsWith('blob:') ? url : stackLocation.filename)
+              : url;
+            const lineNumber = stackLocation?.lineNumber || null;
+            const columnNumber = workerRecord?.type === 'module' ? null : stackLocation?.columnNumber || null;
             const event = typeof ErrorEvent === 'function'
-              ? new ErrorEvent('error', { message, filename: url, error })
+              ? new ErrorEvent('error', {
+                  message,
+                  filename: mappedFilename,
+                  lineno: lineNumber || 0,
+                  colno: columnNumber || 0,
+                  error
+                })
               : new Event('error');
             try { worker.dispatchEvent(event); } catch (_) {}
           }
