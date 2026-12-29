@@ -4222,6 +4222,8 @@ var DevToolsInternal = {
       const body = document.createElement('div');
       body.style.display = expanded ? 'block' : 'none';
       body.appendChild(renderContextDomains(context,depth + 1));
+      const workerContexts = Array.isArray(context?.workerContexts) ? context.workerContexts : [];
+      workerContexts.forEach(workerContext => body.appendChild(renderWorkerBranch(workerContext,depth + 1)));
       const children = Array.isArray(context?.children) ? context.children : [];
       children.forEach(child => body.appendChild(renderFrameBranch(child,depth + 1)));
       parts.row.onclick = e => {
@@ -4346,24 +4348,40 @@ var DevToolsInternal = {
       const frameContexts = getFrameContexts(tab);
       const workerContexts = getWorkerContexts(tab);
       const allEntries = topEntries.slice();
-      frameContexts.forEach(context => {
-        if (!context.doc) { context.entries = []; return; }
-        context.entries = buildEntries(context.tab,context.doc);
-        getTabState(context.tab).sourceEntries = context.entries;
-        allEntries.push(...context.entries);
-      });
+
+      function collectFrameSources(contexts) {
+        (contexts || []).forEach(context => {
+          context.entries = context.doc ? buildEntries(context.tab,context.doc) : [];
+          const frameWorkerContexts = getWorkerContexts(context.tab);
+          context.workerContexts = frameWorkerContexts;
+          allEntries.push(...context.entries);
+          frameWorkerContexts.forEach(workerContext => allEntries.push(...workerContext.entries));
+          getTabState(context.tab).sourceEntries = context.entries.concat(
+            frameWorkerContexts.flatMap(workerContext => workerContext.entries)
+          );
+          collectFrameSources(context.children);
+        });
+      }
+
+      collectFrameSources(frameContexts);
       workerContexts.forEach(context => allEntries.push(...context.entries));
       getTabState(tab).sourceEntries = allEntries;
       tree.appendChild(renderSourceTree(tab,topEntries,frameContexts,workerContexts));
 
+      function findPendingFrame(contexts) {
+        for (const context of contexts || []) {
+          if (pendingDiagnosticsByTab.has(context.tab)) return context.tab;
+          const nested = findPendingFrame(context.children);
+          if (nested) return nested;
+        }
+        return null;
+      }
+
       let pendingTab = tab;
       let pendingDiagnostic = pendingDiagnosticsByTab.get(tab) || null;
       if (!pendingDiagnostic) {
-        const pendingFrame = frameContexts.find(context => pendingDiagnosticsByTab.has(context.tab));
-        if (pendingFrame) {
-          pendingTab = pendingFrame.tab;
-          pendingDiagnostic = pendingDiagnosticsByTab.get(pendingTab) || null;
-        }
+        pendingTab = findPendingFrame(frameContexts) || tab;
+        pendingDiagnostic = pendingDiagnosticsByTab.get(pendingTab) || null;
       }
 
       const pendingEntry = pendingDiagnostic
