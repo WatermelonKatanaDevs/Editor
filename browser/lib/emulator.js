@@ -320,7 +320,7 @@
           text = `window.__executeCodeModule(${JSON.stringify(text)}, ${JSON.stringify(url)}, undefined, undefined, ${JSON.stringify(url)});`;
         } else {
           // Standard synchronous execution
-          text = `window.__executeCode(${JSON.stringify(text)}, ${JSON.stringify(ourl)});`;
+          text = `window.__executeCode(${JSON.stringify(text)}, ${JSON.stringify(url)});`;
         }
 
         return new Response(text, { headers: { 'Content-Type': 'application/javascript' } });
@@ -1495,6 +1495,9 @@
     editCode,
     editCodeAsync,
     editCodeModule,
+    mapGeneratedPosition,
+    getStackLocation,
+    shiftSourceMap,
     extractFunctionBody,
     extractGlobals,
     transformAST,
@@ -2976,7 +2979,7 @@
 
           const generatedLine = Number(lineNumber) - sourceInfo.lineOffset;
           const generatedColumn = Number(columnNumber) - (generatedLine === 1 ? sourceInfo.columnOffset : 0);
-          const mapped = mapGeneratedPosition(sourceInfo.sourceMap,generatedLine,generatedColumn);
+          const mapped = usefulHelpers.mapGeneratedPosition(sourceInfo.sourceMap,generatedLine,generatedColumn);
           return {
             filename: sourceInfo.sourceUrl,
             lineNumber: mapped?.lineNumber || null,
@@ -3010,7 +3013,7 @@
         }
 
         function reportRuntimeError(error,filename,lineNumber,columnNumber,kind) {
-          const stackLocation = getStackLocation(error?.stack);
+          const stackLocation = usefulHelpers.getStackLocation(error?.stack);
           const sourceUrl = filename || stackLocation?.filename || '';
           const generatedLine = lineNumber || stackLocation?.lineNumber || null;
           const generatedColumn = columnNumber || stackLocation?.columnNumber || null;
@@ -3058,7 +3061,7 @@
           const error = reason instanceof Error
             ? reason
             : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
-          const location = getStackLocation(error.stack);
+          const location = usefulHelpers.getStackLocation(error.stack);
           reportRuntimeError(error,location?.filename,location?.lineNumber,location?.columnNumber,'unhandledrejection');
         });
 
@@ -6795,7 +6798,7 @@
           const wrappedModuleCode = `(async function(){\n${moduleResult.code}\n})();`;
           __codeString = window.__usefulHelpers.editCode({
             code: wrappedModuleCode,
-            sourceMap: shiftSourceMap(moduleResult.sourceMap,1)
+            sourceMap: window.__usefulHelpers.shiftSourceMap(moduleResult.sourceMap,1)
           });
         } catch (error) {
           reportSourceTransformError(error,__sourceURL,originalCode,'syntax');
