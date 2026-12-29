@@ -470,12 +470,11 @@
   var acornParseOptions = {
     ecmaVersion: 'latest',
     allowReturnOutsideFunction: true,
-    allowAwaitOutsideFunction: true,
-    locations: true
+    allowAwaitOutsideFunction: true
   };
 
-  function parseCode(code, sourceType = 'script') {
-    return acorn.parse(code, { ...acornParseOptions, sourceType });
+  function parseCode(code, sourceType = 'script', locations = false) {
+    return acorn.parse(code, { ...acornParseOptions, sourceType, locations });
   }
 
   function createSourceMapCollector(file) {
@@ -516,7 +515,7 @@
     if (best) {
       return {
         lineNumber: best.originalLine,
-        columnNumber: best.originalColumn + (targetColumn - best.generatedColumn) + 1,
+        columnNumber: best.originalColumn + 1,
         exact: true
       };
     }
@@ -524,14 +523,6 @@
     if (firstOnLine) {
       return {
         lineNumber: firstOnLine.originalLine,
-        columnNumber: null,
-        exact: false
-      };
-    }
-
-    if (previousLine) {
-      return {
-        lineNumber: previousLine.originalLine + (line - previousLine.generatedLine),
         columnNumber: null,
         exact: false
       };
@@ -1025,7 +1016,7 @@
       return { code, globals: { vars: [], funcs: [] }, sourceMap: previousSourceMap };
     }
 
-    const ast = parseCode(code, 'script');
+    const ast = parseCode(code, 'script', true);
     transformAST(ast);
 
     const generated = generateMappedCode(ast,'editor-source.js',previousSourceMap);
@@ -1042,7 +1033,7 @@
     }
 
     try {
-      const ast = parseCode(__codeString, 'script');
+      const ast = parseCode(__codeString, 'script', true);
 
       const body = ast.body;
 
@@ -1089,7 +1080,7 @@
 
     let ast;
     try {
-      ast = parseCode(code, 'module');
+      ast = parseCode(code, 'module', true);
     } catch (e) {
       throw e;
     }
@@ -1248,7 +1239,6 @@
 
       return node;
     } catch (err) {
-      console.error("Failed to parse snippet:", codeSnippet, err);
       throw err;
     }
   }
