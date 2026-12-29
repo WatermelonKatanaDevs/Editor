@@ -3077,6 +3077,7 @@ var DevToolsInternal = {
     const sourceRequests = new Map();
     const frameDocumentTrackers = new WeakMap();
     const diagnosticsByTab = new Map();
+    const pendingDiagnosticsByTab = new Map();
     let nextDiagnosticId = 0;
 
     function resolveUrl(rawUrl,baseUrl) {
@@ -3102,22 +3103,25 @@ var DevToolsInternal = {
       return String(url || '').replace(/([&#])__wk_inline_script=\d+(?:&|$)/,'').replace(/[&#]$/,'');
     }
 
+    function diagnosticMatchesEntry(value,diagnostic) {
+      const tab = value?.sourceTab || getActiveTab();
+      const sourceIndex = getInlineSourceIndex(diagnostic?.filename);
+      if (sourceIndex !== null) {
+        return value?.kind === 'inline' && value.sourceIndex === sourceIndex;
+      }
+
+      const filename = stripInlineSourceMarker(diagnostic?.filename);
+      if (!filename) return false;
+      return [value?.url,value?.deliveryUrl,value?.activeUrl].some(candidate => {
+        if (!candidate) return false;
+        return resolveUrl(candidate,tab?.url || location.href) === filename;
+      });
+    }
+
     function getDiagnosticsForEntry(value) {
       const tab = value?.sourceTab || getActiveTab();
       const diagnostics = diagnosticsByTab.get(tab) || [];
-      return diagnostics.filter(diagnostic => {
-        const sourceIndex = getInlineSourceIndex(diagnostic.filename);
-        if (sourceIndex !== null) {
-          return value?.kind === 'inline' && value.sourceIndex === sourceIndex;
-        }
-
-        const filename = stripInlineSourceMarker(diagnostic.filename);
-        if (!filename) return false;
-        return [value?.url,value?.deliveryUrl,value?.activeUrl].some(candidate => {
-          if (!candidate) return false;
-          return resolveUrl(candidate,tab?.url || location.href) === filename;
-        });
-      });
+      return diagnostics.filter(diagnostic => diagnosticMatchesEntry(value,diagnostic));
     }
 
     function findTextPoint(root,offset) {
@@ -3217,6 +3221,12 @@ var DevToolsInternal = {
       list.push(stored);
       if (list.length > 200) list.splice(0,list.length - 200);
       diagnosticsByTab.set(tab,list);
+      pendingDiagnosticsByTab.set(tab,stored);
+
+      if (DevToolsInternal.activeTab === 'sources') {
+        const activeTab = getActiveTab();
+        if (activeTab && DevToolsInternal.network.getNetworkRootTab(tab) === activeTab) refresh();
+      }
 
       const editor = getUIElement('sources-editor');
       if (entry && entry.sourceTab === tab && editor) {
@@ -3228,6 +3238,7 @@ var DevToolsInternal = {
     function clearDiagnostics(tab) {
       if (!tab) return;
       diagnosticsByTab.delete(tab);
+      pendingDiagnosticsByTab.delete(tab);
       const editor = getUIElement('sources-editor');
       if (entry && entry.sourceTab === tab && editor) {
         renderSourceEditor(entry,editor.dataset.rawSource || '',editor,false);
@@ -4303,8 +4314,24 @@ var DevToolsInternal = {
       getTabState(tab).sourceEntries = allEntries;
       tree.appendChild(renderSourceTree(tab,topEntries,frameContexts,workerContexts));
 
+      let pendingTab = tab;
+      let pendingDiagnostic = pendingDiagnosticsByTab.get(tab) || null;
+      if (!pendingDiagnostic) {
+        const pendingFrame = frameContexts.find(context => pendingDiagnosticsByTab.has(context.tab));
+        if (pendingFrame) {
+          pendingTab = pendingFrame.tab;
+          pendingDiagnostic = pendingDiagnosticsByTab.get(pendingTab) || null;
+        }
+      }
+
+      const pendingEntry = pendingDiagnostic
+        ? allEntries.find(value => value.sourceTab === pendingTab && diagnosticMatchesEntry(value,pendingDiagnostic))
+        : null;
       const current = entry ? allEntries.find(e => e.id === entry.id) : null;
-      if (current) openEntry(current);
+      if (pendingEntry) {
+        pendingDiagnosticsByTab.delete(pendingTab);
+        openEntry(pendingEntry);
+      } else if (current) openEntry(current);
       else if (allEntries.length) openEntry(allEntries[0]);
     }
 
