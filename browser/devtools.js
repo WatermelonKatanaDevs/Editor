@@ -3106,6 +3106,7 @@ var DevToolsInternal = {
     }
 
     function diagnosticMatchesEntry(value,diagnostic) {
+      if (value?.kind === 'worker-error') return false;
       const tab = value?.sourceTab || getActiveTab();
       const dynamicSourceIndex = getInlineSourceIndex(diagnostic?.filename,'__wk_dynamic_inline_script');
       if (dynamicSourceIndex !== null) {
@@ -3208,11 +3209,11 @@ var DevToolsInternal = {
       const diagnostics = getDiagnosticsForEntry(value);
       decorateSourceDiagnostics(editor,displayText,diagnostics);
       if (resetScroll && diagnostics.length) {
-        const firstLine = Number(diagnostics[0].lineNumber);
+        const firstLine = diagnostics
+          .map(diagnostic => Number(diagnostic.lineNumber))
+          .find(line => Number.isInteger(line) && line > 0);
         const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 17;
-        if (Number.isInteger(firstLine) && firstLine > 0) {
-          editor.scrollTop = Math.max(0,(firstLine - 1) * lineHeight);
-        }
+        if (firstLine) editor.scrollTop = Math.max(0,(firstLine - 1) * lineHeight);
       }
     }
 
