@@ -4782,14 +4782,36 @@
               const fail = error => {
                 if (abortController.signal.aborted) return;
                 abortController.abort();
+
+                const stackLocation = usefulHelpers.getStackLocation(error?.stack);
+                const stackFilename = stackLocation?.filename
+                  ? workerRecord.sourceUrlMap?.get(stackLocation.filename) || stackLocation.filename
+                  : '';
+                const hasWorkerSource = (workerRecord.sources || []).some(source => source.url === stackFilename);
+                const filename = hasWorkerSource ? stackFilename : sourceUrl;
+                const lineNumber = hasWorkerSource ? stackLocation?.lineNumber || null : null;
+                const columnNumber = hasWorkerSource && workerRecord.type !== 'module'
+                  ? stackLocation?.columnNumber || null
+                  : null;
+                const message = error && error.message || String(error);
+                const stack = error && error.stack || '';
+
                 updateWorkerRecord({
                   status: 'failed',
                   endedAt: Date.now(),
-                  error: {
-                    message: error && error.message || String(error),
-                    stack: error && error.stack || ''
-                  }
+                  error: { message, stack, filename, lineNumber, columnNumber }
                 });
+                if (!workerRecord.runtimeErrorReported) {
+                  pageEmulator.sendEvent('error',{
+                    name:error?.name || 'Error',
+                    message,
+                    filename,
+                    lineNumber,
+                    columnNumber,
+                    stack,
+                    kind:'worker-startup'
+                  });
+                }
                 releaseSourceUrl();
                 dispatchWorkerStartupError(this, sourceUrl, error);
                 try { this.terminate(); } catch (_) {}
@@ -5100,27 +5122,13 @@
                 const lineNumber = Number(event?.lineno) || null;
                 const columnNumber = workerRecord.type === 'module' ? null : Number(event?.colno) || null;
                 const message = String(event?.message || error?.message || 'Worker runtime error');
-                const diagnostic = {
-                  name:error?.name || 'Error',
-                  message,
-                  filename,
-                  lineNumber,
-                  columnNumber,
-                  stack:error?.stack || '',
-                  kind:'worker'
-                };
-                try {
-                  pageEmulator.sendEvent('error',diagnostic);
-                } catch (reportError) {
-                  console.error('[Worker Emulator] Unable to report Worker error:', reportError);
-                }
                 if (workerRecord.status !== 'failed') {
                   updateWorkerRecord({
                     status: 'failed',
                     endedAt: Date.now(),
                     error: {
                       message,
-                      stack: diagnostic.stack,
+                      stack: error?.stack || '',
                       filename,
                       lineNumber,
                       columnNumber
