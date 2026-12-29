@@ -4851,7 +4851,12 @@
                 }
 
                 if (message.kind === 'worker-source-map') {
-                  workerRecord.sourceUrlMap = new Map(Array.isArray(message.sourceUrlMap) ? message.sourceUrlMap : []);
+                  const sourceUrlMap = Array.isArray(message.sourceUrlMap) ? message.sourceUrlMap : [];
+                  workerRecord.sourceUrlMap = new Map(
+                    sourceUrlMap
+                      .filter(entry => Array.isArray(entry) && entry.length >= 2)
+                      .map(([sourceUrl,blobUrl]) => [blobUrl,sourceUrl])
+                  );
                   return;
                 }
 
