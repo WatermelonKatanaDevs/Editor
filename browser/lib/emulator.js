@@ -3970,17 +3970,42 @@
             const workerScriptBlobUrls = [];
             const bundledAmdModuleIds = new Set();
 
+            function resolveWorkerSourceUrl(filename) {
+              const value = String(filename || '');
+              for (const [sourceUrl,blobUrl] of workerScriptUrls) {
+                if (blobUrl === value) return sourceUrl;
+              }
+              if (!value || value === self.location.href) return workerBaseURL;
+              return value.startsWith('blob:') ? workerBaseURL : value;
+            }
+
+            function getWorkerStackLocation(stack) {
+              const lines = String(stack || '').split(/\r?\n/);
+              for (const line of lines) {
+                const match = line.match(/((?:https?|file|blob|data|about):[^\s)]+):(\d+):(\d+)\)?\s*$/i);
+                if (match) return {
+                  filename: resolveWorkerSourceUrl(match[1]),
+                  lineNumber: Number(match[2]),
+                  columnNumber: Number(match[3])
+                };
+              }
+              return null;
+            }
+
             self.addEventListener('unhandledrejection', event => {
               const reason = event?.reason;
               const error = reason instanceof Error
                 ? reason
                 : new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection');
+              const location = getWorkerStackLocation(error.stack);
               try {
                 bridgePort?.postMessage({
                   kind: 'worker-unhandled-rejection',
                   message: error.message,
                   stack: error.stack || '',
-                  url: self.location.href
+                  url: location?.filename || workerBaseURL,
+                  lineNumber: location?.lineNumber || null,
+                  columnNumber: workerType === 'module' ? null : location?.columnNumber || null
                 });
               } catch (_) {}
             });
@@ -4131,6 +4156,12 @@
                 workerScriptBlobUrls.push(blobUrl);
                 workerScriptUrls.set(entry.url, blobUrl);
               }
+              try {
+                bridgePort?.postMessage({
+                  kind: 'worker-source-map',
+                  sourceUrlMap: Array.from(workerScriptUrls.entries())
+                });
+              } catch (_) {}
               if (!workerScriptUrls.has(moduleUrl)) {
                 throw new Error('Monaco worker module was not loaded through the virtual network: ' + moduleUrl);
               }
@@ -4501,10 +4532,17 @@
                   }
                   const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
                   moduleBlobUrls.set(url, blobUrl);
+                  workerScriptUrls.set(url,blobUrl);
                   creating.delete(url);
                   return blobUrl;
                 }
                 const rootUrl = createModuleUrl(payload.url);
+                try {
+                  bridgePort?.postMessage({
+                    kind: 'worker-source-map',
+                    sourceUrlMap: Array.from(workerScriptUrls.entries())
+                  });
+                } catch (_) {}
                 await import(rootUrl);
               } else {
                 if (!nativeImportScripts) throw new Error('Classic worker importScripts() is unavailable.');
@@ -4532,6 +4570,13 @@
                 };
                 const rootBlobUrl = URL.createObjectURL(new Blob([scriptEntries.get(payload.url).source], { type: 'text/javascript' }));
                 blobUrls.push(rootBlobUrl);
+                scriptUrls.set(payload.url,rootBlobUrl);
+                try {
+                  bridgePort?.postMessage({
+                    kind: 'worker-source-map',
+                    sourceUrlMap: Array.from(scriptUrls.entries())
+                  });
+                } catch (_) {}
                 try { nativeImportScripts(rootBlobUrl); }
                 finally { currentScriptUrl = payload.url; }
               }
@@ -4791,12 +4836,21 @@
                   return;
                 }
 
+                if (message.kind === 'worker-source-map') {
+                  workerRecord.sourceUrlMap = new Map(Array.isArray(message.sourceUrlMap) ? message.sourceUrlMap : []);
+                  return;
+                }
+
                 if (message.kind === 'worker-unhandled-rejection') {
-                  const error = Object.assign(new Error(message.message || 'Unhandled promise rejection in Worker'), {
-                    stack: message.stack || '',
-                    workerUrl: message.url || workerRecord.url || ''
+                  pageEmulator.sendEvent('error',{
+                    name:'Error',
+                    message:message.message || 'Unhandled promise rejection in Worker',
+                    filename:message.url || workerRecord.url || '',
+                    lineNumber:Number(message.lineNumber) || null,
+                    columnNumber:workerRecord.type === 'module' ? null : Number(message.columnNumber) || null,
+                    stack:message.stack || '',
+                    kind:'worker-unhandledrejection'
                   });
-                  pageEmulator.sendEvent('console', 'error', ['[Worker ' + (message.url || workerRecord.url || '') + ']', error]);
                   return;
                 }
 
@@ -5005,15 +5059,24 @@
                 return originalTerminate();
               };
               this.addEventListener('error', event => {
-                const error = event?.error instanceof Error
-                  ? event.error
-                  : Object.assign(new Error(event?.message || 'Worker runtime error'), {
-                    filename: event?.filename || workerRecord.url || '',
-                    lineno: event?.lineno || 0,
-                    colno: event?.colno || 0
-                  });
+                const error = event?.error instanceof Error ? event.error : null;
+                const reportedFilename = String(event?.filename || workerRecord.url || '');
+                const filename = workerRecord.sourceUrlMap?.get(reportedFilename) ||
+                  (reportedFilename.startsWith('blob:') ? workerRecord.url : reportedFilename);
+                const lineNumber = Number(event?.lineno) || null;
+                const columnNumber = workerRecord.type === 'module' ? null : Number(event?.colno) || null;
+                const message = String(event?.message || error?.message || 'Worker runtime error');
+                const diagnostic = {
+                  name:error?.name || 'Error',
+                  message,
+                  filename,
+                  lineNumber,
+                  columnNumber,
+                  stack:error?.stack || '',
+                  kind:'worker'
+                };
                 try {
-                  pageEmulator.sendEvent('console', 'error', ['[Worker ' + (workerRecord.url || '') + ']', error]);
+                  pageEmulator.sendEvent('error',diagnostic);
                 } catch (reportError) {
                   console.error('[Worker Emulator] Unable to report Worker error:', reportError);
                 }
@@ -5022,8 +5085,11 @@
                     status: 'failed',
                     endedAt: Date.now(),
                     error: {
-                      message: event && event.message || 'Worker runtime error',
-                      stack: event && event.error && event.error.stack || ''
+                      message,
+                      stack: diagnostic.stack,
+                      filename,
+                      lineNumber,
+                      columnNumber
                     }
                   });
                 }
