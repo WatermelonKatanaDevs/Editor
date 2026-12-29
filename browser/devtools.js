@@ -3119,6 +3119,7 @@ var DevToolsInternal = {
     }
 
     function getDiagnosticsForEntry(value) {
+      if (mode !== 'original') return [];
       const tab = value?.sourceTab || getActiveTab();
       const diagnostics = diagnosticsByTab.get(tab) || [];
       return diagnostics.filter(diagnostic => diagnosticMatchesEntry(value,diagnostic));
