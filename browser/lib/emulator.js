@@ -84,6 +84,11 @@
     return basePage?.location?.url || page?.location?.url || "http://localhost:3000/";
   }
 
+  function createInlineScriptSourceURL(sourceUrl, sourceIndex) {
+    const separator = String(sourceUrl || '').includes('#') ? '&' : '#';
+    return String(sourceUrl || '') + separator + '__wk_inline_script=' + String(sourceIndex);
+  }
+
   const javascriptMimeTypes = new Set([
     "application/ecmascript", "application/javascript",
     "application/x-ecmascript", "application/x-javascript",
@@ -411,18 +416,22 @@
       });
     });
 
+    const documentScripts = Array.from(doc.scripts);
     doc.querySelectorAll('script:not([src]):not([data-emulator-device-emulation])').forEach(script => {
       if (!isExecutableScriptElement(script)) return;
       if (script.textContent && !script.textContent.includes('__executeCode')) {
         const rawScript = script.textContent;
+        const sourceIndex = documentScripts.indexOf(script);
+        const sourceUrl = createInlineScriptSourceURL(pageUrl,sourceIndex);
         script.setAttribute('data-raw-script', rawScript);
+        script.setAttribute('data-emulator-source-index',String(sourceIndex));
         const isModule = script.getAttribute('type') === 'module';
 
         if (isModule) script.removeAttribute('type');
 
         const execFn = isModule ? '__executeCodeModule' : '__executeCode';
 
-        script.textContent = `window.${execFn}(${JSON.stringify(rawScript)}, ${JSON.stringify(pageUrl)}, this);\n`;
+        script.textContent = `window.${execFn}(${JSON.stringify(rawScript)}, ${JSON.stringify(sourceUrl)}, this);\n`;
       }
     });
 
@@ -461,11 +470,107 @@
   var acornParseOptions = {
     ecmaVersion: 'latest',
     allowReturnOutsideFunction: true,
-    allowAwaitOutsideFunction: true
+    allowAwaitOutsideFunction: true,
+    locations: true
   };
 
   function parseCode(code, sourceType = 'script') {
     return acorn.parse(code, { ...acornParseOptions, sourceType });
+  }
+
+  function createSourceMapCollector(file) {
+    return {
+      file: file || 'editor-source.js',
+      mappings: [],
+      addMapping(mapping) {
+        if (!mapping?.generated || !mapping?.original) return;
+        this.mappings.push({
+          generatedLine: mapping.generated.line,
+          generatedColumn: mapping.generated.column,
+          originalLine: mapping.original.line,
+          originalColumn: mapping.original.column
+        });
+      }
+    };
+  }
+
+  function mapGeneratedPosition(sourceMap, lineNumber, columnNumber) {
+    const line = Number(lineNumber);
+    const column = Number(columnNumber);
+    if (!sourceMap?.mappings?.length || !Number.isInteger(line) || line < 1) return null;
+
+    const targetColumn = Number.isFinite(column) && column > 0 ? column - 1 : 0;
+    let best = null;
+    for (const mapping of sourceMap.mappings) {
+      if (mapping.generatedLine > line) break;
+      if (mapping.generatedLine === line && mapping.generatedColumn <= targetColumn) best = mapping;
+    }
+    if (!best) return null;
+
+    const sameLine = best.generatedLine === line;
+    return {
+      lineNumber: best.originalLine,
+      columnNumber: sameLine
+        ? best.originalColumn + (targetColumn - best.generatedColumn) + 1
+        : null,
+      exact: sameLine
+    };
+  }
+
+  function composeSourceMaps(generatedToIntermediate, intermediateToOriginal) {
+    if (!generatedToIntermediate) return intermediateToOriginal || null;
+    if (!intermediateToOriginal?.mappings?.length) return generatedToIntermediate;
+
+    const mappings = [];
+    generatedToIntermediate.mappings.forEach(mapping => {
+      const original = mapGeneratedPosition(
+        intermediateToOriginal,
+        mapping.originalLine,
+        mapping.originalColumn + 1
+      );
+      if (!original) return;
+      mappings.push({
+        generatedLine: mapping.generatedLine,
+        generatedColumn: mapping.generatedColumn,
+        originalLine: original.lineNumber,
+        originalColumn: original.columnNumber == null ? 0 : original.columnNumber - 1
+      });
+    });
+    mappings.sort((a,b) => a.generatedLine - b.generatedLine || a.generatedColumn - b.generatedColumn);
+    return { file: generatedToIntermediate.file, mappings };
+  }
+
+  function generateMappedCode(ast, file, previousSourceMap = null) {
+    const sourceMap = createSourceMapCollector(file);
+    const code = astring.generate(ast,{sourceMap});
+    return {
+      code,
+      sourceMap: composeSourceMaps(sourceMap,previousSourceMap)
+    };
+  }
+
+  function shiftSourceMap(sourceMap, lineOffset = 0) {
+    if (!sourceMap?.mappings?.length) return sourceMap || null;
+    return {
+      file: sourceMap.file,
+      mappings: sourceMap.mappings.map(mapping => ({
+        ...mapping,
+        generatedLine: mapping.generatedLine + lineOffset
+      }))
+    };
+  }
+
+  function getStackLocation(stack) {
+    const lines = String(stack || '').split(/\r?\n/);
+    for (const line of lines) {
+      const match = line.match(/((?:https?|file|blob|data|about):[^\s)]+):(\d+):(\d+)\)?\s*$/i);
+      if (match) return {
+        filename: match[1],
+        lineNumber: Number(match[2]),
+        columnNumber: Number(match[3])
+      };
+    }
+    return null;
   }
 
   function getStaticWorkerDependencies(source, type) {
@@ -882,35 +987,35 @@
   }
 
   function editCode(code) {
+    const previousSourceMap = code && typeof code === 'object' && typeof code.code === 'string'
+      ? code.sourceMap || null
+      : null;
+
     // Allow passing a function directly
     if (typeof code === 'function') {
       code = extractFunctionBody(code);
+    } else if (code && typeof code === 'object' && typeof code.code === 'string') {
+      code = code.code;
     }
 
     if (typeof code !== 'string' || !code.trim()) {
-      return { code, globals: { vars: [], funcs: [] } };
+      return { code, globals: { vars: [], funcs: [] }, sourceMap: previousSourceMap };
     }
 
-    // Parse the code (function or raw)
     const ast = parseCode(code, 'script');
-
-    // Transform AST
     transformAST(ast);
 
-    // Regenerate code
-    const transformed = astring.generate(ast);
-
-    // Extract globals (var + function declarations)
+    const generated = generateMappedCode(ast,'editor-source.js',previousSourceMap);
     const globals = extractGlobals(ast);
 
-    return { code: transformed, globals };
+    return { ...generated, globals };
   }
 
   function editCodeAsync(codeObj) {
     var __codeString = codeObj.code;
 
     if (!__codeString || !__codeString.trim()) {
-      return { code: '', globals: codeObj.globals };
+      return { code: '', globals: codeObj.globals, sourceMap: codeObj.sourceMap || null };
     }
 
     try {
@@ -938,10 +1043,10 @@
         }
       }
 
-      const transformedCode = astring.generate(ast);
+      const generated = generateMappedCode(ast,'editor-source.js',codeObj.sourceMap || null);
 
       return {
-        code: transformedCode,
+        ...generated,
         globals: codeObj.globals
       };
     } catch (err) {
@@ -960,16 +1065,14 @@
     }
 
     if (!code || !code.trim()) {
-      return code;
+      return { code: code || '', sourceMap: null };
     }
 
     let ast;
-
     try {
       ast = parseCode(code, 'module');
     } catch (e) {
-      console.error("Failed to parse module code via Acorn:", e);
-      return code;
+      throw e;
     }
 
     const newBody = [];
@@ -1092,7 +1195,7 @@
 
     ast.body = newBody;
 
-    return astring.generate(ast);
+    return generateMappedCode(ast,'editor-module.js');
   }
 
   // Helper to safely parse strings into AST nodes with top-level await support
@@ -2861,9 +2964,93 @@
           setTimeout(()=>e.addEventListener(p,f,t),0);
         }
 
-        addEventListener(window, 'error', function(e) {
-          var loc = (document.currentScript?.getAttribute || (v=>'undefined')).call(document.currentScript, 'data-raw-src');
-          sendEvent('error',e,loc);
+        const __editorSourceMaps = new Map();
+
+        function mapEditorRuntimeLocation(filename,lineNumber,columnNumber,lineOffset,columnOffset) {
+          const sourceInfo = __editorSourceMaps.get(String(filename || ''));
+          if (!sourceInfo?.sourceMap) return {
+            filename: String(filename || ''),
+            lineNumber: Number(lineNumber) || null,
+            columnNumber: Number(columnNumber) || null
+          };
+
+          const generatedLine = Number(lineNumber) - sourceInfo.lineOffset;
+          const generatedColumn = Number(columnNumber) - (generatedLine === 1 ? sourceInfo.columnOffset : 0);
+          const mapped = mapGeneratedPosition(sourceInfo.sourceMap,generatedLine,generatedColumn);
+          return {
+            filename: sourceInfo.sourceUrl,
+            lineNumber: mapped?.lineNumber || null,
+            columnNumber: mapped?.columnNumber || null
+          };
+        }
+
+        function reportSourceTransformError(error,sourceUrl,sourceCode,kind) {
+          if (error && typeof error === 'object') {
+            try { error.__editorReported = true; } catch (_) {}
+          }
+
+          let lineNumber = Number(error?.loc?.line) || null;
+          let columnNumber = Number.isInteger(error?.loc?.column) ? error.loc.column + 1 : null;
+          if (!lineNumber && Number.isInteger(error?.pos) && error.pos >= 0) {
+            const before = String(sourceCode || '').slice(0,error.pos);
+            const lines = before.split(/\r?\n/);
+            lineNumber = lines.length;
+            columnNumber = lines[lines.length - 1].length + 1;
+          }
+
+          sendEvent('error',{
+            name: error?.name || 'Error',
+            message: error?.message || String(error),
+            filename: String(sourceUrl || ''),
+            lineNumber,
+            columnNumber,
+            stack: error?.stack || '',
+            kind: kind || 'syntax'
+          });
+        }
+
+        function reportRuntimeError(error,filename,lineNumber,columnNumber,kind) {
+          const stackLocation = getStackLocation(error?.stack);
+          const sourceUrl = filename || stackLocation?.filename || '';
+          const generatedLine = lineNumber || stackLocation?.lineNumber || null;
+          const generatedColumn = columnNumber || stackLocation?.columnNumber || null;
+          const sourceInfo = __editorSourceMaps.get(String(sourceUrl));
+          let location = {
+            filename: sourceUrl,
+            lineNumber: generatedLine,
+            columnNumber: generatedColumn
+          };
+
+          if (sourceInfo) {
+            location = mapEditorRuntimeLocation(
+              sourceUrl,
+              generatedLine,
+              generatedColumn,
+              sourceInfo.lineOffset,
+              sourceInfo.columnOffset
+            );
+          }
+
+          sendEvent('error',{
+            name: error?.name || 'Error',
+            message: error?.message || String(error || 'Uncaught error'),
+            filename: location.filename,
+            lineNumber: location.lineNumber,
+            columnNumber: location.columnNumber,
+            stack: error?.stack || '',
+            kind: kind || 'runtime'
+          });
+        }
+
+        addEventListener(window, 'error', function(event) {
+          if (event?.error?.__editorReported) return;
+          reportRuntimeError(
+            event?.error || { message: event?.message || 'Uncaught error' },
+            event?.filename,
+            event?.lineno,
+            event?.colno,
+            'runtime'
+          );
         });
 
         window.addEventListener('unhandledrejection', function(event) {
@@ -2871,7 +3058,8 @@
           const error = reason instanceof Error
             ? reason
             : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
-          sendEvent('console', 'error', ['Unhandled promise rejection:', error]);
+          const location = getStackLocation(error.stack);
+          reportRuntimeError(error,location?.filename,location?.lineNumber,location?.columnNumber,'unhandledrejection');
         });
 
         const originalPrepare = Error.prepareStackTrace;
@@ -6517,7 +6705,19 @@
         var { __importModule } = __createModuleControls(__getScriptFileName());
         var __requireModule = __importModule;
 
-        __codeString = window.__usefulHelpers.editCode(__codeString);
+        const originalCode = String(__codeString || '');
+        try {
+          __codeString = window.__usefulHelpers.editCode(__codeString);
+        } catch (error) {
+          reportSourceTransformError(error,__sourceURL,originalCode,'syntax');
+          throw error;
+        }
+        __editorSourceMaps.set(String(__sourceURL || ''),{
+          sourceUrl: String(__sourceURL || ''),
+          sourceMap: __codeString.sourceMap || null,
+          lineOffset: 2,
+          columnOffset: 12
+        });
         const executionThis = __thisArg == null || __thisArg === window ? __windowProxy : __thisArg;
         return __rawReflectApply(function(window, self, globalThis, parent, top, location, document) {
           with (__globalLexicalScope) {
@@ -6532,9 +6732,21 @@
       window.__executeCodeAsync = function(__codeString, __sourceURL, __thisArg, __event) {
         var { __importModule } = __createModuleControls(__getScriptFileName());
         var __requireModule = __importModule;
-        
-        __codeString = window.__usefulHelpers.editCode(__codeString);
-        __codeString = window.__usefulHelpers.editCodeAsync(__codeString);
+
+        const originalCode = String(__codeString || '');
+        try {
+          __codeString = window.__usefulHelpers.editCode(__codeString);
+          __codeString = window.__usefulHelpers.editCodeAsync(__codeString);
+        } catch (error) {
+          reportSourceTransformError(error,__sourceURL,originalCode,'syntax');
+          throw error;
+        }
+        __editorSourceMaps.set(String(__sourceURL || ''),{
+          sourceUrl: String(__sourceURL || ''),
+          sourceMap: __codeString.sourceMap || null,
+          lineOffset: 3,
+          columnOffset: 14
+        });
         const executionThis = __thisArg == null || __thisArg === window ? __windowProxy : __thisArg;
         return __rawReflectApply(async function(window, self, globalThis, parent, top, location, document) {
           let __execResult;
@@ -6577,13 +6789,25 @@
         var { __importModule, __exportModule, __currentModuleExports } = __createModuleControls(__moduleBaseUrl, __ancestry);
         var __requireModule = __importModule;
 
-        __codeString = `
-          (async function(){
-            ${window.__usefulHelpers.editCodeModule(__codeString)}
-          })();
-        `;
+        const originalCode = String(__codeString || '');
+        try {
+          const moduleResult = window.__usefulHelpers.editCodeModule(__codeString);
+          const wrappedModuleCode = `(async function(){\n${moduleResult.code}\n})();`;
+          __codeString = window.__usefulHelpers.editCode({
+            code: wrappedModuleCode,
+            sourceMap: shiftSourceMap(moduleResult.sourceMap,1)
+          });
+        } catch (error) {
+          reportSourceTransformError(error,__sourceURL,originalCode,'syntax');
+          throw error;
+        }
 
-        __codeString = window.__usefulHelpers.editCode(__codeString);
+        __editorSourceMaps.set(String(__sourceURL || ''),{
+          sourceUrl: String(__sourceURL || ''),
+          sourceMap: __codeString.sourceMap || null,
+          lineOffset: 2,
+          columnOffset: 12
+        });
 
         const executionThis = __thisArg == null || __thisArg === window ? __windowProxy : __thisArg;
         const __execution = __rawReflectApply(async function(window, self, globalThis, parent, top, location, document) {
@@ -6946,6 +7170,7 @@
     async setDocument(rawHtml, processHtml = true, baseUrlOverride = null) {
       if (this.__removed) return;
 
+      this.sendEvent('documentstart');
       this.closeWebSockets(1000, 'Document was replaced');
 
       // A document replacement discards every nested browsing context from
