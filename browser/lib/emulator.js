@@ -2263,7 +2263,10 @@
           if (isModule) node.removeAttribute('type');
 
           const execFn = isModule ? '__executeCodeModule' : '__executeCode';
-          const sourceUrl = CURRENT_PAGE_URL + '#__wk_dynamic_inline_script=' + (++nextDynamicInlineSourceIndex);
+          const sourceIndex = ++nextDynamicInlineSourceIndex;
+          node.setAttribute('data-emulator-dynamic-source-index',String(sourceIndex));
+          const separator = String(CURRENT_PAGE_URL).includes('#') ? '&' : '#';
+          const sourceUrl = CURRENT_PAGE_URL + separator + '__wk_dynamic_inline_script=' + sourceIndex;
           const rewrittenSource = `window.${execFn}(${JSON.stringify(rawScript)}, ${JSON.stringify(sourceUrl)}, this);\n`;
           while (node.firstChild) node.removeChild(node.firstChild);
           node.appendChild(node.ownerDocument.createTextNode(rewrittenSource));
