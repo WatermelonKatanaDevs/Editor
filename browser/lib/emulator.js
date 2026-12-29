@@ -487,7 +487,8 @@
           generatedLine: mapping.generated.line,
           generatedColumn: mapping.generated.column,
           originalLine: mapping.original.line,
-          originalColumn: mapping.original.column
+          originalColumn: mapping.original.column,
+          exact: true
         });
       }
     };
@@ -501,13 +502,9 @@
     const targetColumn = Number.isFinite(column) && column > 0 ? column - 1 : 0;
     let best = null;
     let firstOnLine = null;
-    let previousLine = null;
     for (const mapping of sourceMap.mappings) {
       if (mapping.generatedLine > line) break;
-      if (mapping.generatedLine < line) {
-        previousLine = mapping;
-        continue;
-      }
+      if (mapping.generatedLine !== line) continue;
       if (!firstOnLine) firstOnLine = mapping;
       if (mapping.generatedColumn <= targetColumn) best = mapping;
     }
@@ -515,8 +512,8 @@
     if (best) {
       return {
         lineNumber: best.originalLine,
-        columnNumber: best.originalColumn + 1,
-        exact: true
+        columnNumber: best.exact === false ? null : best.originalColumn + 1,
+        exact: best.exact !== false
       };
     }
 
@@ -547,7 +544,8 @@
         generatedLine: mapping.generatedLine,
         generatedColumn: mapping.generatedColumn,
         originalLine: original.lineNumber,
-        originalColumn: original.columnNumber == null ? 0 : original.columnNumber - 1
+        originalColumn: original.columnNumber == null ? 0 : original.columnNumber - 1,
+        exact: original.exact
       });
     });
     mappings.sort((a,b) => a.generatedLine - b.generatedLine || a.generatedColumn - b.generatedColumn);
