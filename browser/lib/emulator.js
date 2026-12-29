@@ -1050,11 +1050,7 @@
         globals: codeObj.globals
       };
     } catch (err) {
-      console.error("Failed to parse/transform code string via Acorn:", err);
-      return {
-        code: __codeString,
-        globals: codeObj.globals
-      };
+      throw err;
     }
   }
 
@@ -2971,9 +2967,9 @@
 
         const __editorSourceMaps = new Map();
 
-        function mapEditorRuntimeLocation(filename,lineNumber,columnNumber,lineOffset,columnOffset) {
+        function mapEditorRuntimeLocation(filename,lineNumber,columnNumber) {
           const sourceInfo = __editorSourceMaps.get(String(filename || ''));
-          if (!sourceInfo?.sourceMap) return {
+          if (!sourceInfo) return {
             filename: String(filename || ''),
             lineNumber: Number(lineNumber) || null,
             columnNumber: Number(columnNumber) || null
@@ -2981,6 +2977,12 @@
 
           const generatedLine = Number(lineNumber) - sourceInfo.lineOffset;
           const generatedColumn = Number(columnNumber) - (generatedLine === 1 ? sourceInfo.columnOffset : 0);
+          if (!sourceInfo.sourceMap) return {
+            filename: sourceInfo.sourceUrl,
+            lineNumber: generatedLine > 0 ? generatedLine : null,
+            columnNumber: generatedColumn > 0 ? generatedColumn : null
+          };
+
           const mapped = usefulHelpers.mapGeneratedPosition(sourceInfo.sourceMap,generatedLine,generatedColumn);
           return {
             filename: sourceInfo.sourceUrl,
@@ -3027,13 +3029,7 @@
           };
 
           if (sourceInfo) {
-            location = mapEditorRuntimeLocation(
-              sourceUrl,
-              generatedLine,
-              generatedColumn,
-              sourceInfo.lineOffset,
-              sourceInfo.columnOffset
-            );
+            location = mapEditorRuntimeLocation(sourceUrl,generatedLine,generatedColumn);
           }
 
           sendEvent('error',{
