@@ -3696,7 +3696,7 @@ var DevToolsInternal = {
           active,
           kind:'dynamic-inline',
           dynamicSourceIndex,
-          module:script.type === 'module'
+          module:script.getAttribute('data-emulator-module') === 'true'
         });
       });
 
