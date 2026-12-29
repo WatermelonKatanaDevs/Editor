@@ -3093,6 +3093,7 @@
 
         window.addEventListener('unhandledrejection', function(event) {
           const reason = event?.reason;
+          if (reason?.__editorReported) return;
           const error = reason instanceof Error
             ? reason
             : Object.assign(new Error(typeof reason === 'string' ? reason : 'Unhandled promise rejection'), { cause: reason });
