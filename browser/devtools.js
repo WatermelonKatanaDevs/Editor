@@ -3990,6 +3990,7 @@ var DevToolsInternal = {
             original: source.source,
             active: source.source,
             kind: 'worker',
+            sourceTab: tab,
             module: !!source.module,
             workerId: worker.id
           });
@@ -4010,6 +4011,7 @@ var DevToolsInternal = {
             original: text,
             active: text,
             kind: 'worker-error',
+            sourceTab: tab,
             workerId: worker.id
           });
         }
