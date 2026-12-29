@@ -1298,7 +1298,7 @@ input[type="number"]:disabled::-webkit-outer-spin-button {
 .workbench-tab[data-tab-id*="builtin:guide"] .tab-icon{color:var(--editor-accent);filter:drop-shadow(0 0 2px color-mix(in srgb,var(--editor-accent) 35%,transparent))}
 @media(max-width:520px){.editor-guide-search{padding:10px}.editor-guide-faq-list{padding:3px 7px 7px}}
 
-/* Use vector icons for controls whose Unicode glyphs vary across platforms. */
-#tree .arrow{display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;vertical-align:middle;cursor:pointer;color:inherit;}
-#tree .arrow svg{display:block;width:10px;height:10px;fill:currentColor;}
-.ai-head-actions .ai-settings-icon{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
+/* Match the original glyph sizing while keeping the artwork platform-independent. */
+#tree .arrow{display:inline-flex;align-items:center;justify-content:center;width:1em;height:1em;vertical-align:middle;cursor:pointer;}
+#tree .arrow svg{display:block;width:1em;height:1em;padding:0;flex:0 0 1em;}
+.ai-head-actions .ai-settings-icon{display:block;width:1em;height:1em;flex:0 0 1em;fill:currentColor;}
