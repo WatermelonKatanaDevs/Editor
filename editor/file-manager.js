@@ -537,11 +537,11 @@
             }
           }
           const arrow = li.querySelector('.arrow');
-          if (arrow) arrow.textContent = collapsed ? '▶' : '▼';
+          if (arrow) arrow.innerHTML = collapsed ? '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5Z"/></svg>' : '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
         };
         if (child.isDir) {
           const arrow = document.createElement('span');
-          arrow.textContent = this.collapsedPaths.has(child.path) ? '▶' : '▼';
+          arrow.innerHTML = this.collapsedPaths.has(child.path) ? '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5Z"/></svg>' : '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
           arrow.className = 'arrow';
           if (this.collapsedPaths.has(child.path)) li.classList.add('collapsed');
           arrow.onclick = e => {
@@ -834,7 +834,7 @@
         this.collapsedPaths.add(li.dataset.path);
         li.classList.add('collapsed');
         const a = li.querySelector('.arrow');
-        if (a) a.textContent = '▶';
+        if (a) a.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5Z"/></svg>';
       });
     }
     showContextMenu(x, y) {
@@ -915,7 +915,7 @@
         host.classList.remove('collapsed');
         this.collapsedPaths.delete(target.path);
         const arrow = host.querySelector('.arrow');
-        if (arrow) arrow.textContent = '▼';
+        if (arrow) arrow.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
       }
       if (!host) host = this.tree;
       const old = this.tree.querySelector('.tree-inline-name');
@@ -1076,7 +1076,7 @@
         li.classList.remove('collapsed');
         this.collapsedPaths.delete(current);
         const a = li.querySelector('.arrow');
-        if (a) a.textContent = '▼';
+        if (a) a.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
       }
       const target = [...this.tree.querySelectorAll('li[data-path]')].find(x => x.dataset.path === path);
       target?.scrollIntoView?.({block:'nearest'});
