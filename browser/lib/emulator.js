@@ -1795,6 +1795,7 @@
         const parentWindow = window.parent;
         const pageEmulator = window.__pageEmulator;
         const usefulHelpers = window.__usefulHelpers;
+        let nextDynamicInlineSourceIndex = 0;
         const isLivePageEmulator = candidate => {
           const id = candidate?.id;
           return typeof id === 'string' && id.length > 0 &&
@@ -2243,7 +2244,8 @@
           if (isModule) node.removeAttribute('type');
 
           const execFn = isModule ? '__executeCodeModule' : '__executeCode';
-          const rewrittenSource = `window.${execFn}(${JSON.stringify(rawScript)}, ${JSON.stringify(CURRENT_PAGE_URL)}, this);\n`;
+          const sourceUrl = CURRENT_PAGE_URL + '#__wk_dynamic_inline_script=' + (++nextDynamicInlineSourceIndex);
+          const rewrittenSource = `window.${execFn}(${JSON.stringify(rawScript)}, ${JSON.stringify(sourceUrl)}, this);\n`;
           while (node.firstChild) node.removeChild(node.firstChild);
           node.appendChild(node.ownerDocument.createTextNode(rewrittenSource));
         }
