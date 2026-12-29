@@ -501,20 +501,43 @@
 
     const targetColumn = Number.isFinite(column) && column > 0 ? column - 1 : 0;
     let best = null;
+    let firstOnLine = null;
+    let previousLine = null;
     for (const mapping of sourceMap.mappings) {
       if (mapping.generatedLine > line) break;
-      if (mapping.generatedLine === line && mapping.generatedColumn <= targetColumn) best = mapping;
+      if (mapping.generatedLine < line) {
+        previousLine = mapping;
+        continue;
+      }
+      if (!firstOnLine) firstOnLine = mapping;
+      if (mapping.generatedColumn <= targetColumn) best = mapping;
     }
-    if (!best) return null;
 
-    const sameLine = best.generatedLine === line;
-    return {
-      lineNumber: best.originalLine,
-      columnNumber: sameLine
-        ? best.originalColumn + (targetColumn - best.generatedColumn) + 1
-        : null,
-      exact: sameLine
-    };
+    if (best) {
+      return {
+        lineNumber: best.originalLine,
+        columnNumber: best.originalColumn + (targetColumn - best.generatedColumn) + 1,
+        exact: true
+      };
+    }
+
+    if (firstOnLine) {
+      return {
+        lineNumber: firstOnLine.originalLine,
+        columnNumber: null,
+        exact: false
+      };
+    }
+
+    if (previousLine) {
+      return {
+        lineNumber: previousLine.originalLine + (line - previousLine.generatedLine),
+        columnNumber: null,
+        exact: false
+      };
+    }
+
+    return null;
   }
 
   function composeSourceMaps(generatedToIntermediate, intermediateToOriginal) {
