@@ -3150,7 +3150,8 @@ var DevToolsInternal = {
         return { start:lineStart, end:lineEnd, line };
       }
 
-      const start = Math.min(lineStart + Number(columnNumber) - 1,lineEnd);
+      let start = Math.min(lineStart + Number(columnNumber) - 1,lineEnd);
+      if (start === lineEnd && lineEnd > lineStart) start--;
       return { start, end:Math.min(start + 1,lineEnd), line };
     }
 
@@ -3645,7 +3646,7 @@ var DevToolsInternal = {
         let active = live ? (live.textContent || decodeDataUriText(activeUrl)) : '';
         if (!original && activeUrl) original = extractWrappedModuleSource(decodeDataUriText(activeUrl) || '');
         if (!active && activeUrl) active = `// Active resource: ${activeUrl}`;
-        push({id:makeId('script-',index),name:rawUrl ? sourceEntryNameFromUrl(absoluteUrl,index,'script.js') : `(inline script ${index + 1})`,type:'js',url:absoluteUrl || pageUrl,deliveryUrl:absoluteUrl || pageUrl,sourcePath:sourcePathFromUrl(absoluteUrl || pageUrl),activeUrl:activeUrl || pageUrl,original,active,kind:rawUrl ? 'resource' : 'inline',sourceIndex:index,module:script.getAttribute('type') === 'module' || /\.mjs(?:[?#]|$)/i.test(absoluteUrl || '')});
+        push({id:makeId('script-',index),name:rawUrl ? sourceEntryNameFromUrl(absoluteUrl,index,'script.js') : `(inline script ${index + 1})`,type:'js',url:absoluteUrl || pageUrl,deliveryUrl:absoluteUrl || pageUrl,sourcePath:sourcePathFromUrl(absoluteUrl || pageUrl),activeUrl:activeUrl || pageUrl,original,active,kind:rawUrl ? 'resource' : 'inline',sourceIndex:live?.hasAttribute('data-emulator-source-index') ? Number(live.getAttribute('data-emulator-source-index')) : index,module:script.getAttribute('type') === 'module' || /\.mjs(?:[?#]|$)/i.test(absoluteUrl || '')});
       });
 
       const rawStyles = rawDoc ? Array.from(rawDoc.querySelectorAll('style,link[rel~="stylesheet"]')) : [];
