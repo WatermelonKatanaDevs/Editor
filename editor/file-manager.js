@@ -24,6 +24,10 @@
     gltf: 'model/gltf+json', glb: 'model/gltf-binary', fbx: 'model/x-fbx', obj: 'model/obj', stl: 'model/stl', ply: 'application/octet-stream', dae: 'model/vnd.collada+xml', '3ds': 'application/octet-stream', '3mf': 'model/3mf', amf: 'application/x-amf', wrl: 'model/vrml', vrml: 'model/vrml', usd: 'model/vnd.usd', usda: 'model/vnd.usd', usdc: 'model/vnd.usd', usdz: 'model/vnd.usdz+zip', vtk: 'application/octet-stream', pcd: 'application/octet-stream', xyz: 'text/plain', gcode: 'text/plain', md2: 'application/octet-stream', bvh: 'text/plain',
     eot: 'application/vnd.ms-fontobject', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', tff: 'font/ttf', otf: 'font/otf', ttc: 'font/collection', otc: 'font/collection', dfont: 'font/dfont'
   });
+  function getDirectoryArrowSvg(collapsed) {
+    const path = collapsed ? 'M2 2V14L14 8Z' : 'M2 2H14L8 14Z';
+    return `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="currentColor"><path d="${path}"/></svg>`;
+  }
   function editorFileMimeType(name) {
     const base = String(name || '').split('/').pop();
     const lower = base.toLowerCase();
@@ -537,11 +541,11 @@
             }
           }
           const arrow = li.querySelector('.arrow');
-          if (arrow) arrow.innerHTML = collapsed ? '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5Z"/></svg>' : '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
+          if (arrow) arrow.innerHTML = getDirectoryArrowSvg(collapsed);
         };
         if (child.isDir) {
           const arrow = document.createElement('span');
-          arrow.innerHTML = this.collapsedPaths.has(child.path) ? '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5Z"/></svg>' : '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
+          arrow.innerHTML = getDirectoryArrowSvg(this.collapsedPaths.has(child.path));
           arrow.className = 'arrow';
           if (this.collapsedPaths.has(child.path)) li.classList.add('collapsed');
           arrow.onclick = e => {
@@ -834,7 +838,7 @@
         this.collapsedPaths.add(li.dataset.path);
         li.classList.add('collapsed');
         const a = li.querySelector('.arrow');
-        if (a) a.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5Z"/></svg>';
+        if (a) a.innerHTML = getDirectoryArrowSvg(true);
       });
     }
     showContextMenu(x, y) {
@@ -915,7 +919,7 @@
         host.classList.remove('collapsed');
         this.collapsedPaths.delete(target.path);
         const arrow = host.querySelector('.arrow');
-        if (arrow) arrow.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
+        if (arrow) arrow.innerHTML = getDirectoryArrowSvg(false);
       }
       if (!host) host = this.tree;
       const old = this.tree.querySelector('.tree-inline-name');
@@ -1076,7 +1080,7 @@
         li.classList.remove('collapsed');
         this.collapsedPaths.delete(current);
         const a = li.querySelector('.arrow');
-        if (a) a.innerHTML = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3 5 7 8.5 3Z"/></svg>';
+        if (a) a.innerHTML = getDirectoryArrowSvg(false);
       }
       const target = [...this.tree.querySelectorAll('li[data-path]')].find(x => x.dataset.path === path);
       target?.scrollIntoView?.({block:'nearest'});
