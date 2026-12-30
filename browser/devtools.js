@@ -2680,6 +2680,10 @@ var DevToolsInternal = {
       return {value:attrValue,processed:null};
     }
 
+    function isBrowserInternalAttribute(name) {
+      return String(name).toLowerCase() === '__gcrremoteframetoken';
+    }
+
     function getLabel(node) {
       if (!node || node.nodeType !== Node.ELEMENT_NODE) return '';
       const tag = node.tagName.toLowerCase();
@@ -2692,7 +2696,7 @@ var DevToolsInternal = {
       let attrHtml = '';
       const seen = new Set();
       Array.from(node.attributes || []).forEach(attr => {
-        if (attr.name === 'data-page-id' || attr.name === 'data-embed-frame' || attr.name === 'data-embed-wrapper') return;
+        if (isBrowserInternalAttribute(attr.name) || attr.name === 'data-page-id' || attr.name === 'data-embed-frame' || attr.name === 'data-embed-wrapper') return;
         if (attr.name.startsWith('data-raw-')) return;
         const raw = node.getAttribute('data-raw-' + attr.name);
         const value = raw != null ? raw : attr.value;
@@ -2932,7 +2936,7 @@ var DevToolsInternal = {
       table.className = 'w-full border-collapse text-[10px] font-mono';
       const seen = new Set();
       Array.from(selected.attributes).forEach(attr => {
-        if (attr.name === 'data-page-id' || attr.name === 'data-embed-frame' || attr.name === 'data-embed-wrapper' || attr.name.startsWith('data-raw-')) return;
+        if (isBrowserInternalAttribute(attr.name) || attr.name === 'data-page-id' || attr.name === 'data-embed-frame' || attr.name === 'data-embed-wrapper' || attr.name.startsWith('data-raw-')) return;
         const raw = selected.getAttribute('data-raw-' + attr.name);
         const tr = document.createElement('tr');
         tr.className = 'border-b border-gray-800/60';
