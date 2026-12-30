@@ -468,6 +468,15 @@
       buttons.querySelector('#newfile')?.addEventListener('click', () => this.createFile(this.selectedNode || this.root));
       buttons.querySelector('#newfolder')?.addEventListener('click', () => this.createFolder(this.selectedNode || this.root));
       let lastTouchTap = null;
+      container.addEventListener('pointermove', e => {
+        if (e.pointerType === 'touch' && lastTouchTap
+          && Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y) > 24) {
+          lastTouchTap = null;
+        }
+      }, {passive:true});
+      container.addEventListener('pointercancel', e => {
+        if (e.pointerType === 'touch') lastTouchTap = null;
+      });
       container.addEventListener('pointerdown', e => {
         if (e.pointerType !== 'touch' || this.readOnly || !this.canContextMenu()) return;
         const li = e.target.closest?.('li[data-path]');
